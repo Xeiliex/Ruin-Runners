@@ -1,0 +1,944 @@
+import type {
+  ArtificialBellDefinition,
+  ArtificialBellId,
+  EquipmentItem,
+  EquipmentStats,
+  ForgeTier,
+  GearRarity,
+  GearSlot,
+  HeroId,
+  HeroProfile,
+  LoreEntry,
+  MaterialId,
+  MealRecipe,
+  OutpostCommission,
+  SkillDefinition,
+  StageConfig,
+} from './types';
+
+export const ASSETS = {
+  tacticsBellSheet: '/assets/aistudio/Gemini_Generated_Image_bu1azsbu1azsbu1a_6aff062f.jpeg',
+};
+
+export const HERO_ORDER: HeroId[] = ['alina', 'sareth', 'garren', 'vespera'];
+
+export const ARTIFICIAL_BELL_ORDER: ArtificialBellId[] = [
+  'stillchime',
+  'sunderToller',
+  'tideknell',
+  'hollowChime',
+  'curfewBell',
+];
+
+export const ARTIFICIAL_BELLS: Record<ArtificialBellId, ArtificialBellDefinition> = {
+  stillchime: {
+    id: 'stillchime',
+    name: 'Glass-Bronze Stillchime',
+    subtitle: 'Counterfeit Chrono-Casting · Single-Use',
+    imitatedLaw: 'Flawed Imitation of Time',
+    accentColor: '#38bdf8',
+    glowColor: '#e0f2fe',
+    craftGold: 55,
+    buyGold: 85,
+    materials: { silverveinIron: 1, relicScrap: 1 },
+    unlockOutpostLevel: 1,
+    effectSummary:
+      'Freezes enemy momentum across the screen (75% Slow for 5.5s, cancels enemy windups) and grants +25% Party Crit for 6s. Shatters on toll.',
+    shatterLore:
+      'Quenched in salt-brine to mimic pre-Collapse acoustic stasis. One clear strike stalls every heartbeat nearby before the brittle bronze spiderwebs into dust.',
+  },
+  sunderToller: {
+    id: 'sunderToller',
+    name: 'Cracked Sunder-Toller',
+    subtitle: 'Foundry Concussion Bell · Single-Use',
+    imitatedLaw: 'Flawed Imitation of Cataclysm',
+    accentColor: '#f97316',
+    glowColor: '#fef08a',
+    craftGold: 65,
+    buyGold: 98,
+    materials: { silverveinIron: 2, ancientBronze: 1 },
+    unlockOutpostLevel: 1,
+    effectSummary:
+      'Detonates a violent 360° acoustic shockwave dealing heavy Resonance AoE damage, shattering tower shields, and igniting all foes. Shatters on toll.',
+    shatterLore:
+      'Cast too thin by Valen siege-alchemists. Its clapper strikes only once—turning its own casing into white-hot shrapnel.',
+  },
+  tideknell: {
+    id: 'tideknell',
+    name: 'Salt-Silver Tideknell',
+    subtitle: 'Fen-Mist Reliquary Chime · Single-Use',
+    imitatedLaw: 'Flawed Imitation of Flood & Frost',
+    accentColor: '#2dd4bf',
+    glowColor: '#ccfbf1',
+    craftGold: 70,
+    buyGold: 105,
+    materials: { saltLinen: 2, relicScrap: 1 },
+    unlockOutpostLevel: 2,
+    effectSummary:
+      'Bathes the courtyard in cold silver mist, restoring 38% Max HP & +30 MP to all four companions while chilling nearby foes. Shatters on toll.',
+    shatterLore:
+      'Soldered with Drowned-March river silver. When rung, condensation freezes across the rim and snaps the bell cleanly in two.',
+  },
+  hollowChime: {
+    id: 'hollowChime',
+    name: 'Collegium Hollow-Chime',
+    subtitle: 'Black-Vault Echo Casting · Single-Use',
+    imitatedLaw: 'Flawed Imitation of Summoning',
+    accentColor: '#c084fc',
+    glowColor: '#f3e8ff',
+    craftGold: 85,
+    buyGold: 125,
+    materials: { relicScrap: 2, ancientBronze: 1 },
+    unlockOutpostLevel: 2,
+    effectSummary:
+      'Unleashes 5 homing phantom bronze bolts that seek & pierce foes across the ruin and immediately resets Link Swap cooldown. Shatters on toll.',
+    shatterLore:
+      'Banned by Oakhaven’s inquisitors because the bronze screams like a choir of drowned clerks in the split-second before it ruptures.',
+  },
+  curfewBell: {
+    id: 'curfewBell',
+    name: 'Iron-Choir Curfew Bell',
+    subtitle: 'Heavy Over-Tempered Handbell · Single-Use',
+    imitatedLaw: 'Flawed Imitation of Sovereign Ward',
+    accentColor: '#fbbf24',
+    glowColor: '#fef9c3',
+    craftGold: 110,
+    buyGold: 160,
+    materials: { silverveinIron: 2, relicScrap: 1, ancientBronze: 2 },
+    unlockOutpostLevel: 3,
+    effectSummary:
+      'Launches nearby enemies skyward for aerial juggles and wraps the crew in an Aegis Ward (3.5s Invulnerability & +35% Attack). Shatters on toll.',
+    shatterLore:
+      'Stamped with Cassian Vane’s early Foundry proof-mark. Even double-thick iron banding cannot keep mortal bronze from bursting under harmonic load.',
+  },
+};
+
+export interface OutpostLevelMeta {
+  level: number;
+  name: string;
+  stampsRequired: number;
+  perkSummary: string;
+  atkBonus: number;
+  maxHpBonus: number;
+  maxRationsBonus: number;
+}
+
+export const OUTPOST_LEVELS: OutpostLevelMeta[] = [
+  {
+    level: 1,
+    name: 'Wayside Salvage Camp',
+    stampsRequired: 0,
+    perkSummary: 'Basic Forge, Camp Hearth & Brasswright Field Anvil (2 Artificial Bell molds)',
+    atkBonus: 0,
+    maxHpBonus: 0,
+    maxRationsBonus: 0,
+  },
+  {
+    level: 2,
+    name: 'Silvervein Outpost',
+    stampsRequired: 2,
+    perkSummary: 'Unlocks Tideknell & Hollow-Chime molds, Old Fenn’s Exchange, +1 Max Ration, +15 Max HP',
+    atkBonus: 3,
+    maxHpBonus: 15,
+    maxRationsBonus: 1,
+  },
+  {
+    level: 3,
+    name: 'Bellmarch Scavenger Guild',
+    stampsRequired: 5,
+    perkSummary: 'Unlocks Iron-Choir Curfew Bell mold, +6 Party ATK, +30 Max HP, 15% Curio Discount',
+    atkBonus: 6,
+    maxHpBonus: 30,
+    maxRationsBonus: 1,
+  },
+  {
+    level: 4,
+    name: 'Free-Charter Brassworks',
+    stampsRequired: 8,
+    perkSummary: '+2 Max Rations, +10 Party ATK, +50 Max HP, +20% Artificial Bell Resonance',
+    atkBonus: 10,
+    maxHpBonus: 50,
+    maxRationsBonus: 2,
+  },
+  {
+    level: 5,
+    name: 'Sovereign Ruin-Runner Hall',
+    stampsRequired: 12,
+    perkSummary: 'Peak Frontier Hub · +15 Party ATK, +75 Max HP, +3 Max Rations, Master Peddler Stock',
+    atkBonus: 15,
+    maxHpBonus: 75,
+    maxRationsBonus: 3,
+  },
+];
+
+export function getOutpostLevel(stamps: number): OutpostLevelMeta {
+  let current = OUTPOST_LEVELS[0];
+  for (const tier of OUTPOST_LEVELS) {
+    if (stamps >= tier.stampsRequired) current = tier;
+  }
+  return current;
+}
+
+export const OUTPOST_COMMISSIONS: OutpostCommission[] = [
+  {
+    id: 'comm_river_rats',
+    title: 'Clear the Silvervein Approach',
+    clientName: 'Quartermaster Mira',
+    clientRole: 'Camp Supply Warden',
+    dialogue:
+      '“Wagons can’t even reach our campfires with brigands and cellar ghouls prowling the bend. Thin out fifteen of them and I’ll stamp your charter.”',
+    requirementText: 'Defeat 15 Enemies across any Ruins',
+    kind: 'enemies',
+    targetCount: 15,
+    stampsGranted: 1,
+    rewardGold: 85,
+    rewardBell: { id: 'stillchime', count: 1 },
+  },
+  {
+    id: 'comm_fenn_iron',
+    title: 'Lock-Plates for Old Fenn',
+    clientName: 'Old Fenn',
+    clientRole: 'Bellmarch Dockside Fence',
+    dialogue:
+      '“Every countinghouse in Bellmarch wants pre-war iron bolts on their cellar doors. Bring me four ingots of Salvaged Iron—no questions asked.”',
+    requirementText: 'Deliver 4 Salvaged Iron (consumes material)',
+    kind: 'material',
+    materialId: 'silverveinIron',
+    targetCount: 4,
+    stampsGranted: 1,
+    rewardGold: 120,
+    rewardBell: { id: 'sunderToller', count: 1 },
+  },
+  {
+    id: 'comm_orlan_test',
+    title: 'Acoustic Fracture Field-Test',
+    clientName: 'Master Orlan',
+    clientRole: 'Disgraced Collegium Brasswright',
+    dialogue:
+      '“True Brasswright bells endure forever; our mortal alloys shatter on the first note. Ring and shatter two Artificial Bells in live combat and tell me how the harmonics decay!”',
+    requirementText: 'Ring & Shatter 2 Artificial Bells in combat',
+    kind: 'bellsShattered',
+    targetCount: 2,
+    stampsGranted: 2,
+    rewardGold: 150,
+    rewardMaterial: { id: 'ancientBronze', count: 2 },
+  },
+  {
+    id: 'comm_link_cadence',
+    title: 'Vaelor Vanguard Drills',
+    clientName: 'Bounty Warden Vance',
+    clientRole: 'Borderland Militia Scout',
+    dialogue:
+      '“Garren says your four-person crew swaps blades faster than a Caelum lance-guard. Prove you can hold an 18-hit combo chain without dropping rhythm.”',
+    requirementText: 'Reach an 18+ Hit Combo in any stage',
+    kind: 'combo',
+    targetCount: 18,
+    stampsGranted: 2,
+    rewardGold: 165,
+    rewardBell: { id: 'tideknell', count: 2 },
+  },
+  {
+    id: 'comm_relic_filigree',
+    title: 'Collegium Smuggler’s Tithe',
+    clientName: 'Scribe Elian',
+    clientRole: 'Runaway Archive Clerk',
+    dialogue:
+      '“Oakhaven’s inquisitors burn any bronze ledger bearing Brasswright acoustic marks. Slip me four Engraved Relics so I can copy the inscriptions first.”',
+    requirementText: 'Deliver 4 Engraved Relics (consumes material)',
+    kind: 'material',
+    materialId: 'relicScrap',
+    targetCount: 4,
+    stampsGranted: 2,
+    rewardGold: 210,
+    rewardBell: { id: 'hollowChime', count: 2 },
+  },
+  {
+    id: 'comm_redgap_siege',
+    title: 'Break the Redgap Outriders',
+    clientName: 'Bounty Warden Vance',
+    clientRole: 'Borderland Militia Scout',
+    dialogue:
+      '“Valen arbalests and shield-bulwarks have fortified the crossroad ruin. Drive them off in the Redgap Crossroad Siege skirmish!”',
+    requirementText: 'Clear Skirmish I: Redgap Crossroad Siege',
+    kind: 'stageClear',
+    stageId: 'contract-redgap-siege',
+    targetCount: 1,
+    stampsGranted: 2,
+    rewardGold: 260,
+    rewardBell: { id: 'curfewBell', count: 2 },
+  },
+  {
+    id: 'comm_slayer_veteran',
+    title: 'Scourge of the Border Vaults',
+    clientName: 'Quartermaster Mira',
+    clientRole: 'Camp Supply Warden',
+    dialogue:
+      '“Word’s reached Bellmarch’s south gate—rival crews clear out when Alina’s banner shows up. Put sixty ruin foes in the dirt to cement our charter.”',
+    requirementText: 'Defeat 60 Total Enemies across expeditions',
+    kind: 'enemies',
+    targetCount: 60,
+    stampsGranted: 2,
+    rewardGold: 320,
+    rewardMaterial: { id: 'ancientBronze', count: 3 },
+  },
+  {
+    id: 'comm_choir_hunt',
+    title: 'Silence the Counterfeit Choir',
+    clientName: 'Master Orlan',
+    clientRole: 'Disgraced Collegium Brasswright',
+    dialogue:
+      '“An Iron Choir zealot is testing unstable black-bronze bells out in the Drowned Fens. Stop Inquisitor Morvain before he brings the marsh down!”',
+    requirementText: 'Clear Skirmish III: Drowned Fen Choir Hunt',
+    kind: 'stageClear',
+    stageId: 'contract-choir-hunt',
+    targetCount: 1,
+    stampsGranted: 3,
+    rewardGold: 420,
+    rewardBell: { id: 'curfewBell', count: 3 },
+  },
+];
+
+export const MATERIAL_META: Record<
+  MaterialId,
+  { name: string; color: string; shortDesc: string }
+> = {
+  silverveinIron: {
+    name: 'Salvaged Iron',
+    color: '#cbd5e1',
+    shortDesc: 'Rusted ingots and lock-plates pried from borderland ruins.',
+  },
+  saltLinen: {
+    name: 'Dry Provisions',
+    color: '#93c5fd',
+    shortDesc: 'Road-salted rations and clean bandages packed between ruins.',
+  },
+  relicScrap: {
+    name: 'Engraved Relics',
+    color: '#5eead4',
+    shortDesc: 'Pre-Collapse silver filigree fetched for good coin in Bellmarch.',
+  },
+  ancientBronze: {
+    name: 'Old-Age Bronze',
+    color: '#fbbf24',
+    shortDesc: 'Resonant pre-war scrap melted down to cast single-use Artificial Bells.',
+  },
+};
+
+export const HERO_PROFILES: Record<HeroId, HeroProfile> = {
+  alina: {
+    id: 'alina',
+    name: 'Alina',
+    title: 'Borderland Ruin-Salvager',
+    faction: 'Independent Crew',
+    role: 'Vanguard · Sword & Spark',
+    weaponName: 'Road-Steel Longsword',
+    skillName: 'Cinder Lunge',
+    skillDesc:
+      'Channels a flint-ember spark along her blade for a lunging horizontal cleave that staggers ruin foes.',
+    accentColor: '#d9a441',
+    baseAttributes: { strength: 10, agility: 11, vitality: 10, resonance: 10 },
+    autoGrowth: { strength: 1, agility: 1 },
+    baseHp: 118,
+    baseMp: 64,
+    baseAtk: 14,
+    baseDef: 6,
+    baseCrit: 11,
+    moveSpeed: 300,
+  },
+  sareth: {
+    id: 'sareth',
+    name: 'Sareth',
+    title: 'Ex-Valen Scout & Tracker',
+    faction: 'Redgap Outrider',
+    role: 'Ranger · High Agility',
+    weaponName: 'Ironback Recurve',
+    skillName: 'Volley of Redgap',
+    skillDesc:
+      'Leaps backward and fires a fanned 5-arrow piercing volley with high Agility critical scaling.',
+    accentColor: '#4ade80',
+    baseAttributes: { strength: 8, agility: 14, vitality: 8, resonance: 8 },
+    autoGrowth: { agility: 2 },
+    baseHp: 98,
+    baseMp: 60,
+    baseAtk: 12,
+    baseDef: 5,
+    baseCrit: 16,
+    moveSpeed: 340,
+  },
+  garren: {
+    id: 'garren',
+    name: 'Ser Garren',
+    title: 'Disgraced Knight of Vaelor',
+    faction: 'Ex-Crown of Caelum',
+    role: 'Armored Knight · High Strength',
+    weaponName: 'Vaelor Broadsword',
+    skillName: 'Shield-Breaker Slam',
+    skillDesc:
+      'Charges forward behind his steel-rimmed kite shield, shattering enemy guard before a heavy cleave.',
+    accentColor: '#93c5fd',
+    baseAttributes: { strength: 14, agility: 7, vitality: 15, resonance: 6 },
+    autoGrowth: { strength: 1, vitality: 1 },
+    baseHp: 156,
+    baseMp: 54,
+    baseAtk: 16,
+    baseDef: 11,
+    baseCrit: 8,
+    moveSpeed: 268,
+  },
+  vespera: {
+    id: 'vespera',
+    name: 'Vespera',
+    title: 'Runaway Fire-Binder',
+    faction: 'Ex-Oakhaven Collegium',
+    role: 'Sorcerer · Pyromancy',
+    weaponName: 'Curved Ritual Seax',
+    skillName: 'Ember Barrage',
+    skillDesc:
+      'Hurls surging waves of crimson-orange hellfire that pierce enemy ranks and leave targets burning.',
+    accentColor: '#f97316',
+    baseAttributes: { strength: 7, agility: 11, vitality: 7, resonance: 16 },
+    autoGrowth: { resonance: 2 },
+    baseHp: 88,
+    baseMp: 82,
+    baseAtk: 13,
+    baseDef: 4,
+    baseCrit: 14,
+    moveSpeed: 316,
+  },
+};
+
+export const FORGE_TIERS: ForgeTier[] = [
+  {
+    tier: 1,
+    titleSuffix: 'Scavenged',
+    atkBonus: 0,
+    critBonus: 0,
+    goldCost: 0,
+    materials: {},
+    auraColor: '#d9a441',
+  },
+  {
+    tier: 2,
+    titleSuffix: 'Silvervein',
+    atkBonus: 11,
+    critBonus: 4,
+    goldCost: 95,
+    materials: { silverveinIron: 3 },
+    auraColor: '#93c5fd',
+  },
+  {
+    tier: 3,
+    titleSuffix: 'Relic-Honed',
+    atkBonus: 25,
+    critBonus: 8,
+    goldCost: 210,
+    materials: { silverveinIron: 4, relicScrap: 3 },
+    auraColor: '#5eead4',
+  },
+  {
+    tier: 4,
+    titleSuffix: 'Kiln-Tempered',
+    atkBonus: 44,
+    critBonus: 13,
+    goldCost: 380,
+    materials: { relicScrap: 5, ancientBronze: 2 },
+    auraColor: '#f97316',
+  },
+  {
+    tier: 5,
+    titleSuffix: 'Old-Age Masterwork',
+    atkBonus: 68,
+    critBonus: 18,
+    goldCost: 640,
+    materials: { relicScrap: 7, ancientBronze: 4 },
+    auraColor: '#fbbf24',
+  },
+];
+
+export const SKILL_TREE: SkillDefinition[] = [
+  {
+    id: 'ironDiscipline',
+    name: 'Scavenger’s Edge',
+    branch: 'Vanguard',
+    maxRank: 5,
+    description: 'Sharpens raw martial prowess and weapon leverage for the entire crew.',
+    effectPerRank: '+3 STR & +2% Crit per rank',
+  },
+  {
+    id: 'footwork',
+    name: 'Ruin-Runner Stride',
+    branch: 'Vanguard',
+    maxRank: 5,
+    description: 'Improves agility, upward launchers, and airborne plunge strikes.',
+    effectPerRank: '+3 AGI & +12% Aerial / Plunge Damage',
+  },
+  {
+    id: 'vaelorBastion',
+    name: 'Vaelor Shield Drill',
+    branch: 'Vanguard',
+    maxRank: 5,
+    description: 'Reinforces vitality and defensive poise inside cramped vault ambushes.',
+    effectPerRank: '+3 VIT & +20 Max HP per rank',
+  },
+  {
+    id: 'salvageSense',
+    name: 'Sharp Eye for Salvage',
+    branch: 'Salvage',
+    maxRank: 4,
+    description: 'Boosts Experience earned from defeated foes and speeds MP recovery.',
+    effectPerRank: '+15% XP Yield & faster MP regen',
+  },
+  {
+    id: 'emberCraft',
+    name: 'Ember & Arcana',
+    branch: 'Salvage',
+    maxRank: 4,
+    description: 'Amplifies Alina’s Cinder Lunge, Vespera’s flames, and every hero skill.',
+    effectPerRank: '+3 RES & +12% Skill Power',
+  },
+  {
+    id: 'cinderLeech',
+    name: 'Vespera’s Siphon',
+    branch: 'Salvage',
+    maxRank: 3,
+    description: 'Draws faint vitality back on every weapon hit and flame burn.',
+    effectPerRank: '+2% Lifesteal per rank',
+  },
+  {
+    id: 'linkAssault',
+    name: 'Crew Ambush Link',
+    branch: 'Tactics',
+    maxRank: 4,
+    description: 'Increases Link Swap Cross-Strike burst damage when tagging companions mid-combo.',
+    effectPerRank: '+24% Link Burst Damage',
+  },
+  {
+    id: 'swiftRelief',
+    name: 'Quick Rotation',
+    branch: 'Tactics',
+    maxRank: 3,
+    description: 'Reduces Link Swap cooldown and restores MP whenever a companion tags in.',
+    effectPerRank: '-18% Cooldown & +10 MP on Swap',
+  },
+  {
+    id: 'brassAcoustics',
+    name: 'Counterfeit Resonance',
+    branch: 'Tactics',
+    maxRank: 4,
+    description:
+      'Extracts maximum acoustic shockwave force and duration before an Artificial Bell shatters.',
+    effectPerRank: '+22% Artificial Bell Power & +1.2s Effect Duration',
+  },
+];
+
+export const MEAL_RECIPES: MealRecipe[] = [
+  {
+    id: 'riverStew',
+    name: 'Silvervein Camp Stew',
+    description:
+      'Salted pork and wild leeks simmered in a tin kettle. Permanently boosts Vitality & HP, packs 2 Rations.',
+    goldCost: 45,
+    materials: { saltLinen: 2 },
+    rationsGranted: 2,
+    permanentBonus: { maxHp: 14, vitality: 1 },
+  },
+  {
+    id: 'alderJerky',
+    name: 'Smoked Road Venison',
+    description:
+      'Tough traveling jerky favored by ruin crews. Permanently increases Strength and packs 2 Rations.',
+    goldCost: 70,
+    materials: { saltLinen: 2, silverveinIron: 1 },
+    rationsGranted: 2,
+    permanentBonus: { strength: 2 },
+  },
+  {
+    id: 'trackerTea',
+    name: 'Pine-Needle Tonic',
+    description:
+      'Steeped by Sareth over dying embers. Permanently boosts Agility & Resonance and packs 3 Rations.',
+    goldCost: 110,
+    materials: { saltLinen: 2, relicScrap: 1 },
+    rationsGranted: 3,
+    permanentBonus: { agility: 2, resonance: 1 },
+  },
+  {
+    id: 'salvagerFeast',
+    name: 'Bellmarch Haul Supper',
+    description:
+      'A full roast celebrating a clean vault raid. Permanently boosts STR, AGI, VIT, RES, and Max HP.',
+    goldCost: 200,
+    materials: { saltLinen: 3, ancientBronze: 1 },
+    rationsGranted: 4,
+    permanentBonus: { maxHp: 22, strength: 2, agility: 2, vitality: 2, resonance: 2 },
+  },
+];
+
+export const STAGES: StageConfig[] = [
+  {
+    id: 'mossbound-tollhouse',
+    index: 0,
+    chapterLabel: 'Ruin I',
+    name: 'Mossbound Tollhouse',
+    region: 'Silvervein River Bend',
+    recommendedLevel: 1,
+    length: 2650,
+    theme: 'tollhouse',
+    description:
+      'An overgrown river tollhouse abandoned after the border skirmishes. Rival scavengers, fen skitterers, and crossbow lookouts guard its coin cellar.',
+    storyExcerpt:
+      '“Easy silver, Alina,” Vespera smirks from the broken archway. “Assuming we clear out the river rats before dusk.”',
+    bossName: 'Cutthroat Vey',
+    bossTitle: 'River-Bend Scavenger Boss',
+    bossKind: 'bossBrigand',
+    enemyPool: ['brigand', 'fenLeech', 'wisp', 'crossbowman'],
+    materialRewards: ['silverveinIron', 'saltLinen'],
+    relicId: 'silvervein_tollbox',
+    relicName: 'Silvervein Brass Tollbox',
+  },
+  {
+    id: 'sunken-granary',
+    index: 1,
+    chapterLabel: 'Ruin II',
+    name: 'Sunken Granary Vaults',
+    region: 'Old Bellmarch Outskirts',
+    recommendedLevel: 2,
+    length: 2800,
+    theme: 'granary',
+    description:
+      'Collapsed merchant cellars half-buried in silt. Cellar ghouls, skittering fen leeches, and rogue pyromancers lurk around sealed iron coffers.',
+    storyExcerpt:
+      'Garren taps a rusted lintel with his pommel. “Old Republic brickwork. Whatever they bricked up down here paid well.”',
+    bossName: 'Mire-Hound Garm',
+    bossTitle: 'Cellar Alpha Stalker',
+    bossKind: 'bossHound',
+    enemyPool: ['ghoul', 'fenLeech', 'brigand', 'collegiumAcolyte'],
+    materialRewards: ['silverveinIron', 'saltLinen'],
+    relicId: 'grain_seal',
+    relicName: 'Stamped Merchant Grain Seal',
+  },
+  {
+    id: 'ironback-watchtower',
+    index: 2,
+    chapterLabel: 'Ruin III',
+    name: 'Ironback Watchtower',
+    region: 'Redgap Ridge',
+    recommendedLevel: 3,
+    length: 2950,
+    theme: 'watchtower',
+    description:
+      'A wind-scoured border tower cracked by siege fire. Valen deserters, tower-shield bulwarks, and arbalests hold the upper stone walkways.',
+    storyExcerpt:
+      'Sareth eyes the boot-marks in the mud. “Valen iron nails—and heavy pavilion shields. Use heavy finishers or a Sunder-Toller to crack their guard.”',
+    bossName: 'Sergeant Harsk',
+    bossTitle: 'Ironback Deserter Captain',
+    bossKind: 'bossBrigand',
+    enemyPool: ['deserter', 'crossbowman', 'shieldbearer', 'wisp'],
+    materialRewards: ['silverveinIron', 'relicScrap'],
+    relicId: 'signal_horn',
+    relicName: 'Caelum Silver Signal Horn',
+  },
+  {
+    id: 'drowned-abbey',
+    index: 3,
+    chapterLabel: 'Ruin IV',
+    name: 'Drowned Abbey of St. Orin',
+    region: 'Misty Peat Fens',
+    recommendedLevel: 4,
+    length: 3050,
+    theme: 'abbey',
+    description:
+      'Half-submerged cloisters glowing with pale fen-lights. Hollow husks, Choir bell-cultists, and drifting shades guard the reliquary balconies.',
+    storyExcerpt:
+      'Vespera catches a pale spark on her glove. “Listen—someone down here is ringing cheap counterfeit bronze. Interrupt those Choir zealots fast.”',
+    bossName: 'Abbey Warden Vael',
+    bossTitle: 'Rusted Reliquary Guardian',
+    bossKind: 'bossWarden',
+    enemyPool: ['husk', 'wraith', 'bellCultist', 'wisp'],
+    materialRewards: ['saltLinen', 'relicScrap'],
+    relicId: 'reliquary_key',
+    relicName: 'Tarnished Reliquary Key',
+  },
+  {
+    id: 'ashen-kiln',
+    index: 4,
+    chapterLabel: 'Ruin V',
+    name: 'Ashen Kiln Catacombs',
+    region: 'Borderland Foothills',
+    recommendedLevel: 5,
+    length: 3150,
+    theme: 'kiln',
+    description:
+      'Ancient soot-blackened bronze foundries humming with residual heat. Heavy automatons, Collegium pyromancers, and shield bulwarks block the deep vaults.',
+    storyExcerpt:
+      'Alina lifts a cracked bell casting from the slag heap. “Dozens of shattered bronze shells... someone spent years trying to copy pre-Collapse bells here.”',
+    bossName: 'Kiln-Keeper Brakk',
+    bossTitle: 'Forged Foundry Automaton',
+    bossKind: 'bossBrute',
+    enemyPool: ['automaton', 'collegiumAcolyte', 'bellCultist', 'shieldbearer'],
+    materialRewards: ['relicScrap', 'ancientBronze'],
+    relicId: 'bronze_fork',
+    relicName: 'Cracked Acoustic Tuning Fork',
+  },
+  {
+    id: 'alderbrook-ridge',
+    index: 5,
+    chapterLabel: 'Ruin VI · Finale',
+    name: 'Approach to Alderbrook Ridge',
+    region: 'Outside the Hillside Cave',
+    recommendedLevel: 6,
+    length: 3000,
+    theme: 'caveApproach',
+    description:
+      'Night rain sweeps the pine ridge above Alderbrook. Fight past Iron Choir scouts, shades, and ridge beasts to reach the mouth of the hillside cave.',
+    storyExcerpt:
+      'Rain drums on Alina’s hood as the dark cave mouth looms ahead. Every counterfeit chime in her pack hums faintly—answering something real inside the stone.',
+    bossName: 'Hollow Ridge-Stalker',
+    bossTitle: 'Prologue’s Threshold Terror',
+    bossKind: 'bossStalker',
+    enemyPool: ['deserter', 'wraith', 'bellCultist', 'crossbowman', 'ghoul'],
+    materialRewards: ['relicScrap', 'ancientBronze'],
+    relicId: 'survey_sketch',
+    relicName: 'Charcoal Cave Survey Sketch',
+    isFinalApproach: true,
+  },
+];
+
+// Repeatable Eiyuden-style High-Intensity Frontier Combat Contracts (unlocked as you progress!)
+export const CONTRACT_STAGES: StageConfig[] = [
+  {
+    id: 'contract-redgap-siege',
+    index: 100,
+    chapterLabel: 'Skirmish I',
+    name: 'Redgap Crossroad Siege',
+    region: 'Eastern Border Barricade',
+    recommendedLevel: 3,
+    length: 2600,
+    theme: 'watchtower',
+    description:
+      'High-density combat bounty! Break through fortified Valen shield-walls, arbalest volleys, and elite outriders for heavy Iron & Bronze salvage.',
+    storyExcerpt:
+      '“Shields in front, crossbows on the ledges!” Garren draws his Vaelor broadsword. “Show them how a four-blade crew clears a barricade!”',
+    bossName: 'Vanguard CaptainKrell',
+    bossTitle: 'Valen Ironclad Enforcer',
+    bossKind: 'bossBrigand',
+    enemyPool: ['shieldbearer', 'crossbowman', 'deserter', 'brigand'],
+    materialRewards: ['silverveinIron', 'ancientBronze'],
+    relicId: 'contract_seal_1',
+    relicName: 'Valen Barricade Dispatch',
+    isContract: true,
+    unlockStageReq: 1,
+  },
+  {
+    id: 'contract-smuggler-vaults',
+    index: 101,
+    chapterLabel: 'Skirmish II',
+    name: 'Smuggler’s Collegium Vaults',
+    region: 'Sunken Countinghouse Cellars',
+    recommendedLevel: 4,
+    length: 2750,
+    theme: 'granary',
+    description:
+      'Raid an illegal underground bell-foundry packed with rogue Collegium pyromancers, bronze automatons, and unstable counterfeit bell caches.',
+    storyExcerpt:
+      'Vespera grins at the scorched Collegium seals. “My old tutors hated smugglers copying their bell notes. Let’s confiscate the bronze AND the silver.”',
+    bossName: 'Crucible-MasterVenn',
+    bossTitle: 'Rogue Acoustic Alchemist',
+    bossKind: 'bossBrute',
+    enemyPool: ['collegiumAcolyte', 'automaton', 'bellCultist', 'ghoul'],
+    materialRewards: ['relicScrap', 'ancientBronze'],
+    relicId: 'contract_seal_2',
+    relicName: 'Counterfeit Mold Ledger',
+    isContract: true,
+    unlockStageReq: 2,
+  },
+  {
+    id: 'contract-choir-hunt',
+    index: 102,
+    chapterLabel: 'Skirmish III',
+    name: 'Drowned Fen Choir Hunt',
+    region: 'Northern Salt-Tribe Fords',
+    recommendedLevel: 6,
+    length: 2950,
+    theme: 'abbey',
+    description:
+      'Elite gauntlet across flooded arches! Battle Choir bell-fanatics, hollow shades, and fen packs led by an Iron Choir inquisitor wielding unstable chimes.',
+    storyExcerpt:
+      'Sareth lowers his bow into the mist. “Iron Choir scouts this far west... Cassian Vane is hunting every scrap of resonant bronze in Aressia.”',
+    bossName: 'Inquisitor Morvain',
+    bossTitle: 'Iron Choir Bell-Hunter',
+    bossKind: 'bossInquisitor',
+    enemyPool: ['bellCultist', 'wraith', 'shieldbearer', 'fenLeech', 'husk'],
+    materialRewards: ['relicScrap', 'ancientBronze'],
+    relicId: 'contract_seal_3',
+    relicName: 'Iron Choir Ash-Compass',
+    isContract: true,
+    unlockStageReq: 4,
+  },
+];
+
+export const ALL_STAGES: StageConfig[] = [...STAGES, ...CONTRACT_STAGES];
+
+export const LORE_CODEX: LoreEntry[] = [
+  {
+    id: 'crew_ledger',
+    title: 'The Salvage Crew Before Alderbrook',
+    category: 'Prologue’s Prologue',
+    body: 'Before the night of the Stillbell, Alina made her living combing Aressia’s forgotten border ruins alongside Sareth, Ser Garren, and Vespera. No prophecies, no noble banners—just lockpicks, iron pry-bars, and whatever silver could be hauled back to Bellmarch before rival scavengers or border patrols noticed.',
+  },
+  {
+    id: 'artificial_bells_note',
+    title: 'Why Artificial Bells Shatter',
+    category: 'Brasswright Treatise · Master Orlan',
+    body: 'For two centuries, Oakhaven’s Collegium and Valen’s siege foundries have melted Old-Age Bronze scrap into counterfeit “Artificial Bells.” Though an impure casting can mimic a fraction of a true Bell’s acoustic law—stalling time, unleashing concussive fire, or calling cold fen-mist—mortal metallurgy cannot survive the harmonic feedback. Every Artificial Bell cracks and shatters into worthless shards on its very first toll.',
+  },
+  {
+    id: 'tollhouse_note',
+    title: 'Silvervein River Toll Ledgers',
+    category: 'Ruin I · Recover Brass Tollbox',
+    unlockRequirement: 'silvervein_tollbox',
+    body: 'Every bridge along the Silvervein changed hands three times in ten years. Inside the old brass tollbox sits a sketch map marking five forgotten border ruins—and a sixth X scratched in fresh charcoal high on the ridge above Alderbrook.',
+  },
+  {
+    id: 'granary_note',
+    title: 'Bellmarch’s Buried Cellars',
+    category: 'Ruin II · Recover Grain Seal',
+    unlockRequirement: 'grain_seal',
+    body: 'Merchants of Bellmarch bribed Valen, Caelum, and Oakhaven alike, burying spare silver under granary floors whenever armies marched near Redgap Pass. Half the owners never returned to dig it up.',
+  },
+  {
+    id: 'watchtower_note',
+    title: 'Valen Boot-Irons at Redgap',
+    category: 'Ruin III · Recover Signal Horn',
+    unlockRequirement: 'signal_horn',
+    body: 'Sareth silently pockets a stamped Valen garrison token found in the watchtower. Deserters aren’t the only ones moving west through Redgap—something has stirred the eastern border patrols.',
+  },
+  {
+    id: 'abbey_note',
+    title: 'St. Orin’s Flooded Reliquary',
+    category: 'Ruin IV · Recover Reliquary Key',
+    unlockRequirement: 'reliquary_key',
+    body: 'Inscribed along the abbey’s damp archways are warnings about old-age acoustic bronze that never fully goes quiet once struck. Most clerics dismissed it as superstition.',
+  },
+  {
+    id: 'kiln_note',
+    title: 'The Old Kiln’s Acoustic Bronze',
+    category: 'Ruin V · Recover Tuning Fork',
+    unlockRequirement: 'bronze_fork',
+    body: 'The cracked tuning fork vibrates gently when held near the eastern ridge. Whoever built these foothills kilns wasn’t forging swords—they were casting hollow resonant bronze.',
+  },
+  {
+    id: 'ridge_note',
+    title: 'At the Mouth of the Hillside Cave',
+    category: 'Ruin VI · Recover Survey Sketch',
+    unlockRequirement: 'survey_sketch',
+    body: 'The charcoal sketch points straight to a narrow stone niche tucked deep inside the hillside ruin above Alderbrook. Rain pours down the pine ridge as Alina pauses at the dark entrance—unaware that inside waits a true Bell that will NOT shatter when it rings.',
+  },
+];
+
+export const RARITY_COLORS: Record<
+  GearRarity,
+  { text: string; border: string; bg: string; beam: string }
+> = {
+  Common: { text: '#dfd7c8', border: '#5c5044', bg: '#25201b', beam: '#d6cfc2' },
+  Rare: { text: '#60a5fa', border: '#2e5d96', bg: '#182436', beam: '#60a5fa' },
+  Epic: { text: '#c084fc', border: '#6c3fa0', bg: '#261a36', beam: '#c084fc' },
+  Relic: { text: '#fbbf24', border: '#a36e18', bg: '#332411', beam: '#fbbf24' },
+};
+
+const SLOT_NOUNS: Record<GearSlot, string[]> = {
+  weapon: ['Arming Blade', 'Recurve', 'Broadsword', 'Seax', 'Steel'],
+  armor: ['Cloak', 'Brigandine', 'Surcoat', 'Mantle', 'Leather'],
+  ring: ['Signet', 'Band', 'Seal', 'Loop'],
+  charm: ['Talisman', 'Lantern-Charm', 'Brooch', 'Locket'],
+};
+
+const PREFIXES: Record<GearRarity, string[]> = {
+  Common: ['Salvaged', 'Road-Crew', 'Tollhouse', 'Weathered'],
+  Rare: ['Silvervein', 'Vaelor', 'Redgap', 'Abbey'],
+  Epic: ['Kiln-Forged', 'Caelum', 'Oakhaven', 'Fen-Walker'],
+  Relic: ['Old-Age', 'Brasswright', 'Sovereign', 'Aressian'],
+};
+
+const FLAVORS: string[] = [
+  'Pried from a moss-choked coffer along the Silvervein river road.',
+  'Stamped with the worn mint-mark of Bellmarch’s merchant guild.',
+  'Smells faintly of pine smoke and kiln soot.',
+  'A lucky find from an untouched borderland ruin vault.',
+  'Heavy in the palm and finely balanced for close ruin fighting.',
+];
+
+export function generateEquipmentLoot(
+  stageLevel: number,
+  guaranteedMinRarity?: GearRarity
+): EquipmentItem {
+  const slots: GearSlot[] = ['weapon', 'armor', 'ring', 'charm'];
+  const slot = slots[Math.floor(Math.random() * slots.length)];
+
+  const roll = Math.random();
+  let rarity: GearRarity = 'Common';
+  if (roll > 0.91 - stageLevel * 0.022) rarity = 'Relic';
+  else if (roll > 0.68 - stageLevel * 0.03) rarity = 'Epic';
+  else if (roll > 0.35 - stageLevel * 0.03) rarity = 'Rare';
+
+  const order: GearRarity[] = ['Common', 'Rare', 'Epic', 'Relic'];
+  if (guaranteedMinRarity && order.indexOf(rarity) < order.indexOf(guaranteedMinRarity)) {
+    rarity = guaranteedMinRarity;
+  }
+
+  const mult =
+    rarity === 'Relic' ? 2.15 : rarity === 'Epic' ? 1.6 : rarity === 'Rare' ? 1.25 : 1.0;
+  const lvl = Math.max(1, stageLevel + (Math.random() > 0.6 ? 1 : 0));
+
+  const stats: EquipmentStats = {};
+  if (slot === 'weapon') {
+    stats.atk = Math.round((5 + lvl * 2.6) * mult);
+    stats.strength = Math.max(1, Math.round((1.5 + lvl * 0.75) * mult));
+    if (Math.random() > 0.4) {
+      stats.agility = Math.max(1, Math.round((1 + lvl * 0.5) * mult));
+    }
+  } else if (slot === 'armor') {
+    stats.maxHp = Math.round((18 + lvl * 10) * mult);
+    stats.def = Math.round((2 + lvl * 1.1) * mult);
+    stats.vitality = Math.max(1, Math.round((1.5 + lvl * 0.7) * mult));
+  } else if (slot === 'ring') {
+    stats.agility = Math.max(1, Math.round((1.6 + lvl * 0.75) * mult));
+    stats.critChance = Math.round((2 + lvl * 0.85) * mult);
+    if (Math.random() > 0.45) {
+      stats.strength = Math.max(1, Math.round((1 + lvl * 0.5) * mult));
+    }
+  } else {
+    stats.resonance = Math.max(1, Math.round((1.8 + lvl * 0.8) * mult));
+    stats.xpBonus = Math.round((8 + lvl * 2.4) * mult);
+  }
+
+  if (rarity !== 'Common') {
+    const pick = Math.random();
+    if (pick < 0.33) stats.linkBonus = Math.round(10 * mult);
+    else if (pick < 0.66) stats.lifesteal = Math.max(2, Math.round(2 * mult));
+    else stats.critChance = (stats.critChance ?? 0) + Math.round(3 * mult);
+  }
+
+  if (rarity === 'Relic') {
+    stats.strength = (stats.strength ?? 0) + 2;
+    stats.agility = (stats.agility ?? 0) + 2;
+    stats.resonance = (stats.resonance ?? 0) + 2;
+  }
+
+  const prefixList = PREFIXES[rarity];
+  const nounList = SLOT_NOUNS[slot];
+  const name = `${prefixList[Math.floor(Math.random() * prefixList.length)]} ${
+    nounList[Math.floor(Math.random() * nounList.length)]
+  }`;
+
+  return {
+    id: `tb_loot_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    name,
+    slot,
+    rarity,
+    level: lvl,
+    stats,
+    sellValue: Math.round((26 + lvl * 14) * mult),
+    flavor: FLAVORS[Math.floor(Math.random() * FLAVORS.length)],
+  };
+}

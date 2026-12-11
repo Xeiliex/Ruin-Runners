@@ -1,0 +1,408 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { CombatHud } from './components/CombatHud';
+import { PartyGearPanel } from './components/PartyGearPanel';
+import {
+  PauseModal,
+  PrologueFinaleModal,
+  StageResultModal,
+} from './components/StageResultModal';
+import { TitleScreen } from './components/TitleScreen';
+import { TownHub } from './components/TownHub';
+import { STAGES } from './game/data';
+import { GameEngine } from './game/GameEngine';
+import { clearSave, createInitialSave, grantXp, loadSave, persistSave } from './game/save';
+import { sound } from './game/sound';
+import type {
+  ArtificialBellId,
+  EquipmentItem,
+  GameScreen,
+  HeroId,
+  HudSnapshot,
+  MaterialId,
+  SaveData,
+  StageConfig,
+  StageRank,
+  StageRunSummary,
+} from './game/types';
+
+const RANK_ORDER: Record<StageRank, number> = { S: 4, A: 3, B: 2, C: 1 };
+
+export default function App() {
+  const [savedRecord, setSavedRecord] = useState<SaveData | null>(() => loadSave());
+  const [save, setSave] = useState<SaveData>(() => loadSave() ?? createInitialSave());
+  const [screen, setScreen] = useState<GameScreen>('TITLE');
+  const [activeStage, setActiveStage] = useState<StageConfig>(STAGES[0]);
+  const [runId, setRunId] = useState(0);
+  const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [lastSummary, setLastSummary] = useState<StageRunSummary | null>(null);
+  const [gearDrawerOpen, setGearDrawerOpen] = useState(false);
+  const [muted, setMuted] = useState<boolean>(() => sound.isMuted());
+
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+  const saveRef = useRef<SaveData>(save);
+  saveRef.current = save;
+
+  const commitSave = useCallback((next: SaveData, syncToEngine = true) => {
+    saveRef.current = next;
+    setSave(next);
+    setSavedRecord(next);
+    persistSave(next);
+    if (syncToEngine && engineRef.current) {
+      engineRef.current.syncSave(next);
+    }
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    const nextMuted = sound.toggleMute();
+    setMuted(nextMuted);
+  }, []);
+
+  const handleStartOrContinue = useCallback(() => {
+    if (!savedRecord) {
+      persistSave(save);
+      setSavedRecord(save);
+    }
+    setScreen('TOWN');
+  }, [savedRecord, save]);
+
+  const handleStartStage = useCallback(
+    (stage: StageConfig) => {
+      if (!savedRecord) {
+        persistSave(save);
+        setSavedRecord(save);
+      }
+      setActiveStage(stage);
+      setLastSummary(null);
+      setGearDrawerOpen(false);
+      setHud(null);
+      setRunId((n) => n + 1);
+      setScreen('PLAYING');
+    },
+    [savedRecord, save]
+  );
+
+  const handleResetSave = useCallback(() => {
+    clearSave();
+    const fresh = createInitialSave();
+    saveRef.current = fresh;
+    setSave(fresh);
+    setSavedRecord(null);
+  }, []);
+
+  const handleLiveXpGained = useCallback(
+    (xpAmount: number): { leveledUp: boolean; newLevel: number } => {
+      const current = saveRef.current;
+      const { nextSave, levelsGained } = grantXp(current, xpAmount);
+      commitSave(nextSave);
+      return { leveledUp: levelsGained > 0, newLevel: nextSave.level };
+    },
+    [commitSave]
+  );
+
+  const handleLootCollected = useCallback(
+    (item: EquipmentItem) => {
+      const current = saveRef.current;
+      if (current.inventory.some((i) => i.id === item.id)) return;
+      commitSave({
+        ...current,
+        inventory: [item, ...current.inventory].slice(0, 60),
+      });
+    },
+    [commitSave]
+  );
+
+  // Single-use Artificial Bells shatter permanently the moment they are rung in combat!
+  const handleBellConsumed = useCallback(
+    (
+      _bellId: ArtificialBellId,
+      nextBells: Record<ArtificialBellId, number>,
+      nextEquipped: ArtificialBellId
+    ) => {
+      const current = saveRef.current;
+      commitSave(
+        {
+          ...current,
+          artificialBells: nextBells,
+          equippedBell: nextEquipped,
+          totalBellsShattered: (current.totalBellsShattered || 0) + 1,
+        },
+        false
+      );
+    },
+    [commitSave]
+  );
+
+  const handleBellFoundInStage = useCallback(
+    (bellId: ArtificialBellId) => {
+      const current = saveRef.current;
+      commitSave(
+        {
+          ...current,
+          artificialBells: {
+            ...current.artificialBells,
+            [bellId]: (current.artificialBells[bellId] || 0) + 1,
+          },
+        },
+        false
+      );
+    },
+    [commitSave]
+  );
+
+  const handleBellEquippedChange = useCallback(
+    (nextEquipped: ArtificialBellId) => {
+      const current = saveRef.current;
+      commitSave(
+        {
+          ...current,
+          equippedBell: nextEquipped,
+        },
+        false
+      );
+    },
+    [commitSave]
+  );
+
+  const handleStageEnd = useCallback(
+    (rawSummary: StageRunSummary) => {
+      const current = saveRef.current;
+
+      const nextMaterials = { ...current.materials };
+      (Object.keys(rawSummary.materialsFound) as MaterialId[]).forEach((mat) => {
+        nextMaterials[mat] = (nextMaterials[mat] || 0) + (rawSummary.materialsFound[mat] || 0);
+      });
+
+      const nextBestRanks = { ...current.bestRanks };
+      if (rawSummary.victory) {
+        const existingRank = nextBestRanks[rawSummary.stageId];
+        if (!existingRank || RANK_ORDER[rawSummary.rank] > RANK_ORDER[existingRank]) {
+          nextBestRanks[rawSummary.stageId] = rawSummary.rank;
+        }
+      }
+
+      const stageIdx = STAGES.findIndex((s) => s.id === rawSummary.stageId);
+      const nextUnlocked =
+        rawSummary.victory && stageIdx >= 0
+          ? Math.min(STAGES.length - 1, Math.max(current.unlockedStageIndex, stageIdx + 1))
+          : current.unlockedStageIndex;
+
+      const nextRelics =
+        rawSummary.relicRecovered && !current.relicsFound.includes(rawSummary.relicRecovered)
+          ? [...current.relicsFound, rawSummary.relicRecovered]
+          : current.relicsFound;
+
+      const nextCleared =
+        rawSummary.victory && !(current.clearedStages || []).includes(rawSummary.stageId)
+          ? [...(current.clearedStages || []), rawSummary.stageId]
+          : current.clearedStages || [];
+
+      const updated: SaveData = {
+        ...current,
+        gold: current.gold + rawSummary.goldEarned,
+        salvageEchoes: current.salvageEchoes + rawSummary.echoesAbsorbed,
+        materials: nextMaterials,
+        relicsFound: nextRelics,
+        clearedStages: nextCleared,
+        unlockedStageIndex: nextUnlocked,
+        bestRanks: nextBestRanks,
+        totalEnemiesDefeated: current.totalEnemiesDefeated + rawSummary.enemiesDefeated,
+        highestCombo: Math.max(current.highestCombo, rawSummary.maxCombo),
+        rations: Math.max(2, Math.min(current.maxRations, current.rations)),
+        completedFinale:
+          current.completedFinale || (rawSummary.victory && rawSummary.isFinalApproach),
+      };
+
+      commitSave(updated);
+
+      if (rawSummary.victory) {
+        sound.playStageClear();
+      }
+
+      setGearDrawerOpen(false);
+      setLastSummary(rawSummary);
+      if (rawSummary.victory && rawSummary.isFinalApproach) {
+        setScreen('PROLOGUE_FINALE');
+      } else {
+        setScreen(rawSummary.victory ? 'STAGE_CLEAR' : 'GAME_OVER');
+      }
+    },
+    [commitSave]
+  );
+
+  const isExpeditionView =
+    screen === 'PLAYING' ||
+    screen === 'PAUSED' ||
+    screen === 'STAGE_CLEAR' ||
+    screen === 'GAME_OVER' ||
+    screen === 'PROLOGUE_FINALE';
+
+  useEffect(() => {
+    if (!isExpeditionView || !viewportRef.current) return;
+
+    const engine = new GameEngine(viewportRef.current, activeStage, saveRef.current, {
+      onHudUpdate: (snapshot) => setHud(snapshot),
+      onLiveXpGained: handleLiveXpGained,
+      onLootCollected: handleLootCollected,
+      onBellConsumed: handleBellConsumed,
+      onBellFoundInStage: handleBellFoundInStage,
+      onBellEquippedChange: handleBellEquippedChange,
+      onStageEnd: handleStageEnd,
+      onPauseToggle: () => {
+        setGearDrawerOpen((open) => {
+          if (open) return false;
+          setScreen((prev) =>
+            prev === 'PLAYING' ? 'PAUSED' : prev === 'PAUSED' ? 'PLAYING' : prev
+          );
+          return false;
+        });
+      },
+      onOpenGearDrawer: () => {
+        setScreen((prev) => {
+          if (prev === 'PLAYING' || prev === 'PAUSED') {
+            setGearDrawerOpen((open) => !open);
+            return 'PLAYING';
+          }
+          return prev;
+        });
+      },
+    });
+
+    engineRef.current = engine;
+    engine.start();
+
+    return () => {
+      engine.destroy();
+      engineRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isExpeditionView, activeStage.id, runId]);
+
+  useEffect(() => {
+    if (engineRef.current) {
+      engineRef.current.setPaused(screen !== 'PLAYING' || gearDrawerOpen);
+    }
+  }, [screen, gearDrawerOpen]);
+
+  const handleHudAction = useCallback(
+    (action: 'attack' | 'skill' | 'dash' | 'link' | 'jump' | 'heal' | 'bell' | 'cycleBell') => {
+      engineRef.current?.triggerAction(action);
+    },
+    []
+  );
+
+  const handleSwapHero = useCallback((heroId: HeroId) => {
+    engineRef.current?.swapToHero(heroId);
+  }, []);
+
+  if (screen === 'TITLE') {
+    return (
+      <TitleScreen
+        existingSave={savedRecord}
+        muted={muted}
+        onToggleMute={handleToggleMute}
+        onStartOrContinue={handleStartOrContinue}
+        onQuickPlayStage1={() => handleStartStage(STAGES[0])}
+        onResetSave={handleResetSave}
+      />
+    );
+  }
+
+  if (screen === 'TOWN') {
+    return (
+      <TownHub
+        save={save}
+        muted={muted}
+        onToggleMute={handleToggleMute}
+        onUpdateSave={(next) => commitSave(next)}
+        onStartStage={handleStartStage}
+        onBackToTitle={() => setScreen('TITLE')}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen w-full bg-[#0c0907] flex items-center justify-center p-0 sm:p-3">
+      <div className="relative w-full max-w-[1440px] aspect-video bg-[#120e0b] sm:rounded-lg overflow-hidden border border-[#3a3027] shadow-2xl">
+        <div
+          ref={viewportRef}
+          className="relative w-full h-full cursor-crosshair select-none"
+        />
+
+        {hud && (
+          <CombatHud
+            hud={hud}
+            stageName={activeStage.name}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            onPause={() => setScreen('PAUSED')}
+            onOpenGear={() => setGearDrawerOpen(true)}
+            onSwapHero={handleSwapHero}
+            onAction={handleHudAction}
+          />
+        )}
+
+        {/* Mid-Stage Character Attributes & Loot Equipment Modal (Press I) */}
+        {gearDrawerOpen && (
+          <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0c0907]/90 p-4 overflow-y-auto">
+            <div className="w-full max-w-5xl bg-[#16120f] border border-[#524336] rounded-lg p-5 sm:p-6 space-y-4 shadow-2xl my-auto">
+              <div className="flex items-center justify-between border-b border-[#342a21] pb-3.5">
+                <div>
+                  <div className="text-xs text-[#d9a441]">Field Progression · Live Stat Sync</div>
+                  <h2 className="font-display text-2xl font-bold text-[#faf4ea]">
+                    Attributes &amp; Loot Satchel
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGearDrawerOpen(false)}
+                  className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659] rounded-md transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                  <span>Resume Raid (I)</span>
+                </button>
+              </div>
+
+              <PartyGearPanel
+                save={save}
+                initialHero={hud?.activeHero ?? 'alina'}
+                onUpdateSave={(next) => commitSave(next)}
+                compact
+              />
+            </div>
+          </div>
+        )}
+
+        {screen === 'PAUSED' && !gearDrawerOpen && (
+          <PauseModal
+            stageName={activeStage.name}
+            onResume={() => setScreen('PLAYING')}
+            onOpenGear={() => {
+              setScreen('PLAYING');
+              setGearDrawerOpen(true);
+            }}
+            onRestart={() => handleStartStage(activeStage)}
+            onRetreatToTown={() => setScreen('TOWN')}
+          />
+        )}
+
+        {(screen === 'STAGE_CLEAR' || screen === 'GAME_OVER') && lastSummary && (
+          <StageResultModal
+            summary={lastSummary}
+            onReturnToTown={() => setScreen('TOWN')}
+            onReplay={() => handleStartStage(activeStage)}
+          />
+        )}
+
+        {screen === 'PROLOGUE_FINALE' && lastSummary && (
+          <PrologueFinaleModal
+            summary={lastSummary}
+            onReturnToTown={() => setScreen('TOWN')}
+            onReplay={() => handleStartStage(activeStage)}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
