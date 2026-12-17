@@ -95,6 +95,10 @@ export interface HeroProfile {
   weaponName: string;
   skillName: string;
   skillDesc: string;
+  aoeName: string;
+  aoeDesc: string;
+  ultName: string;
+  ultDesc: string;
   accentColor: string;
   baseAttributes: HeroAttributes;
   autoGrowth: Partial<HeroAttributes>;
@@ -268,6 +272,8 @@ export interface HudSnapshot {
   maxMp: Record<HeroId, number>;
   linkCooldown: number;
   linkChain: number;
+  aoeCooldown: number;
+  ultCharge: number;
   comboCount: number;
   comboTimer: number;
   rations: number;
@@ -279,6 +285,8 @@ export interface HudSnapshot {
   stageGold: number;
   stageEchoes: number;
   stageProgress: number;
+  playerDepthPct: number;
+  inBalconyZone: boolean;
   zoneBanner: string | null;
   goIndicator: boolean;
   boss: {
@@ -336,6 +344,8 @@ export type PlayerAction =
   | 'airAttack'
   | 'plunge'
   | 'skill'
+  | 'aoeCast'
+  | 'ultCast'
   | 'bellCast'
   | 'dash'
   | 'hurt'
@@ -344,10 +354,15 @@ export type PlayerAction =
 export interface PlayerEntity {
   x: number;
   y: number;
+  z: number;
   vx: number;
   vy: number;
+  vz: number;
   facing: 1 | -1;
   grounded: boolean;
+  jumpsRemaining: number;
+  airDashesRemaining: number;
+  coyoteTimer: number;
   hero: HeroId;
   action: PlayerAction;
   actionTimer: number;
@@ -356,6 +371,8 @@ export interface PlayerEntity {
   comboWindow: number;
   invulnTimer: number;
   dashCooldown: number;
+  dashDirX: number;
+  dashDirZ: number;
   hitIdsThisSwing: Set<number>;
   animTime: number;
 }
@@ -369,8 +386,10 @@ export interface EnemyEntity {
   shielded?: boolean;
   x: number;
   y: number;
+  z: number;
   vx: number;
   vy: number;
+  vz: number;
   w: number;
   h: number;
   facing: 1 | -1;
@@ -394,13 +413,43 @@ export interface EnemyEntity {
   hasDealtHit: boolean;
 }
 
+export interface HeroAoeZone {
+  id: number;
+  hero: HeroId;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  damagePerTick: number;
+  color: string;
+  secondaryColor: string;
+}
+
+export interface UltimateStrikeVisual {
+  id: number;
+  hero: HeroId;
+  x: number;
+  y: number;
+  z: number;
+  color: string;
+  secondaryColor: string;
+  life: number;
+  maxLife: number;
+  kind: 'solarPillar' | 'arrowStorm' | 'judgmentSword' | 'eclipseMeteor';
+}
+
 export interface ProjectileEntity {
   id: number;
   fromPlayer: boolean;
   x: number;
   y: number;
+  z?: number;
   vx: number;
   vy: number;
+  vz?: number;
   radius: number;
   damage: number;
   color: string;
@@ -419,8 +468,10 @@ export interface SalvageOrb {
   id: number;
   x: number;
   y: number;
+  z?: number;
   vx: number;
   vy: number;
+  vz?: number;
   age: number;
   value: number;
   hue: 'amber' | 'silver' | 'crimson';
@@ -430,8 +481,10 @@ export interface GroundLootDrop {
   id: number;
   x: number;
   y: number;
+  z?: number;
   vx: number;
   vy: number;
+  vz?: number;
   item: EquipmentItem;
   age: number;
   collected: boolean;
@@ -442,6 +495,7 @@ export interface WorldProp {
   kind: 'chest' | 'ore' | 'crate' | 'herb' | 'campfire' | 'portal' | 'relic' | 'caveMouth' | 'bellCache';
   x: number;
   y: number;
+  z?: number;
   hp: number;
   maxHp: number;
   opened: boolean;
@@ -453,8 +507,10 @@ export interface WorldProp {
 export interface Particle {
   x: number;
   y: number;
+  z?: number;
   vx: number;
   vy: number;
+  vz?: number;
   size: number;
   color: string;
   alpha: number;
@@ -469,6 +525,7 @@ export interface Particle {
 export interface SlashArc {
   x: number;
   y: number;
+  z?: number;
   radiusX: number;
   radiusY: number;
   startAngle: number;
@@ -486,6 +543,7 @@ export interface SlashArc {
 export interface FloatingNumber {
   x: number;
   y: number;
+  z?: number;
   vy: number;
   text: string;
   color: string;
@@ -497,6 +555,7 @@ export interface FloatingNumber {
 export interface Afterimage {
   x: number;
   y: number;
+  z?: number;
   facing: 1 | -1;
   hero: HeroId;
   action: PlayerAction;

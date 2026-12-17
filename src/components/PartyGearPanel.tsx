@@ -284,6 +284,25 @@ export function PartyGearPanel({
           </div>
         </div>
 
+        {/* Hero Combat Kit: Skill, Custom AOE & Ultimate */}
+        <div className="space-y-1.5 border-t border-[#342a21] pt-3 text-xs">
+          <div className="text-[#c8bba8] font-medium">Signature Combat Kit</div>
+          <div className="bg-[#14100d] border border-[#2c231c] rounded p-2 space-y-1">
+            <div>
+              <span className="font-mono text-[#38bdf8]">[K] {profile.skillName}:</span>{' '}
+              <span className="text-[#b8aa97]">{profile.skillDesc}</span>
+            </div>
+            <div>
+              <span className="font-mono text-[#c084fc]">[U] AOE — {profile.aoeName}:</span>{' '}
+              <span className="text-[#b8aa97]">{profile.aoeDesc}</span>
+            </div>
+            <div>
+              <span className="font-mono text-[#fde047]">[V] ULT — {profile.ultName}:</span>{' '}
+              <span className="text-[#b8aa97]">{profile.ultDesc}</span>
+            </div>
+          </div>
+        </div>
+
         {/* Equipped 4 Gear Slots */}
         <div className="space-y-2 border-t border-[#342a21] pt-3.5">
           <div className="text-xs font-medium text-[#c8bba8]">Equipped Gear ({profile.name})</div>

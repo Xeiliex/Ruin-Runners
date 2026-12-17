@@ -145,20 +145,20 @@ export function TitleScreen({
           {/* Controls Summary Strip */}
           <div className="pt-5 border-t border-[#3b3128]/80 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
             <div>
-              <div className="font-mono text-[#d9a441] font-medium">A / D · Space</div>
-              <div className="text-[#bfb29f] mt-0.5">Move &amp; Jump</div>
+              <div className="font-mono text-[#d9a441] font-medium">WASD · Space×2</div>
+              <div className="text-[#bfb29f] mt-0.5">2.5D Move &amp; Double Jump</div>
             </div>
             <div>
-              <div className="font-mono text-[#d9a441] font-medium">Mouse / W·S · Click</div>
-              <div className="text-[#bfb29f] mt-0.5">Aim Arrows &amp; Attack</div>
+              <div className="font-mono text-[#d9a441] font-medium">Click/J · K · Shift</div>
+              <div className="text-[#bfb29f] mt-0.5">Combo · Skill · 8-Way Dash</div>
+            </div>
+            <div>
+              <div className="font-mono text-[#d9a441] font-medium">U · V (100%)</div>
+              <div className="text-[#bfb29f] mt-0.5">Custom AOE &amp; Ultimate</div>
             </div>
             <div>
               <div className="font-mono text-[#d9a441] font-medium">R · B · Q / 1–4</div>
               <div className="text-[#bfb29f] mt-0.5">Shatter Bell &amp; Link Arts</div>
-            </div>
-            <div>
-              <div className="font-mono text-[#d9a441] font-medium">I · E · F</div>
-              <div className="text-[#bfb29f] mt-0.5">Stats · Heal · Loot</div>
             </div>
           </div>
         </div>
@@ -183,7 +183,9 @@ export function TitleScreen({
                         {hero.name}
                       </div>
                       <div className="text-[11px] text-[#d9a441] truncate">{hero.role}</div>
-                      <div className="text-[11px] text-[#9e9180] truncate">{hero.skillName}</div>
+                      <div className="text-[11px] text-[#c084fc] truncate">
+                        AOE: {hero.aoeName} · ULT: {hero.ultName}
+                      </div>
                     </div>
                   </div>
                   <div className="shrink-0 bg-[#120e0b] border border-[#342a21] rounded-md px-1 py-0.5 flex items-center justify-center">

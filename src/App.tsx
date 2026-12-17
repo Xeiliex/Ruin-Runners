@@ -286,7 +286,19 @@ export default function App() {
   }, [screen, gearDrawerOpen]);
 
   const handleHudAction = useCallback(
-    (action: 'attack' | 'skill' | 'dash' | 'link' | 'jump' | 'heal' | 'bell' | 'cycleBell') => {
+    (
+      action:
+        | 'attack'
+        | 'skill'
+        | 'aoe'
+        | 'ult'
+        | 'dash'
+        | 'link'
+        | 'jump'
+        | 'heal'
+        | 'bell'
+        | 'cycleBell'
+    ) => {
       engineRef.current?.triggerAction(action);
     },
     []

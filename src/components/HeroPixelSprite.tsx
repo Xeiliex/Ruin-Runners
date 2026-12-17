@@ -24,9 +24,11 @@ export function HeroPixelSprite({
   className = '',
 }: HeroPixelSpriteProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  // Display compactly at roughly the same card footprint while preserving every 76x68 crisp pixel
-  const displayW = Math.round(44 * scale);
-  const displayH = Math.round(40 * scale);
+  // Strict integer pixel multiplier (1x = 80x72px for compact cards, 2x = 160x144px for large previews)
+  // so imageRendering: 'pixelated' NEVER unevenly doubles every 6th pixel column!
+  const intMult = scale >= 3 ? 2 : 1;
+  const displayW = HERO_SPRITE_W * intMult;
+  const displayH = HERO_SPRITE_H * intMult;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -76,10 +78,12 @@ interface ArtificialBellSpriteProps {
 export function ArtificialBellSprite({
   bellId,
   cracked = false,
-  size = 40,
+  size = 32,
   className = '',
 }: ArtificialBellSpriteProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // Snap size to clean integer or half-integer multiple of 32px (32 or 64) when close
+  const cleanSize = size >= 48 ? 64 : 32;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -99,8 +103,8 @@ export function ArtificialBellSprite({
       height={32}
       className={className}
       style={{
-        width: `${size}px`,
-        height: `${size}px`,
+        width: `${cleanSize}px`,
+        height: `${cleanSize}px`,
         imageRendering: 'pixelated',
       }}
     />

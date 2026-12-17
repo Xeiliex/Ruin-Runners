@@ -1,4 +1,4 @@
-import { ArrowRight, Bell, Pause, RefreshCw, Shield, Volume2, VolumeX } from 'lucide-react';
+import { ArrowRight, Bell, Flame, Pause, RefreshCw, Shield, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import {
   ARTIFICIAL_BELLS,
   ARTIFICIAL_BELL_ORDER,
@@ -18,7 +18,17 @@ interface CombatHudProps {
   onOpenGear: () => void;
   onSwapHero: (heroId: HeroId) => void;
   onAction: (
-    action: 'attack' | 'skill' | 'dash' | 'link' | 'jump' | 'heal' | 'bell' | 'cycleBell'
+    action:
+      | 'attack'
+      | 'skill'
+      | 'aoe'
+      | 'ult'
+      | 'dash'
+      | 'link'
+      | 'jump'
+      | 'heal'
+      | 'bell'
+      | 'cycleBell'
   ) => void;
 }
 
@@ -45,6 +55,9 @@ export function CombatHud({
     Math.min(100, (hud.mp[activeHero] / Math.max(1, hud.maxMp[activeHero])) * 100)
   );
   const xpPct = Math.max(0, Math.min(100, (hud.xp / Math.max(1, hud.xpToNext)) * 100));
+  const ultPct = Math.max(0, Math.min(100, hud.ultCharge));
+  const ultReady = hud.ultCharge >= 100;
+  const aoeReady = hud.aoeCooldown <= 0.01 && hud.mp[activeHero] >= 24;
   const linkReady = hud.linkCooldown <= 0.01;
 
   const equippedBellDef = ARTIFICIAL_BELLS[hud.equippedBell];
@@ -57,7 +70,7 @@ export function CombatHud({
 
   return (
     <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-4 sm:p-5 select-none">
-      {/* Top Bar: 4-Hero Party Panel (Left), Artificial Bell Pouch (Center-Left) & Stage Info (Right) */}
+      {/* Top Bar: 4-Hero Party Panel (Left), Artificial Bell Pouch & Stage Info (Right) */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-wrap items-start gap-2.5">
           <div className="pointer-events-auto flex items-start gap-3 bg-[#15110e]/92 border border-[#45382c] rounded-lg p-2.5 shadow-lg">
@@ -69,8 +82,8 @@ export function CombatHud({
               </span>
             </div>
 
-            {/* HP / Resonance MP / EXP Meters */}
-            <div className="w-44 sm:w-52 space-y-1">
+            {/* HP / Resonance MP / Ultimate Gauge / EXP Meters */}
+            <div className="w-48 sm:w-56 space-y-1">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-display font-bold text-[#faf4ea]">{activeProfile.name}</span>
                 <span className="font-mono text-[11px] text-[#d6cab8] tabular-nums">
@@ -87,17 +100,30 @@ export function CombatHud({
                 />
               </div>
 
-              <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#c4b7a5]">
+              <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[#c4b7a5]">
                 <span>
-                  RES {hud.mp[activeHero]}/{hud.maxMp[activeHero]}
+                  MP {hud.mp[activeHero]}/{hud.maxMp[activeHero]}
+                </span>
+                <span className={ultReady ? 'text-[#fde047] font-bold animate-pulse' : 'text-[#f59e0b]'}>
+                  ULT {ultReady ? 'READY [V]!' : `${hud.ultCharge}%`}
                 </span>
                 <span>Rations ×{hud.rations}</span>
               </div>
-              <div className="h-1.5 w-full bg-[#2a211b] rounded-sm overflow-hidden border border-[#120d0a]">
-                <div
-                  className="h-full bg-[#38bdf8] transition-all duration-100"
-                  style={{ width: `${mpPct}%` }}
-                />
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="h-1.5 w-full bg-[#2a211b] rounded-sm overflow-hidden border border-[#120d0a]">
+                  <div
+                    className="h-full bg-[#38bdf8] transition-all duration-100"
+                    style={{ width: `${mpPct}%` }}
+                  />
+                </div>
+                <div className="h-1.5 w-full bg-[#2a211b] rounded-sm overflow-hidden border border-[#120d0a]">
+                  <div
+                    className={`h-full transition-all duration-100 ${
+                      ultReady ? 'bg-[#fde047]' : 'bg-[#f97316]'
+                    }`}
+                    style={{ width: `${ultPct}%` }}
+                  />
+                </div>
               </div>
 
               {/* Live XP Bar */}
@@ -111,7 +137,7 @@ export function CombatHud({
               </div>
             </div>
 
-            {/* 3 Reserve Tactics Bell Companions (Click or press 1-4 / Q to Link Swap) */}
+            {/* 3 Reserve Companions */}
             <div className="hidden sm:flex items-center gap-1.5 pl-2.5 border-l border-[#3a3027]">
               {reserveHeroes.map((allyId) => {
                 const allyIdx = HERO_ORDER.indexOf(allyId) + 1;
@@ -156,8 +182,8 @@ export function CombatHud({
             </div>
           </div>
 
-          {/* Plot-Accurate Single-Use Artificial Bell Tactical Slot */}
-          <div className="pointer-events-auto flex items-center gap-2.5 bg-[#15110e]/92 border border-[#524336] rounded-lg px-3 py-2 shadow-lg">
+          {/* Single-Use Artificial Bell Tactical Slot */}
+          <div className="pointer-events-auto flex items-center gap-2 bg-[#15110e]/92 border border-[#524336] rounded-lg px-3 py-2 shadow-lg">
             <button
               type="button"
               disabled={!bellReady}
@@ -176,7 +202,7 @@ export function CombatHud({
                 <ArtificialBellSprite
                   bellId={hud.equippedBell}
                   cracked={equippedBellCount <= 0}
-                  size={34}
+                  size={32}
                 />
                 {hud.bellCooldown > 0.01 && (
                   <div
@@ -188,10 +214,10 @@ export function CombatHud({
               <div className="text-left">
                 <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[#d9a441]">
                   <Bell className="w-3 h-3" />
-                  <span>Artificial Bell [R]</span>
+                  <span>Bell [R]</span>
                 </div>
                 <div
-                  className="text-xs font-display font-bold truncate max-w-[145px]"
+                  className="text-xs font-display font-bold truncate max-w-[135px]"
                   style={{
                     color: equippedBellCount > 0 ? equippedBellDef.accentColor : '#786c5f',
                   }}
@@ -200,10 +226,10 @@ export function CombatHud({
                 </div>
                 <div className="text-[10px] font-mono text-[#c8bba8] tabular-nums">
                   {equippedBellCount > 0
-                    ? `×${equippedBellCount} · Shatters on Use`
+                    ? `×${equippedBellCount} · Shatters`
                     : totalBellsCarried > 0
-                      ? `0 left (${totalBellsCarried} other)`
-                      : 'Pouch Empty'}
+                      ? `0 (${totalBellsCarried} other)`
+                      : 'Empty'}
                 </div>
               </div>
             </button>
@@ -222,18 +248,48 @@ export function CombatHud({
           </div>
         </div>
 
-        {/* Top-Right Stage Progress, Field Stats/Loot Drawer Button & Controls */}
+        {/* Top-Right Stage Progress, Live Courtyard Z-Depth Track & Controls */}
         <div className="pointer-events-auto flex items-center gap-3 bg-[#15110e]/92 border border-[#45382c] rounded-lg px-3.5 py-2.5">
-          <div className="text-right space-y-0.5">
+          <div className="text-right space-y-1">
             <div className="font-display text-sm font-bold text-[#faf4ea] whitespace-nowrap">
               {stageName}
             </div>
             <div className="flex items-center justify-end gap-2 text-xs font-mono tabular-nums text-[#d6cab8]">
               <span className="text-[#fbbf24]">{hud.stageGold}S</span>
-              <span aria-hidden="true">·</span>
+              <span>·</span>
               <span className="text-[#5eead4]">{hud.stageEchoes} Salvage</span>
-              <span aria-hidden="true">·</span>
+              <span>·</span>
               <span>{Math.round(hud.stageProgress * 100)}%</span>
+            </div>
+            {/* Live Background <-> Foreground Courtyard Depth Track */}
+            <div
+              className="flex items-center justify-end gap-1.5 pt-0.5"
+              title="Courtyard Depth (W/S): Rear Balcony Lane (0%) <-> Center Causeway (50%) <-> Front Parapet (100%)"
+            >
+              <span className="text-[9px] font-mono uppercase tracking-wider text-[#9c8e7b]">
+                {hud.playerDepthPct < 34
+                  ? 'DEPTH · REAR'
+                  : hud.playerDepthPct > 66
+                    ? 'DEPTH · FRONT'
+                    : 'DEPTH · MID'}
+              </span>
+              <div className="relative w-24 h-2 bg-[#231c16] border border-[#4a3c2f] rounded-full overflow-hidden">
+                {/* Balcony-eligible Z-zone highlight (Rear -> Mid-Back, 0..58%) */}
+                <div
+                  className="absolute inset-y-0 left-0 bg-[#d9a441]/18 border-r border-[#d9a441]/40"
+                  style={{ width: '58%' }}
+                />
+                {/* Lane divider ticks at 33% & 66% */}
+                <div className="absolute inset-y-0 left-1/3 w-px bg-[#4a3c2f]" />
+                <div className="absolute inset-y-0 left-2/3 w-px bg-[#4a3c2f]" />
+                {/* Live Hero Z-Position Pip */}
+                <div
+                  className={`absolute top-0 bottom-0 w-2 -ml-1 rounded-full transition-all duration-75 ${
+                    hud.inBalconyZone ? 'bg-[#fbbf24]' : 'bg-[#38bdf8]'
+                  }`}
+                  style={{ left: `${Math.max(6, Math.min(94, hud.playerDepthPct))}%` }}
+                />
+              </div>
             </div>
           </div>
 
@@ -249,7 +305,7 @@ export function CombatHud({
             >
               <Shield className="w-3.5 h-3.5" />
               <span>
-                Stats &amp; Loot (I)
+                Stats (I)
                 {hud.unspentStatPoints > 0 ? ` +${hud.unspentStatPoints}` : ''}
               </span>
             </button>
@@ -273,7 +329,7 @@ export function CombatHud({
         </div>
       </div>
 
-      {/* Center Banners, Active Bell Resonance Aura, GO Indicator & Combo Readout */}
+      {/* Center Banners, Active Buffs, GO Indicator & Combo Readout */}
       <div className="relative flex-1 flex items-center justify-center">
         {hud.zoneBanner && (
           <div className="absolute top-6 px-6 py-2.5 bg-[#15110e]/92 border border-[#d9a441]/70 rounded-md shadow-xl">
@@ -285,7 +341,7 @@ export function CombatHud({
 
         {hud.bellBuffLabel && hud.bellBuffTimer > 0 && (
           <div className="absolute top-2 left-2 px-3 py-1 bg-[#141c24]/90 border border-[#38bdf8]/70 rounded text-[11px] font-mono font-semibold text-[#bae6fd] tabular-nums shadow">
-            {hud.bellBuffLabel} ({hud.bellBuffTimer.toFixed(1)}s)
+            {hud.bellBuffLabel}
           </div>
         )}
 
@@ -319,7 +375,7 @@ export function CombatHud({
         )}
       </div>
 
-      {/* Bottom Area: Boss Bar, Interact Prompt & Action Strip */}
+      {/* Bottom Area: Boss Bar, Interact Prompt & Full Ability Action Bar */}
       <div className="space-y-2.5">
         {hud.interactPrompt && (
           <div className="text-center text-xs font-medium text-[#fef3c7] drop-shadow">
@@ -356,20 +412,16 @@ export function CombatHud({
         )}
 
         <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 bg-[#14100d]/92 border border-[#3a3027] rounded-md px-3 py-1.5 text-xs">
-          <div className="hidden lg:flex items-center gap-2.5 text-[#b8aa97] font-mono">
-            <span>A/D Move</span>
+          <div className="hidden xl:flex items-center gap-2 text-[#b8aa97] font-mono text-[11px]">
+            <span className="text-[#faf4ea]">WASD 2.5D Move</span>
             <span>·</span>
-            <span>Space Jump</span>
+            <span>Space×2 Double-Jump</span>
             <span>·</span>
-            {activeHero === 'sareth' || activeHero === 'vespera' ? (
-              <span className="text-[#4ade80]">Aim: Mouse/↑↓ · Click/J Shoot</span>
-            ) : (
-              <span>J Attack · W+J Launch · Air S+J Plunge</span>
-            )}
+            <span>Shift 8-Way Dash</span>
             <span>·</span>
-            <span className="text-[#38bdf8]">R Ring Bell · B Cycle</span>
+            <span className="text-[#c084fc]">U Custom AOE</span>
             <span>·</span>
-            <span>Q / 1–4 Link Arts</span>
+            <span className="text-[#fde047]">V Ultimate</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 ml-auto">
@@ -395,6 +447,40 @@ export function CombatHud({
             </button>
             <button
               type="button"
+              disabled={!aoeReady}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onAction('aoe');
+              }}
+              title={`${activeProfile.aoeName} (24 MP) — ${activeProfile.aoeDesc}`}
+              className={`flex items-center gap-1 px-2.5 py-1.5 border rounded font-medium whitespace-nowrap transition-colors ${
+                aoeReady
+                  ? 'bg-[#281b2e] hover:bg-[#382540] border-[#9333ea] text-[#e9d5ff]'
+                  : 'bg-[#1a151c] border-[#332938] text-[#7c6f82] cursor-not-allowed'
+              }`}
+            >
+              <Flame className="w-3.5 h-3.5" />
+              <span>{activeProfile.aoeName.split(' ')[0]} AOE (U)</span>
+            </button>
+            <button
+              type="button"
+              disabled={!ultReady}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onAction('ult');
+              }}
+              title={`${activeProfile.ultName} — ${activeProfile.ultDesc}`}
+              className={`flex items-center gap-1 px-2.5 py-1.5 border rounded font-bold whitespace-nowrap transition-all ${
+                ultReady
+                  ? 'bg-[#452b0d] hover:bg-[#5c3911] border-[#fde047] text-[#fef08a] shadow-[0_0_12px_rgba(251,191,36,0.45)] animate-pulse'
+                  : 'bg-[#1c1713] border-[#332920] text-[#8a7c6c] cursor-not-allowed'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{ultReady ? `ULT: ${activeProfile.ultName.split(' ')[0]} (V)!` : `ULT ${hud.ultCharge}% (V)`}</span>
+            </button>
+            <button
+              type="button"
               disabled={!bellReady}
               onClick={(e) => {
                 e.currentTarget.blur();
@@ -406,7 +492,7 @@ export function CombatHud({
                   : 'bg-[#1c1713] border-[#332920] text-[#786c5f] cursor-not-allowed'
               }`}
             >
-              Shatter Bell (R) ×{equippedBellCount}
+              Bell (R) ×{equippedBellCount}
             </button>
             <button
               type="button"
@@ -416,7 +502,7 @@ export function CombatHud({
               }}
               className="px-2.5 py-1.5 bg-[#261f1a] hover:bg-[#352b23] border border-[#4a3d31] rounded text-[#e5d5bc] font-medium whitespace-nowrap"
             >
-              Dash (L)
+              Dash (Shift)
             </button>
             <button
               type="button"
@@ -426,7 +512,7 @@ export function CombatHud({
               }}
               className="px-2.5 py-1.5 bg-[#2d2317] hover:bg-[#3e2f1e] border border-[#856327] rounded text-[#fbbf24] font-medium whitespace-nowrap"
             >
-              Link Arts (Q)
+              Link (Q)
             </button>
             <button
               type="button"

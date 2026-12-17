@@ -15,7 +15,7 @@ import type {
   WorldProp,
 } from './types';
 
-// ==================== HIGH-DENSITY 32-BIT / HD-2D PIXEL BUFFER ====================
+// ==================== ARTICULATED SHADED HD-2D PIXEL BUFFER ====================
 class PixelBuffer {
   public w: number;
   public h: number;
@@ -53,25 +53,6 @@ class PixelBuffer {
     }
   }
 
-  public ditherRect(
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    colorA: string,
-    colorB: string
-  ) {
-    const x0 = Math.round(x);
-    const y0 = Math.round(y);
-    const iw = Math.round(w);
-    const ih = Math.round(h);
-    for (let dy = 0; dy < ih; dy++) {
-      for (let dx = 0; dx < iw; dx++) {
-        this.px(x0 + dx, y0 + dy, (dx + dy) % 2 === 0 ? colorA : colorB);
-      }
-    }
-  }
-
   public oval(cx: number, cy: number, rx: number, ry: number, color: string) {
     const x0 = Math.floor(cx - rx);
     const x1 = Math.ceil(cx + rx);
@@ -84,6 +65,105 @@ class PixelBuffer {
         if (nx * nx + ny * ny <= 1.0) {
           this.px(x, y, color);
         }
+      }
+    }
+  }
+
+  // Lit 3-tone ellipsoid (top-right directional light matching our 3D scene!)
+  public shadedOval(
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    darkCol: string,
+    midCol: string,
+    hiCol: string
+  ) {
+    const x0 = Math.floor(cx - rx);
+    const x1 = Math.ceil(cx + rx);
+    const y0 = Math.floor(cy - ry);
+    const y1 = Math.ceil(cy + ry);
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const nx = (x - cx) / Math.max(0.5, rx);
+        const ny = (y - cy) / Math.max(0.5, ry);
+        if (nx * nx + ny * ny <= 1.0) {
+          const light = nx * 0.42 - ny * 0.68;
+          const col = light > 0.24 ? hiCol : light < -0.22 ? darkCol : midCol;
+          this.px(x, y, col);
+        }
+      }
+    }
+  }
+
+  // Articulated 3-tone capsule limb/torso segment with directional lighting
+  public capsule(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    r: number,
+    darkCol: string,
+    midCol: string,
+    hiCol?: string
+  ) {
+    const minX = Math.floor(Math.min(x0, x1) - r - 1);
+    const maxX = Math.ceil(Math.max(x0, x1) + r + 1);
+    const minY = Math.floor(Math.min(y0, y1) - r - 1);
+    const maxY = Math.ceil(Math.max(y0, y1) + r + 1);
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const lenSq = dx * dx + dy * dy;
+    const hi = hiCol || midCol;
+
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        let t = 0;
+        if (lenSq > 0.001) {
+          t = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / lenSq));
+        }
+        const px = x0 + t * dx;
+        const py = y0 + t * dy;
+        const ox = x - px;
+        const oy = y - py;
+        const dist = Math.hypot(ox, oy);
+        if (dist <= r) {
+          const light = (ox * 0.45 - oy * 0.65) / Math.max(0.8, r);
+          const col = light > 0.25 ? hi : light < -0.2 ? darkCol : midCol;
+          this.px(x, y, col);
+        }
+      }
+    }
+  }
+
+  // Tapered quadrilateral / trapezoid (great for sculpted torsos, skirts, cloaks, tabards, greaves!)
+  public taperedQuad(
+    topX: number,
+    topY: number,
+    topHalfW: number,
+    botX: number,
+    botY: number,
+    botHalfW: number,
+    darkCol: string,
+    midCol: string,
+    hiCol?: string
+  ) {
+    const yStart = Math.round(Math.min(topY, botY));
+    const yEnd = Math.round(Math.max(topY, botY));
+    const span = Math.max(1, yEnd - yStart);
+    const hi = hiCol || midCol;
+    for (let y = yStart; y <= yEnd; y++) {
+      const t = (y - topY) / (botY - topY || 1);
+      const cx = topX + (botX - topX) * t;
+      const hw = topHalfW + (botHalfW - topHalfW) * t;
+      const x0 = Math.round(cx - hw);
+      const x1 = Math.round(cx + hw);
+      for (let x = x0; x <= x1; x++) {
+        const nx = (x - cx) / Math.max(1, hw);
+        const ny = (y - yStart) / span;
+        const light = nx * 0.48 - ny * 0.25;
+        const col = light > 0.24 ? hi : light < -0.25 ? darkCol : midCol;
+        this.px(x, y, col);
       }
     }
   }
@@ -147,7 +227,42 @@ class PixelBuffer {
     }
   }
 
-  // Crisp Eiyuden / Octopath HD-2D dark ink contour outline
+  // Composite a sub-part with automatic 1px INTERNAL sel-out dark crease ONLY where overlapping existing pixels!
+  public drawLayer(drawFn: (sub: PixelBuffer) => void, selOutColor = '#18110d') {
+    const sub = new PixelBuffer(this.w, this.h);
+    drawFn(sub);
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    // 1. Stamp internal 1px sel-out border strictly onto already-occupied background pixels
+    for (let y = 0; y < this.h; y++) {
+      for (let x = 0; x < this.w; x++) {
+        const idx = y * this.w + x;
+        if (sub.grid[idx] !== null || this.grid[idx] === null) continue;
+        for (const [dx, dy] of dirs) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx >= 0 && nx < this.w && ny >= 0 && ny < this.h) {
+            if (sub.grid[ny * this.w + nx] !== null) {
+              this.grid[idx] = selOutColor;
+              break;
+            }
+          }
+        }
+      }
+    }
+    // 2. Composite sub-part pixels on top
+    for (let i = 0; i < this.grid.length; i++) {
+      if (sub.grid[i] !== null) {
+        this.grid[i] = sub.grid[i];
+      }
+    }
+  }
+
+  // Crisp 1px dark-ink HD-2D contour outline
   public applyOutline(outlineColor = '#120d0a') {
     const copy = this.grid.slice();
     const dirs = [
@@ -212,11 +327,13 @@ export type HeroFrameKey =
   | 'launcher'
   | 'plunge'
   | 'skill'
+  | 'aoeCast'
+  | 'ultCast'
   | 'bellCast'
   | 'hurt';
 
-export const HERO_SPRITE_W = 76;
-export const HERO_SPRITE_H = 68;
+export const HERO_SPRITE_W = 96;
+export const HERO_SPRITE_H = 88;
 
 const heroSpriteCache = new Map<string, HTMLCanvasElement>();
 const enemySpriteCache = new Map<string, HTMLCanvasElement>();
@@ -234,7 +351,6 @@ export function getBellSpriteCanvas(
   const def = ARTIFICIAL_BELLS[bellId];
   const pb = new PixelBuffer(32, 32);
 
-  // Palette per bell alloy
   const bronzeDark =
     bellId === 'stillchime'
       ? '#1e4e68'
@@ -258,40 +374,25 @@ export function getBellSpriteCanvas(
   const bronzeHi = def.accentColor;
   const gleam = def.glowColor;
 
-  // Top hanging crown loop & yoke
   pb.oval(16, 6, 4, 3, bronzeDark);
   pb.oval(16, 6, 2, 1.5, '#140f0c');
   pb.rect(13, 8, 6, 3, bronzeMid);
   pb.rect(14, 8, 2, 2, bronzeHi);
 
-  // Upper bell shoulder & resonant dome
-  pb.oval(16, 14, 7, 5, bronzeDark);
-  pb.oval(15, 14, 5.5, 4, bronzeMid);
-  pb.oval(13, 13, 2.5, 2.5, bronzeHi);
+  pb.shadedOval(16, 14, 7, 5, bronzeDark, bronzeMid, bronzeHi);
+  pb.taperedQuad(16, 14, 6.5, 16, 24, 10, bronzeDark, bronzeMid, bronzeHi);
 
-  // Flared acoustic skirt
-  pb.tri(9, 14, 23, 14, 26, 24, bronzeDark);
-  pb.tri(9, 14, 6, 24, 26, 24, bronzeDark);
-  pb.tri(10, 14, 21, 14, 23, 23, bronzeMid);
-  pb.tri(10, 14, 8, 23, 23, 23, bronzeMid);
-
-  // Specular vertical highlight band on left curvature
-  pb.line(12, 11, 10, 22, bronzeHi, 2);
-  pb.line(12, 12, 10, 21, gleam, 1);
-
-  // Inscribed Brasswright / Collegium harmonic band
+  pb.line(12, 11, 10, 22, gleam, 1);
   pb.rect(8, 20, 16, 2, bronzeDark);
   for (let gx = 9; gx <= 22; gx += 3) {
     pb.px(gx, 20, gleam);
   }
 
-  // Heavy flared lip & clapper tongue
   pb.rect(6, 23, 20, 3, bronzeMid);
-  pb.rect(7, 23, 14, 1, bronzeHi);
+  pb.rect(7, 23, 13, 1, bronzeHi);
   pb.oval(16, 27, 2.5, 2.5, gleam);
   pb.px(15, 26, '#ffffff');
 
-  // Mortal-alloy flaw lines (bright resonant fracture spiderweb when ringing/cracked!)
   const crackCol = cracked ? '#ffffff' : gleam;
   pb.line(17, 12, 19, 17, crackCol, 1);
   pb.line(19, 17, 16, 21, crackCol, 1);
@@ -307,61 +408,166 @@ export function getBellSpriteCanvas(
   return canvas;
 }
 
-// Helper to draw a gleaming multi-tone blade with hilt & aura edge
-function drawDetailedSword(
+// Precision centerline sword renderer (zero floating lines, true perpendicular bevel & crossguard, no bloom blowout!)
+function drawArticulatedSword(
+  pb: PixelBuffer,
+  gripX: number,
+  gripY: number,
+  tipX: number,
+  tipY: number,
+  bladeMid: string,
+  bladeHi: string,
+  aura: string,
+  broad = false,
+  curvedSeax = false
+) {
+  const dx = tipX - gripX;
+  const dy = tipY - gripY;
+  const len = Math.max(1, Math.hypot(dx, dy));
+  const ux = dx / len;
+  const uy = dy / len;
+  const px = -uy;
+  const py = ux;
+
+  const hiltX = gripX + ux * 3.2;
+  const hiltY = gripY + uy * 3.2;
+
+  // Leather-wrapped grip & brass pommel behind gloved fingers
+  pb.line(gripX - ux * 3.2, gripY - uy * 3.2, hiltX, hiltY, '#4a2e1b', 2);
+  pb.oval(gripX - ux * 3.8, gripY - uy * 3.8, 1.5, 1.5, '#d99b26');
+
+  // Tapered steel blade body strictly along [hilt -> tip]
+  const steps = Math.ceil(len * 1.25);
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const curve = curvedSeax ? Math.sin(t * Math.PI) * 1.8 : 0;
+    const bx = hiltX + (tipX - hiltX) * t + px * curve;
+    const by = hiltY + (tipY - hiltY) * t + py * curve;
+    const halfW = (broad ? 2.1 : 1.45) * (1 - t * 0.58);
+    pb.px(bx, by, bladeMid);
+    pb.px(bx + px * halfW * 0.75, by + py * halfW * 0.75, '#475569');
+    pb.px(bx - px * halfW * 0.72, by - py * halfW * 0.72, bladeHi);
+    if (t > 0.48 && t < 0.92 && i % 2 === 0) {
+      pb.px(bx - px * (halfW + 0.25), by - py * (halfW + 0.25), aura);
+    }
+  }
+  pb.px(tipX, tipY, '#e2e8f0');
+
+  // Sculpted brass crossguard perpendicular to blade at hilt
+  const gw = broad ? 4.6 : curvedSeax ? 2.8 : 3.6;
+  pb.capsule(
+    hiltX - px * gw,
+    hiltY - py * gw,
+    hiltX + px * gw,
+    hiltY + py * gw,
+    1.05,
+    '#6e4715',
+    '#c78d28',
+    '#eab308'
+  );
+}
+
+// Sleek tapered HD-2D 2-bone leg with folded knee cuff & sculpted 3px-tall 3/4 boot (never a chunky brick!)
+function drawArticulatedLeg(
+  pb: PixelBuffer,
+  hipX: number,
+  hipY: number,
+  footX: number,
+  footY: number,
+  thighR: number,
+  pantDark: string,
+  pantMid: string,
+  pantHi: string,
+  bootDark: string,
+  bootMid: string,
+  bootHi: string,
+  cuffColor?: string
+) {
+  const kneeX = Math.round((hipX + footX) * 0.5 + 1.4);
+  const kneeY = Math.round((hipY + (footY - 3)) * 0.5);
+  // Thigh
+  pb.capsule(hipX, hipY, kneeX, kneeY, thighR, pantDark, pantMid, pantHi);
+  // Tapered calf boot shaft
+  const ankleX = Math.round(footX);
+  const ankleY = Math.round(footY - 3);
+  pb.capsule(kneeX, kneeY + 1, ankleX, ankleY, Math.max(1.4, thighR * 0.76), bootDark, bootMid, bootHi);
+  // Knee boot cuff / plate rim
+  if (cuffColor) {
+    pb.line(kneeX - 2, kneeY + 1, kneeX + 2, kneeY + 1, cuffColor, 1);
+  }
+  // Sculpted 3px-tall tapered HD-2D foot (crisp heel, instep & 2px tapered toe!)
+  const fx = Math.round(footX);
+  const fy = Math.round(footY);
+  pb.rect(fx - 2, fy - 2, 5, 2, bootMid);
+  pb.rect(fx - 2, fy - 1, 7, 2, bootDark);
+  pb.rect(fx - 1, fy - 2, 4, 1, bootHi);
+  pb.px(fx + 3, fy - 1, bootMid);
+  pb.px(fx + 4, fy, bootDark);
+}
+
+// Hand-tuned 3/4 JRPG Two-Eye Head & Face Renderer (strictly integer coords — zero half-pixel squinting!)
+function draw3QuarterFace(
   pb: PixelBuffer,
   hx: number,
   hy: number,
-  tx: number,
-  ty: number,
-  bladeHi: string,
-  bladeMid: string,
-  aura: string,
-  broad = false
+  skinDark: string,
+  skinMid: string,
+  skinHi: string,
+  irisColor: string,
+  browColor: string,
+  lipColor?: string
 ) {
-  // Blade core & fuller
-  pb.line(hx, hy, tx, ty, bladeMid, broad ? 4 : 3);
-  pb.line(hx, hy - 1, tx, ty - 1, bladeHi, broad ? 2 : 1);
-  pb.line(
-    Math.round((hx + tx) * 0.45),
-    Math.round((hy + ty) * 0.45),
-    tx,
-    ty,
-    aura,
-    1
-  );
-  pb.px(tx, ty, '#ffffff');
+  const x = Math.round(hx);
+  const y = Math.round(hy);
+  // Sculpted 3/4 cranium & tapered jawline (10px wide x 11px tall)
+  pb.shadedOval(x + 1, y + 5, 4.8, 5.4, skinDark, skinMid, skinHi);
+  // Subtle warm cheek & 3/4 chin definition
+  pb.px(x + 2, y + 10, skinMid);
+  pb.px(x + 3, y + 10, skinDark);
+  pb.px(x - 3, y + 6, skinMid); // near ear
 
-  // Crossguard & brass pommel
-  const dx = tx - hx;
-  const dy = ty - hy;
-  const len = Math.max(1, Math.hypot(dx, dy));
-  const px = -dy / len;
-  const py = dx / len;
-  const gw = broad ? 4.5 : 3.5;
-  pb.line(hx - px * gw, hy - py * gw, hx + px * gw, hy + py * gw, '#d9a441', 2);
-  pb.px(hx - (dx / len) * 2, hy - (dy / len) * 2, '#f59e0b');
+  // TWO expressive 3/4 JRPG eyes separated by a 3px lit nose-bridge!
+  // Near eye (x, y+5..6)
+  pb.px(x, y + 5, '#17100c');
+  pb.px(x + 1, y + 5, '#17100c');
+  pb.px(x, y + 6, '#241812');
+  pb.px(x + 1, y + 6, irisColor);
+  pb.px(x, y + 5, '#dfd6c7'); // soft upper-left catchlight (never harsh pure white)
+  // Far 3/4 eye (x + 5, y+5..6)
+  pb.px(x + 5, y + 5, '#17100c');
+  pb.px(x + 5, y + 6, irisColor);
+
+  // Expressive brows cleanly 2px above eyes
+  pb.line(x - 1, y + 3, x + 2, y + 3, browColor, 1);
+  pb.line(x + 4, y + 3, x + 6, y + 3, browColor, 1);
+
+  // Nose bridge highlight & subtle mouth/lip (clean JRPG 3/4 read without a dark nose dot!)
+  pb.px(x + 3, y + 6, skinHi);
+  if (lipColor) {
+    pb.px(x + 2, y + 9, lipColor);
+  } else {
+    pb.px(x + 2, y + 9, skinDark);
+  }
 }
 
-// ==================== 76x68 EIYUDEN-GRADE MULTI-FRAME HERO SPRITE BAKER ====================
+// ==================== 96x88 3/4 HD-2D ARTICULATED HERO SPRITE BAKER ====================
 export function getHeroSpriteCanvas(
   hero: HeroId,
   frame: HeroFrameKey,
   auraColor = '#d9a441'
 ): HTMLCanvasElement {
-  const key = `${hero}_${frame}_${auraColor}`;
+  const key = `v4_${hero}_${frame}_${auraColor}`;
   const cached = heroSpriteCache.get(key);
   if (cached) return cached;
 
   const pb = new PixelBuffer(HERO_SPRITE_W, HERO_SPRITE_H);
-  const cx = 30; // Character horizontal spine
-  const baseY = 64; // Ground contact row
+  const cx = 42; // Centered 3/4 spine inside 96px frame
+  const baseY = 79; // Ground contact row for front boot (back boot sits at baseY - 2 for 3/4 depth!)
 
-  // Smooth 4-frame idle & 6-frame run kinematics
   let bob = 0;
   let lean = 0;
-  let legL = 0;
-  let legR = 0;
+  let legL = -4;
+  let legR = 5;
   let liftL = 0;
   let liftR = 0;
   let capeWave = 0;
@@ -377,14 +583,13 @@ export function getHeroSpriteCanvas(
     capeWave = -1;
   } else if (frame.startsWith('run')) {
     const rIdx = Number(frame.slice(3)) || 0;
-    // 6-frame fluid run stride
     const strideTable = [
-      { l: -7, r: 7, ll: 2, lr: 0, b: -1, c: -4 },
-      { l: -4, r: 4, ll: 0, lr: 1, b: 1, c: -5 },
-      { l: 2, r: -2, ll: 0, lr: 4, b: -2, c: -3 },
-      { l: 7, r: -7, ll: 0, lr: 2, b: -1, c: -4 },
-      { l: 4, r: -4, ll: 1, lr: 0, b: 1, c: -5 },
-      { l: -2, r: 2, ll: 4, lr: 0, b: -2, c: -3 },
+      { l: -10, r: 10, ll: 3, lr: 0, b: -1, c: -6 },
+      { l: -5, r: 6, ll: 0, lr: 1, b: 1, c: -7 },
+      { l: 2, r: -3, ll: 0, lr: 6, b: -2, c: -5 },
+      { l: 10, r: -10, ll: 0, lr: 3, b: -1, c: -6 },
+      { l: 5, r: -6, ll: 1, lr: 0, b: 1, c: -7 },
+      { l: -2, r: 3, ll: 6, lr: 0, b: -2, c: -5 },
     ][rIdx % 6];
     legL = strideTable.l;
     legR = strideTable.r;
@@ -392,553 +597,795 @@ export function getHeroSpriteCanvas(
     liftR = strideTable.lr;
     bob = strideTable.b;
     capeWave = strideTable.c;
-    lean = 2;
+    lean = 3;
   } else if (frame === 'jump' || frame === 'launcher') {
-    bob = -4;
-    legL = -4;
-    legR = 4;
-    liftL = 4;
-    liftR = 2;
-    capeWave = -3;
-    lean = 1;
-  } else if (frame === 'fall' || frame === 'plunge') {
-    bob = -2;
-    legL = -3;
-    legR = 5;
-    liftL = 2;
+    bob = -5;
+    legL = -6;
+    legR = 6;
+    liftL = 6;
     liftR = 3;
     capeWave = -5;
-    lean = frame === 'plunge' ? 3 : 0;
+    lean = 2;
+  } else if (frame === 'fall' || frame === 'plunge') {
+    bob = -2;
+    legL = -5;
+    legR = 7;
+    liftL = 3;
+    liftR = 5;
+    capeWave = -7;
+    lean = frame === 'plunge' ? 4 : 1;
   } else if (frame === 'dash') {
     bob = 2;
-    lean = 5;
-    legL = -8;
-    legR = 6;
-    liftL = 2;
-    capeWave = -8;
+    lean = 6;
+    legL = -11;
+    legR = 9;
+    liftL = 4;
+    capeWave = -11;
   } else if (
     frame === 'attack1' ||
     frame === 'attack2' ||
     frame === 'attack3' ||
-    frame === 'skill'
+    frame === 'skill' ||
+    frame === 'aoeCast'
   ) {
-    bob = frame === 'attack3' || frame === 'skill' ? 2 : 1;
-    lean = frame === 'attack3' || frame === 'skill' ? 4 : 2;
-    legL = -6;
-    legR = 7;
-    capeWave = -5;
-  } else if (frame === 'bellCast') {
-    bob = -1;
+    bob = frame === 'attack3' || frame === 'skill' || frame === 'aoeCast' ? 2 : 1;
+    lean = frame === 'attack3' || frame === 'skill' ? 5 : 3;
+    legL = -8;
+    legR = 9;
+    capeWave = -7;
+  } else if (frame === 'ultCast' || frame === 'bellCast') {
+    bob = -2;
     lean = 0;
-    legL = -3;
-    legR = 3;
-    capeWave = -3;
+    legL = -6;
+    legR = 6;
+    capeWave = -6;
   } else if (frame === 'hurt') {
     bob = 1;
     lean = -4;
-    legL = -2;
-    legR = 4;
+    legL = -3;
+    legR = 6;
     liftR = 2;
     capeWave = 2;
   }
 
-  const hipY = baseY - 19 + bob;
-  const torsoY = hipY - 15;
+  const hipY = baseY - 23 + bob;
+  const torsoY = hipY - 16;
   const headY = torsoY - 14;
 
   if (hero === 'alina') {
-    // ==================== ALINA (76x68 High-Detail Ruin-Salvager) ====================
-    const cloakDeep = '#1d2636';
-    const cloakDark = '#2b384e';
-    const cloakMid = '#415573';
-    const cloakHi = '#6780a3';
-    const hairDark = '#6e2310';
-    const hairMid = '#b84621';
-    const hairHi = '#e8753e';
-    const hairSpec = '#fca872';
-    const skin = '#f5cbb0';
-    const skinMid = '#dfa887';
-    const skinSh = '#bd8364';
-    const leatherDark = '#452c1b';
-    const leatherMid = '#69452c';
-    const leatherHi = '#8f6243';
-    const linen = '#ebe1cf';
-    const linenSh = '#c7baa3';
+    // ==================== ALINA (Reference-Sheet 3/4 Copper-Braid Ruin-Salvager) ====================
+    const cloakDeep = '#172030';
+    const cloakDark = '#24334a';
+    const cloakMid = '#394f70';
+    const cloakHi = '#55739c';
+    const hairDark = '#591c0c';
+    const hairMid = '#9e3919';
+    const hairHi = '#d46533';
+    const skin = '#e8bca0';
+    const skinMid = '#cf9c7c';
+    const skinSh = '#a87458';
+    const jacketDark = '#3d2616';
+    const jacketMid = '#6b452a';
+    const jacketHi = '#946542';
+    const gloveDark = '#26170d';
+    const gloveMid = '#422918';
+    const tunicDark = '#8c7e67';
+    const tunicMid = '#b0a187';
+    const tunicHi = '#cfc1a7';
 
-    // 1. Billowing Slate-Indigo Travel Cloak (multi-shaded triangular folds)
-    pb.tri(
-      cx - 5 + lean,
-      torsoY + 1,
-      cx - 16 + capeWave,
-      hipY + 9,
-      cx - 3 + capeWave * 0.5,
-      hipY + 12,
-      cloakDeep
-    );
-    pb.tri(
-      cx - 4 + lean,
-      torsoY + 2,
-      cx - 13 + capeWave,
-      hipY + 8,
-      cx - 4 + capeWave * 0.4,
-      hipY + 10,
-      cloakDark
-    );
-    pb.line(cx - 5 + lean, torsoY + 3, cx - 12 + capeWave, hipY + 7, cloakMid, 2);
-    pb.line(cx - 14 + capeWave, hipY + 8, cx - 4 + capeWave * 0.5, hipY + 11, cloakHi, 1);
-
-    // 2. Back & Front Legs + Buckled Calf-High Ruin Boots
-    const lKneeX = cx - 3 + Math.round(legL * 0.5);
-    const lFootX = cx - 4 + legL;
-    const lFootY = baseY - liftL;
-    pb.line(cx - 3 + lean, hipY, lKneeX, hipY + 9, '#382e27', 4);
-    pb.line(lKneeX, hipY + 9, lFootX, lFootY - 4, leatherDark, 4);
-    pb.rect(lFootX - 2, lFootY - 5, 7, 5, '#2e1d13');
-    pb.rect(lFootX - 1, lFootY - 3, 7, 3, leatherMid);
-
-    const rKneeX = cx + 3 + Math.round(legR * 0.55);
-    const rFootX = cx + 3 + legR;
-    const rFootY = baseY - liftR;
-    pb.line(cx + 2 + lean, hipY, rKneeX, hipY + 9, '#4f4035', 4);
-    pb.line(rKneeX, hipY + 9, rFootX, rFootY - 4, leatherMid, 4);
-    pb.px(rKneeX + 1, hipY + 8, leatherHi); // knee guard highlight
-    pb.rect(rFootX - 2, rFootY - 5, 8, 5, leatherDark);
-    pb.rect(rFootX, rFootY - 4, 6, 3, leatherHi);
-    pb.px(rFootX + 1, rFootY - 5, '#d9a441'); // boot buckle
-
-    // 3. Pleated Cream Linen Skirt Hem & Utility Salvage Belt
-    pb.rect(cx - 7 + lean, hipY - 3, 15, 8, linenSh);
-    pb.rect(cx - 6 + lean, hipY - 3, 13, 7, linen);
-    pb.line(cx - 2 + lean, hipY - 2, cx - 3 + lean, hipY + 3, linenSh, 1);
-    pb.line(cx + 3 + lean, hipY - 2, cx + 4 + lean, hipY + 3, linenSh, 1);
-    // Belt + brass buckle + hip satchel
-    pb.rect(cx - 7 + lean, hipY - 4, 15, 3, leatherDark);
-    pb.rect(cx - 6 + lean, hipY - 4, 13, 2, leatherMid);
-    pb.rect(cx + 1 + lean, hipY - 4, 3, 3, '#d9a441');
-    pb.px(cx + 2 + lean, hipY - 4, '#fef08a');
-    pb.rect(cx - 7 + lean, hipY - 2, 4, 4, leatherMid); // hip pouch
-
-    // 4. Torso: Cream Linen Bloused Sleeves + Laced Leather Brigandine Corset + Slate Mantle
-    pb.rect(cx - 7 + lean, torsoY + 1, 15, 12, leatherDark);
-    pb.rect(cx - 6 + lean, torsoY + 2, 13, 10, leatherMid);
-    pb.ditherRect(cx - 5 + lean, torsoY + 3, 10, 7, leatherMid, leatherHi);
-    // Cream linen chest & lacing
-    pb.rect(cx - 2 + lean, torsoY + 1, 5, 9, linen);
-    pb.line(cx + lean, torsoY + 3, cx + lean, torsoY + 9, leatherDark, 1);
-    // Weathered slate-blue shoulder capelet & bronze clasp
-    pb.oval(cx + lean, torsoY + 1, 8.5, 3, cloakDark);
-    pb.oval(cx + lean, torsoY, 7.5, 2.2, cloakMid);
-    pb.line(cx - 5 + lean, torsoY - 1, cx + 5 + lean, torsoY - 1, cloakHi, 1);
-    pb.rect(cx + 2 + lean, torsoY + 1, 2, 2, '#fbbf24');
-
-    // 5. Expressive Portrait-Accurate Head & Copper-Red Braid
-    pb.oval(cx + 1 + lean, headY + 6, 6, 6.5, skin);
-    pb.rect(cx - 3 + lean, headY + 9, 8, 3, skinMid);
-    pb.line(cx - 3 + lean, headY + 11, cx + 3 + lean, headY + 11, skinSh, 1);
-    // Detailed anime/JRPG eyes (emerald-hazel iris, pupil, white catchlight)
-    pb.rect(cx + 2 + lean, headY + 5, 3, 3, '#1a120e');
-    pb.rect(cx + 3 + lean, headY + 6, 2, 2, '#4d8c75');
-    pb.px(cx + 2 + lean, headY + 5, '#ffffff');
-    pb.line(cx + 1 + lean, headY + 4, cx + 4 + lean, headY + 4, hairDark, 1); // brow
-    pb.px(cx + 3 + lean, headY + 8, '#e3967d'); // freckled blush
-    pb.px(cx + 1 + lean, headY + 8, '#c9866b');
-
-    // Parted copper-red hair crown, bangs & iconic thick shoulder braid!
-    pb.oval(cx + lean, headY + 1, 7.5, 3.5, hairMid);
-    pb.line(cx - 4 + lean, headY - 1, cx + 4 + lean, headY - 1, hairHi, 2);
-    pb.px(cx + lean, headY - 1, hairSpec);
-    pb.tri(cx - 7 + lean, headY + 1, cx - 2 + lean, headY + 1, cx - 6 + lean, headY + 11, hairDark);
-    pb.line(cx - 5 + lean, headY + 2, cx - 5 + lean, headY + 10, hairMid, 2);
-    pb.line(cx + 4 + lean, headY + 1, cx + 6 + lean, headY + 6, hairMid, 2);
-    // Woven copper braid links swaying with movement
-    const brSway = Math.round(capeWave * 0.4);
-    for (let b = 0; b < 5; b++) {
-      const bx = cx - 6 + lean + Math.round(b * 0.3 * brSway * 0.4);
-      const by = headY + 10 + b * 3;
-      pb.rect(bx, by, 3, 3, b % 2 === 0 ? hairMid : hairDark);
-      pb.px(bx + 1, by, hairHi);
-    }
-    pb.px(cx - 6 + lean + brSway, headY + 25, '#fbbf24'); // brass braid tie
-
-    // 6. Offhand Flint-Spark & Mainhand Road-Steel Longsword / Bell Pose
-    if (frame === 'bellCast') {
-      // Holding glowing Artificial Bell high overhead!
-      pb.line(cx + 3 + lean, torsoY + 3, cx + 9, torsoY - 9, linen, 3);
-      pb.oval(cx + 10, torsoY - 13, 5, 5, '#fbbf24');
-      pb.oval(cx + 10, torsoY - 13, 3, 3, '#ffffff');
-    } else if (frame === 'attack1') {
-      // Sweeping horizontal vanguard slash
-      pb.line(cx + 4 + lean, torsoY + 4, cx + 15, torsoY + 4, linen, 3);
-      pb.rect(cx + 13, torsoY + 3, 4, 3, leatherMid);
-      drawDetailedSword(pb, cx + 17, torsoY + 4, cx + 43, torsoY + 2, '#f8fafc', '#cbd5e1', auraColor);
-    } else if (frame === 'attack2') {
-      // Reverse rising cross-cleave
-      pb.line(cx + 3 + lean, torsoY + 5, cx + 14, torsoY - 1, linen, 3);
-      drawDetailedSword(pb, cx + 15, torsoY - 2, cx + 41, torsoY - 15, '#ffffff', '#cbd5e1', auraColor);
-    } else if (frame === 'attack3' || frame === 'skill') {
-      // Blazing Cinder-Lunge thrust & wide cleave!
-      pb.oval(cx - 2 + lean, torsoY + 6, 3, 3, '#f97316');
-      pb.px(cx - 2 + lean, torsoY + 6, '#fef08a');
-      pb.line(cx + 4 + lean, torsoY + 3, cx + 17, torsoY + 3, linen, 3);
-      drawDetailedSword(pb, cx + 18, torsoY + 3, cx + 45, torsoY + 5, '#fef08a', '#f97316', '#ffffff', true);
-    } else if (frame === 'launcher') {
-      // High vertical sky-splitting uppercut
-      pb.line(cx + 3 + lean, torsoY + 2, cx + 11, torsoY - 8, linen, 3);
-      drawDetailedSword(pb, cx + 12, torsoY - 9, cx + 24, torsoY - 31, '#ffffff', '#e2e8f0', auraColor);
-    } else if (frame === 'plunge') {
-      // Diving downward ground-piercer
-      pb.line(cx + 4 + lean, torsoY + 3, cx + 13, torsoY + 10, linen, 3);
-      drawDetailedSword(pb, cx + 14, torsoY + 11, cx + 32, torsoY + 31, '#ffffff', auraColor, '#fef08a');
-    } else {
-      // Ready stance: offhand flint-ember spark + angled road-steel longsword
-      const emberFlicker = frame === 'idle1' || frame === 'idle3' ? -1 : 0;
-      pb.oval(cx - 4 + lean, torsoY + 8 + emberFlicker, 2.2, 2.2, '#ea580c');
-      pb.px(cx - 4 + lean, torsoY + 8 + emberFlicker, '#fef08a');
-
-      pb.line(cx + 4 + lean, torsoY + 3, cx + 11 + lean, torsoY + 7, linen, 3);
-      pb.rect(cx + 10 + lean, torsoY + 6, 3, 3, leatherMid);
-      drawDetailedSword(
-        pb,
-        cx + 13 + lean,
-        torsoY + 7,
-        cx + 31 + lean,
-        torsoY - 10,
-        '#f8fafc',
-        '#94a3b8',
-        auraColor
+    // Layer 1: Flowing Slate-Navy Travel Cloak behind body
+    pb.drawLayer((s) => {
+      s.taperedQuad(
+        cx - 3 + lean,
+        torsoY + 2,
+        4.5,
+        cx - 12 + capeWave,
+        hipY + 15,
+        9.5,
+        cloakDeep,
+        cloakDark,
+        cloakMid
       );
+      s.line(cx - 19 + capeWave, hipY + 14, cx - 4 + Math.round(capeWave * 0.5), hipY + 15, cloakHi, 1);
+    }, '#111722');
+
+    // Layer 2: Far Left Arm (counter-balances behind hip during forward sword slashes!)
+    const forwardSlash =
+      frame === 'attack1' ||
+      frame === 'attack2' ||
+      frame === 'attack3' ||
+      frame === 'skill' ||
+      frame === 'plunge';
+    const offPalmX = forwardSlash
+      ? cx - 10 + lean
+      : frame === 'aoeCast' || frame === 'ultCast'
+        ? cx + 17 + lean
+        : cx + 14 + lean;
+    const offPalmY = forwardSlash
+      ? torsoY + 10
+      : frame === 'ultCast'
+        ? torsoY - 7
+        : torsoY + 11;
+    pb.drawLayer((s) => {
+      const shX = (forwardSlash ? cx - 4 : cx + 5) + lean;
+      const shY = torsoY + 4;
+      const elbX = Math.round((shX + offPalmX) * 0.5);
+      const elbY = Math.round((shY + offPalmY) * 0.5 + 1);
+      s.capsule(shX, shY, elbX, elbY, 2.0, jacketDark, jacketMid, jacketHi);
+      s.capsule(elbX, elbY, offPalmX - (forwardSlash ? -1 : 1), offPalmY, 1.8, gloveDark, gloveMid, jacketMid);
+      s.oval(offPalmX, offPalmY, 1.6, 1.4, skinMid);
+    }, '#1c120b');
+
+    // Crisp detached ember sparks floating above offhand palm
+    if (!forwardSlash) {
+      const flick = frame === 'idle1' || frame === 'idle3' ? -1 : 0;
+      pb.oval(offPalmX + 2, offPalmY - 3 + flick, 1.5, 1.8, '#dc2626');
+      pb.px(offPalmX + 2, offPalmY - 3 + flick, '#f59e0b');
+      pb.px(offPalmX + 2, offPalmY - 4 + flick, '#fde047');
+      pb.px(offPalmX + 4, offPalmY - 5 - flick, '#fb923c');
     }
+
+    // Layer 3: Far Right-Turned 3/4 Back Leg (grounded 2px higher for natural 3/4 depth!)
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(
+        s,
+        cx + 2 + lean,
+        hipY + 1,
+        cx + 4 + legR,
+        baseY - 2 - liftR,
+        2.4,
+        '#241e1a',
+        '#362d27',
+        '#4a3e36',
+        '#24160e',
+        jacketDark,
+        jacketMid,
+        '#8c623e'
+      );
+    }, '#17100b');
+
+    // Layer 4: Near Front Leg & Tapered Ruin-Runner Boot
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(
+        s,
+        cx - 3 + lean,
+        hipY + 1,
+        cx - 5 + legL,
+        baseY - liftL,
+        2.5,
+        '#2e2621',
+        '#453931',
+        '#5c4c42',
+        gloveDark,
+        jacketMid,
+        jacketHi,
+        '#c78d28'
+      );
+    }, '#17100b');
+
+    // Layer 5: Warm-Parchment Split Under-Tunic Skirt + Hip Pouches + Golden Dormant Bell!
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx + lean, hipY - 3, 5.8, cx + lean, hipY + 5, 7.6, tunicDark, tunicMid, tunicHi);
+      // Center 3/4 split revealing dark breeches underneath
+      s.taperedQuad(cx + 2 + lean, hipY, 1.0, cx + 3 + lean, hipY + 5, 1.8, '#1f1916', '#2b231e', '#2b231e');
+      // Dormant Golden Bell hanging from hip strap (exact match to reference sheet!)
+      const bx = cx - 3 + lean;
+      const by = hipY + 1;
+      s.px(bx, by - 1, '#784912');
+      s.tri(bx - 3, by + 4, bx + 3, by + 4, bx, by, '#b87d19');
+      s.line(bx - 2, by + 4, bx + 2, by + 4, '#eab308', 1);
+      s.px(bx, by + 1, '#eab308');
+      s.px(bx, by + 5, '#fde047');
+    }, '#1a120c');
+
+    // Layer 6: Sculpted Leather Adventurer Jacket, Corset Belt & Slate-Navy Hooded Mantle
+    pb.drawLayer((s) => {
+      s.taperedQuad(
+        cx + lean,
+        torsoY + 2,
+        6.6,
+        cx + lean,
+        hipY - 2,
+        4.8,
+        jacketDark,
+        jacketMid,
+        jacketHi
+      );
+      // Warm parchment V-neck shirt insert & dark corset lacing
+      s.taperedQuad(cx + 1 + lean, torsoY + 3, 2.4, cx + 1 + lean, hipY - 4, 1.2, tunicDark, tunicMid, tunicHi);
+      s.line(cx + 1 + lean, torsoY + 5, cx + 1 + lean, hipY - 4, jacketDark, 1);
+      // Leather utility belt & brass buckle
+      s.capsule(cx - 5 + lean, hipY - 2, cx + 5 + lean, hipY - 2, 1.5, gloveDark, jacketDark, jacketMid);
+      s.rect(cx + 1 + lean, hipY - 3, 2, 2, '#d99b26');
+      // Slate-navy hooded scarf/mantle draped around shoulders + brass clasp
+      s.shadedOval(cx + lean, torsoY + 2, 7.6, 3.0, cloakDeep, cloakMid, cloakHi);
+      s.line(cx - 5 + lean, torsoY + 4, cx + 5 + lean, torsoY + 4, cloakDark, 1);
+      s.rect(cx + 1 + lean, torsoY + 2, 2, 2, '#eab308');
+    }, '#16131a');
+
+    // Layer 7: 3/4 Expressive Two-Eye Face & Parted Auburn-Copper Hair + Shoulder Braid!
+    pb.drawLayer((s) => {
+      s.rect(cx - 1 + lean, torsoY - 2, 4, 3, skinSh);
+      // Back auburn hair volume
+      s.shadedOval(cx - 2 + lean, headY + 6, 5.6, 6.4, hairDark, hairMid, hairHi);
+      // 3/4 Two-Eye Face
+      draw3QuarterFace(s, cx + lean, headY + 2, skinSh, skinMid, skin, '#3b8c73', hairDark, '#b86b58');
+      // Parted auburn hair crown & sweeping diagonal 3/4 bangs framing temples
+      s.shadedOval(cx + lean, headY + 2, 5.8, 2.5, hairDark, hairMid, hairHi);
+      s.line(cx - 3 + lean, headY + 3, cx + 1 + lean, headY + 4, hairMid, 1);
+      s.line(cx + 2 + lean, headY + 2, cx + 6 + lean, headY + 4, hairHi, 1);
+      s.px(cx + 1 + lean, headY + 1, hairDark); // natural hair part crease
+      s.capsule(cx - 4 + lean, headY + 3, cx - 4 + lean, headY + 10, 1.8, hairDark, hairMid, hairHi);
+      // Woven copper braid draping down over near shoulder
+      const brSway = Math.round(capeWave * 0.25);
+      for (let b = 0; b < 5; b++) {
+        const bx = cx - 3 + lean + Math.round(b * 0.2 * brSway);
+        const by = headY + 11 + b * 2.5;
+        s.shadedOval(bx, by, 1.7, 1.4, hairDark, hairMid, hairHi);
+      }
+      s.px(cx - 3 + lean, headY + 24, '#eab308');
+    }, '#1c110c');
+
+    // Layer 8: Near Right Sword Arm (Buckskin Sleeve + Dark Bracer) & Road-Steel Longsword!
+    pb.drawLayer((s) => {
+      const shX = cx - 5 + lean;
+      const shY = torsoY + 4;
+      if (frame === 'bellCast' || frame === 'ultCast') {
+        const handX = cx + 8 + lean;
+        const handY = torsoY - 10;
+        s.capsule(shX, shY, handX, handY, 2.0, jacketDark, jacketMid, jacketHi);
+        if (frame === 'bellCast') {
+          s.shadedOval(handX + 1, handY - 5, 4.5, 4.5, '#92400e', '#eab308', '#fef08a');
+        } else {
+          drawArticulatedSword(s, handX, handY, handX + 7, handY - 23, '#cbd5e1', '#e2e8f0', '#f97316', true);
+        }
+      } else if (frame === 'aoeCast') {
+        const handX = cx + 10 + lean;
+        const handY = torsoY + 7;
+        s.capsule(shX, shY, handX, handY, 2.0, jacketDark, jacketMid, jacketHi);
+        drawArticulatedSword(s, handX, handY, handX + 4, baseY - 2, '#f97316', '#fde047', '#fef08a', true);
+      } else if (frame === 'attack1') {
+        const fShX = cx + 2 + lean;
+        const handX = cx + 15 + lean;
+        const handY = torsoY + 5;
+        s.capsule(fShX, shY, handX - 4, handY + 1, 2.0, jacketDark, jacketMid, jacketHi);
+        s.capsule(handX - 4, handY + 1, handX, handY, 1.8, gloveDark, gloveMid, jacketMid);
+        drawArticulatedSword(s, handX, handY, handX + 29, handY - 2, '#94a3b8', '#e2e8f0', auraColor);
+      } else if (frame === 'attack2') {
+        const fShX = cx + 2 + lean;
+        const handX = cx + 13 + lean;
+        const handY = torsoY - 1;
+        s.capsule(fShX, shY, handX - 3, handY + 1, 2.0, jacketDark, jacketMid, jacketHi);
+        s.capsule(handX - 3, handY + 1, handX, handY, 1.8, gloveDark, gloveMid, jacketMid);
+        drawArticulatedSword(s, handX, handY, handX + 27, handY - 15, '#94a3b8', '#e2e8f0', auraColor);
+      } else if (frame === 'attack3' || frame === 'skill') {
+        const fShX = cx + 3 + lean;
+        const handX = cx + 16 + lean;
+        const handY = torsoY + 4;
+        s.capsule(fShX, shY, handX - 4, handY + 1, 2.1, jacketDark, jacketMid, jacketHi);
+        s.capsule(handX - 4, handY + 1, handX, handY, 1.9, gloveDark, gloveMid, jacketMid);
+        drawArticulatedSword(s, handX, handY, handX + 31, handY + 2, '#f97316', '#fde047', '#fef08a', true);
+      } else if (frame === 'launcher') {
+        const handX = cx + 10 + lean;
+        const handY = torsoY - 8;
+        s.capsule(shX, shY, handX, handY, 2.0, jacketDark, jacketMid, jacketHi);
+        drawArticulatedSword(s, handX, handY, handX + 11, handY - 24, '#94a3b8', '#e2e8f0', auraColor);
+      } else if (frame === 'plunge') {
+        const handX = cx + 12 + lean;
+        const handY = torsoY + 9;
+        s.capsule(shX, shY, handX, handY, 2.0, jacketDark, jacketMid, jacketHi);
+        drawArticulatedSword(s, handX, handY, handX + 19, handY + 22, auraColor, '#e2e8f0', '#fde047');
+      } else {
+        // Exact Reference-Sheet Heroic 3/4 Back-Extended Ready Guard (arm clearly separated out from torso!)
+        const elbowX = cx - 10 + lean;
+        const elbowY = torsoY + 8;
+        const handX = cx - 15 + lean;
+        const handY = torsoY + 6;
+        s.capsule(shX, shY, elbowX, elbowY, 2.1, jacketDark, jacketMid, jacketHi);
+        s.capsule(elbowX, elbowY, handX, handY, 1.85, gloveDark, gloveMid, jacketMid);
+        s.oval(handX, handY, 1.6, 1.5, gloveMid);
+        drawArticulatedSword(s, handX, handY, cx - 34 + lean, torsoY - 14, '#8596ab', '#e2e8f0', auraColor);
+      }
+    }, '#17110d');
   } else if (hero === 'sareth') {
-    // ==================== SARETH (76x68 High-Detail Redgap Ranger) ====================
-    const cloakDeep = '#1a2417';
-    const cloakDark = '#293824';
-    const cloakMid = '#415739';
-    const cloakHi = '#638057';
-    const leatherDark = '#3d2717';
-    const leatherMid = '#664328';
-    const leatherHi = '#8f613d';
-    const skin = '#dea985';
-    const skinSh = '#b5805e';
-    const beard = '#422e21';
+    // ==================== SARETH (Reference-Sheet 3/4 Hooded Redgap Ranger) ====================
+    const cloakDeep = '#171f15';
+    const cloakDark = '#263322';
+    const cloakMid = '#3f5239';
+    const cloakHi = '#5f7856';
+    const leatherDark = '#382214';
+    const leatherMid = '#5e3b24';
+    const leatherHi = '#875939';
+    const skin = '#d9a482';
+    const skinMid = '#bd8765';
+    const skinSh = '#966649';
+    const beard = '#3d2c20';
 
-    // 1. Fletched Arrow Quiver slung over back shoulder
-    pb.line(cx - 9 + lean, torsoY - 3, cx - 2 + lean, torsoY + 10, leatherMid, 4);
-    pb.line(cx - 12 + lean, torsoY - 6, cx - 9 + lean, torsoY - 3, '#e2d7c3', 2);
-    pb.line(cx - 9 + lean, torsoY - 7, cx - 7 + lean, torsoY - 3, '#4ade80', 2);
+    // Layer 1: Feathered Quiver & Sweeping Forest Cloak
+    pb.drawLayer((s) => {
+      s.capsule(cx - 9 + lean, torsoY - 4, cx - 3 + lean, torsoY + 9, 2.3, leatherDark, leatherMid, leatherHi);
+      s.line(cx - 12 + lean, torsoY - 8, cx - 9 + lean, torsoY - 4, '#d6cbb8', 2);
+      s.line(cx - 9 + lean, torsoY - 9, cx - 8 + lean, torsoY - 4, '#4ade80', 2);
+      s.taperedQuad(
+        cx - 3 + lean,
+        torsoY + 2,
+        4.5,
+        cx - 12 + capeWave,
+        hipY + 15,
+        9.5,
+        cloakDeep,
+        cloakDark,
+        cloakMid
+      );
+    }, '#111710');
 
-    // 2. Trailing Forest-Olive Ranger Cloak
-    pb.tri(
-      cx - 5 + lean,
-      torsoY + 2,
-      cx - 17 + capeWave,
-      hipY + 9,
-      cx - 4 + capeWave * 0.5,
-      hipY + 11,
-      cloakDeep
-    );
-    pb.tri(
-      cx - 4 + lean,
-      torsoY + 3,
-      cx - 13 + capeWave,
-      hipY + 8,
-      cx - 5 + capeWave * 0.4,
-      hipY + 10,
-      cloakDark
-    );
-    pb.line(cx - 5 + lean, torsoY + 3, cx - 12 + capeWave, hipY + 8, cloakMid, 2);
+    // Layer 2 & 3: 3/4 Ranger Legs & Tapered Wrapped Boots
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(
+        s,
+        cx + 2 + lean,
+        hipY + 1,
+        cx + 4 + legR,
+        baseY - 2 - liftR,
+        2.4,
+        '#211d18',
+        '#332c24',
+        '#473d32',
+        '#24160d',
+        leatherDark,
+        leatherMid,
+        '#6e472b'
+      );
+    }, '#14110d');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(
+        s,
+        cx - 3 + lean,
+        hipY + 1,
+        cx - 5 + legL,
+        baseY - liftL,
+        2.5,
+        '#2b251f',
+        '#42392f',
+        '#594d40',
+        leatherDark,
+        leatherMid,
+        leatherHi,
+        '#c78d28'
+      );
+    }, '#14110d');
 
-    // 3. Agile Tracker Legs & Wrapped Leather Greaves
-    const lFootX = cx - 4 + legL;
-    const lFootY = baseY - liftL;
-    pb.line(cx - 3 + lean, hipY, lFootX, lFootY - 4, '#2e2720', 4);
-    pb.rect(lFootX - 2, lFootY - 5, 7, 5, leatherDark);
+    // Layer 4: Layered Olive Ranger Tunic Skirt & Jerkin with Cross-Chest Quiver Strap
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx + lean, hipY - 3, 5.8, cx + lean, hipY + 5, 7.6, cloakDeep, cloakDark, cloakMid);
+      s.line(cx + 1 + lean, hipY, cx + 2 + lean, hipY + 5, '#171f15', 1);
+      s.taperedQuad(cx + lean, torsoY + 2, 6.8, cx + lean, hipY - 2, 5.2, cloakDark, cloakMid, cloakHi);
+      s.capsule(cx - 5 + lean, torsoY + 3, cx + 5 + lean, hipY - 3, 1.3, leatherDark, leatherMid, leatherHi);
+      s.px(cx + 1 + lean, torsoY + 8, '#d99b26');
+      s.capsule(cx - 5 + lean, hipY - 2, cx + 5 + lean, hipY - 2, 1.5, leatherDark, leatherMid, leatherHi);
+      s.rect(cx + 1 + lean, hipY - 3, 2, 2, '#d99b26');
+      s.shadedOval(cx + lean, torsoY + 2, 7.4, 2.8, cloakDeep, cloakMid, cloakHi);
+    }, '#131a12');
 
-    const rFootX = cx + 3 + legR;
-    const rFootY = baseY - liftR;
-    pb.line(cx + 2 + lean, hipY, rFootX, rFootY - 4, '#42382e', 4);
-    pb.rect(rFootX - 2, rFootY - 5, 8, 5, leatherMid);
-    pb.line(rFootX - 1, rFootY - 7, rFootX + 2, rFootY - 7, leatherHi, 1);
+    // Layer 5: Sculpted Pointed Ranger Hood & 3/4 Two-Eye Stubbled Face!
+    pb.drawLayer((s) => {
+      // Outer hood volume
+      s.shadedOval(cx + lean, headY + 6, 6.6, 6.8, cloakDeep, cloakDark, cloakMid);
+      // Dark hood interior framing face
+      s.oval(cx + 2 + lean, headY + 7, 4.9, 5.4, '#131a12');
+      // 3/4 Two-Eye Face inside cowl
+      draw3QuarterFace(s, cx + 1 + lean, headY + 2, skinSh, skinMid, skin, '#65a34e', '#291d14');
+      // Short rugged ranger beard/stubble strictly along lower jaw & chin
+      s.line(cx - 1 + lean, headY + 10, cx + 2 + lean, headY + 12, beard, 2);
+      s.line(cx + 2 + lean, headY + 12, cx + 5 + lean, headY + 11, beard, 2);
+      // Sweeping pointed hood peak & brow brim casting dramatic shadow
+      s.tri(cx - 8 + lean, headY + 4, cx + 6 + lean, headY + 3, cx - 2 + lean, headY - 2, cloakMid);
+      s.line(cx - 3 + lean, headY, cx + 6 + lean, headY + 3, cloakHi, 1);
+      s.line(cx - 1 + lean, headY + 4, cx + 6 + lean, headY + 4, cloakDark, 1);
+    }, '#121710');
 
-    // 4. Olive Ranger Jerkin, Bandolier & Belt
-    pb.rect(cx - 7 + lean, torsoY + 1, 15, 16, cloakDark);
-    pb.ditherRect(cx - 5 + lean, torsoY + 2, 11, 12, cloakMid, cloakDark);
-    // Diagonal leather chest bandolier + brass buckle
-    pb.line(cx - 6 + lean, torsoY + 1, cx + 6 + lean, torsoY + 12, leatherHi, 3);
-    pb.rect(cx + lean, torsoY + 6, 3, 3, '#fbbf24');
-    pb.rect(cx - 7 + lean, hipY - 3, 15, 3, leatherMid);
-
-    // 5. Shadowed Hooded Head & Rugged Bearded Jaw
-    pb.oval(cx + 1 + lean, headY + 6, 5.5, 6, skin);
-    pb.rect(cx - 1 + lean, headY + 8, 7, 4, beard);
-    pb.px(cx + 3 + lean, headY + 9, skinSh);
-    pb.rect(cx + 2 + lean, headY + 5, 3, 2, '#140f0b');
-    pb.px(cx + 3 + lean, headY + 5, '#86efac'); // keen scout glint
-
-    // Deep pointed olive ranger hood
-    pb.oval(cx - 1 + lean, headY + 1, 8, 3.5, cloakMid);
-    pb.line(cx - 5 + lean, headY - 1, cx + 4 + lean, headY - 1, cloakHi, 2);
-    pb.tri(cx - 9 + lean, headY + 2, cx - 2 + lean, headY, cx - 5 + lean, headY + 11, cloakDark);
-    pb.line(cx - 5 + lean, headY + 2, cx - 4 + lean, headY + 10, cloakMid, 2);
-
-    // 6. Composite Ironback Recurve Bow & Glowing Fletched Arrow
-    if (frame === 'bellCast') {
-      pb.line(cx + 3 + lean, torsoY + 3, cx + 9, torsoY - 9, cloakMid, 3);
-      pb.oval(cx + 10, torsoY - 13, 5, 5, '#4ade80');
-      pb.oval(cx + 10, torsoY - 13, 3, 3, '#ffffff');
-    } else {
+    // Layer 6: Extended Bow Arm, Tall Yew Longbow & Articulated Draw Arm!
+    pb.drawLayer((s) => {
+      if (frame === 'bellCast') {
+        s.capsule(cx + 3 + lean, torsoY + 4, cx + 10, torsoY - 10, 2.0, cloakDark, cloakMid, cloakHi);
+        s.shadedOval(cx + 11, torsoY - 14, 4.5, 4.5, '#15803d', '#4ade80', '#dcfce7');
+        return;
+      }
       const shooting =
         frame === 'attack1' ||
         frame === 'attack2' ||
         frame === 'attack3' ||
         frame === 'launcher' ||
         frame === 'plunge' ||
-        frame === 'skill';
-      const pitchY = frame === 'launcher' ? -7 : frame === 'plunge' ? 7 : 0;
-      const bx = (shooting ? cx + 16 : cx + 12) + lean;
-      const by = torsoY + 4 + pitchY;
+        frame === 'skill' ||
+        frame === 'aoeCast' ||
+        frame === 'ultCast';
+      const pitchY =
+        frame === 'launcher' || frame === 'aoeCast' || frame === 'ultCast'
+          ? -8
+          : frame === 'plunge'
+            ? 8
+            : 0;
+      const bowX = (shooting ? cx + 19 : cx + 16) + lean;
+      const bowY = torsoY + 5 + pitchY;
 
-      // Extended bow arm
-      pb.line(cx + 4 + lean, torsoY + 4, bx, by, cloakMid, 3);
-      pb.rect(bx - 2, by - 1, 4, 3, leatherHi); // bracer
+      // Extended left bow-grip arm well clear of face
+      s.capsule(cx + 4 + lean, torsoY + 4, bowX - 3, bowY, 2.0, cloakDark, cloakMid, cloakHi);
+      s.capsule(bowX - 3, bowY, bowX, bowY, 1.8, leatherDark, leatherMid, leatherHi);
 
-      // Recurve bow upper & lower limbs with horn tips
-      pb.line(bx - 3, by - 13, bx + 3, by - 5, leatherHi, 2);
-      pb.line(bx + 3, by - 5, bx + 3, by + 5, leatherMid, 2);
-      pb.line(bx + 3, by + 5, bx - 3, by + 13, leatherHi, 2);
-      pb.px(bx - 4, by - 14, '#e2e8f0');
-      pb.px(bx - 4, by + 14, '#e2e8f0');
+      // Tall sculpted composite yew/ironback longbow
+      s.capsule(bowX - 4, bowY - 15, bowX + 2.5, bowY - 5, 1.25, leatherDark, leatherMid, leatherHi);
+      s.capsule(bowX + 2.5, bowY - 5, bowX + 2.5, bowY + 5, 1.35, leatherDark, leatherMid, leatherHi);
+      s.capsule(bowX + 2.5, bowY + 5, bowX - 4, bowY + 15, 1.25, leatherDark, leatherMid, leatherHi);
+      s.px(bowX - 4, bowY - 15, '#cbd5e1');
+      s.px(bowX - 4, bowY + 15, '#cbd5e1');
 
-      const pull = shooting ? -9 : -1;
-      pb.line(bx - 3, by - 13, bx + pull, by, '#cbd5e1', 1);
-      pb.line(bx + pull, by, bx - 3, by + 13, '#cbd5e1', 1);
+      const stringX = shooting ? cx + 3 + lean : bowX - 3;
+      const stringY = shooting ? torsoY + 4 + Math.round(pitchY * 0.4) : bowY;
+      s.line(bowX - 4, bowY - 15, stringX, stringY, '#94a3b8', 1);
+      s.line(stringX, stringY, bowX - 4, bowY + 15, '#94a3b8', 1);
 
       if (shooting) {
-        const tipX = bx + 16;
-        const tipY = by + Math.round(pitchY * 0.5);
-        pb.line(bx + pull, by, tipX, tipY, '#f8fafc', 2);
-        pb.tri(tipX, tipY - 3, tipX, tipY + 3, tipX + 6, tipY, auraColor);
-        pb.px(tipX + 4, tipY, '#ffffff');
+        s.capsule(cx - 4 + lean, torsoY + 4, stringX - 2, stringY, 2.0, cloakDark, cloakMid, cloakHi);
+        const tipX = bowX + 13;
+        const tipY = bowY + Math.round(pitchY * 0.35);
+        s.line(stringX, stringY, tipX, tipY, '#e2e8f0', 2);
+        s.tri(tipX, tipY - 2.5, tipX, tipY + 2.5, tipX + 5, tipY, auraColor);
+      } else {
+        // Near right arm poised back at quiver/arrow nock
+        s.capsule(cx - 5 + lean, torsoY + 4, cx - 9 + lean, torsoY + 11, 2.0, cloakDark, cloakMid, cloakHi);
+        s.capsule(cx - 9 + lean, torsoY + 11, cx - 4 + lean, torsoY + 12, 1.8, leatherDark, leatherMid, leatherHi);
       }
-    }
+    }, '#141712');
   } else if (hero === 'garren') {
-    // ==================== SER GARREN (76x68 Heavy Vaelor Plate Knight) ====================
-    const steelSpec = '#f8fafc';
-    const steelHi = '#cbd5e1';
-    const steelMid = '#8596ab';
-    const steelDark = '#475569';
-    const steelDeep = '#283240';
-    const crimson = '#881818';
-    const crimsonHi = '#c92a2a';
-    const gold = '#d9a441';
-    const skin = '#e6b697';
-    const beardHi = '#e2e8f0';
-    const beardMid = '#94a3b8';
+    // ==================== SER GARREN (Reference-Sheet 3/4 Vaelor Heavy Knight) ====================
+    const steelSpec = '#e2e8f0';
+    const steelHi = '#b6c4d4';
+    const steelMid = '#788a9f';
+    const steelDark = '#435163';
+    const steelDeep = '#232c38';
+    const crimsonDark = '#541010';
+    const crimsonMid = '#8c1b1b';
+    const crimsonHi = '#b82828';
+    const gold = '#c99432';
+    const skin = '#e0b090';
+    const skinMid = '#c28f70';
+    const skinSh = '#9c6c52';
+    const beardHi = '#d8e0e8';
+    const beardMid = '#8e9eab';
+    const beardDark = '#566575';
 
-    // 1. Tattered Crimson Caelum Waist Tabard & Rear Cape
-    pb.tri(
-      cx - 6 + lean,
-      torsoY + 2,
-      cx - 15 + capeWave,
-      hipY + 10,
-      cx - 4 + capeWave * 0.4,
-      hipY + 12,
-      '#5c1010'
-    );
-
-    // 2. Heavy Articulated Steel Greaves & Sabatons
-    const lFootX = cx - 5 + legL;
-    const lFootY = baseY - liftL;
-    pb.line(cx - 4 + lean, hipY, lFootX, lFootY - 4, steelDark, 5);
-    pb.rect(lFootX - 3, lFootY - 5, 9, 5, steelDeep);
-    pb.rect(lFootX - 1, lFootY - 4, 7, 3, steelMid);
-
-    const rFootX = cx + 4 + legR;
-    const rFootY = baseY - liftR;
-    pb.line(cx + 3 + lean, hipY, rFootX, rFootY - 4, steelMid, 5);
-    pb.px(cx + 4 + Math.round(legR * 0.5), hipY + 7, steelSpec); // knee poleyn gleam
-    pb.rect(rFootX - 2, rFootY - 5, 9, 5, steelDark);
-    pb.rect(rFootX, rFootY - 4, 7, 3, steelHi);
-
-    // Front Crimson Surcoat Skirt with gold trim
-    pb.rect(cx - 8 + lean, hipY - 3, 17, 10, crimson);
-    pb.rect(cx - 5 + lean, hipY - 2, 11, 8, crimsonHi);
-    pb.line(cx - 7 + lean, hipY + 6, cx + 7 + lean, hipY + 6, gold, 1);
-
-    // 3. Broad Fluted Steel Breastplate & Layered Pauldrons
-    pb.rect(cx - 9 + lean, torsoY - 1, 19, 14, steelDark);
-    pb.rect(cx - 8 + lean, torsoY, 16, 11, steelMid);
-    pb.ditherRect(cx - 6 + lean, torsoY + 1, 12, 8, steelHi, steelMid);
-    pb.line(cx - 5 + lean, torsoY + 1, cx + 3 + lean, torsoY + 1, steelSpec, 1);
-    // Filed-off House Vaelor crest scar across chestplate!
-    pb.line(cx - 2 + lean, torsoY + 3, cx + 4 + lean, torsoY + 7, steelDeep, 2);
-    // Heavy tiered steel pauldrons with brass rivets
-    pb.oval(cx - 9 + lean, torsoY + 2, 4.5, 4, steelMid);
-    pb.oval(cx - 9 + lean, torsoY + 1, 3.5, 2.5, steelHi);
-    pb.oval(cx + 8 + lean, torsoY + 2, 4.5, 4, steelHi);
-    pb.px(cx + 8 + lean, torsoY + 1, gold);
-
-    // 4. Stern Veteran Head, Swept Silver Hair & Full Trimmed Beard
-    pb.oval(cx + 1 + lean, headY + 6, 6, 6.5, skin);
-    pb.rect(cx + 2 + lean, headY + 4, 3, 2, '#17120e');
-    pb.line(cx + 1 + lean, headY + 3, cx + 5 + lean, headY + 3, beardHi, 1);
-    // Swept silver hair
-    pb.oval(cx - 1 + lean, headY, 7, 3, beardHi);
-    pb.rect(cx - 7 + lean, headY + 1, 4, 7, beardMid);
-    // Full silver-grey knightly beard & mustache
-    pb.oval(cx + 2 + lean, headY + 10, 5.5, 4, beardHi);
-    pb.rect(cx - 1 + lean, headY + 11, 7, 3, beardMid);
-
-    // 5. Oak & Steel Vaelor Kite Shield
-    const shieldForward = frame === 'skill' || frame === 'dash';
-    const shX = shieldForward ? cx + 12 + lean : cx - 12 + lean;
-    const shY = torsoY + 1;
-    pb.rect(shX, shY, 10, 14, steelHi);
-    pb.rect(shX + 2, shY + 2, 6, 10, '#6e3f21');
-    pb.tri(shX, shY + 14, shX + 10, shY + 14, shX + 5, shY + 19, steelMid);
-    pb.px(shX + 5, shY + 7, gold);
-
-    // 6. Heavy Vaelor Broadsword
-    if (frame === 'bellCast') {
-      pb.line(cx + 4 + lean, torsoY + 3, cx + 10, torsoY - 9, steelHi, 4);
-      pb.oval(cx + 11, torsoY - 13, 5, 5, '#93c5fd');
-      pb.oval(cx + 11, torsoY - 13, 3, 3, '#ffffff');
-    } else if (frame === 'attack1' || frame === 'skill') {
-      pb.line(cx + 6 + lean, torsoY + 4, cx + 17, torsoY + 4, steelHi, 4);
-      drawDetailedSword(pb, cx + 18, torsoY + 4, cx + 45, torsoY + 2, steelSpec, steelHi, auraColor, true);
-    } else if (frame === 'attack2') {
-      pb.line(cx + 5 + lean, torsoY + 2, cx + 15, torsoY - 4, steelHi, 4);
-      drawDetailedSword(pb, cx + 16, torsoY - 4, cx + 43, torsoY - 16, steelSpec, steelHi, auraColor, true);
-    } else if (frame === 'attack3' || frame === 'plunge') {
-      pb.line(cx + 6 + lean, torsoY + 4, cx + 16, torsoY + 9, steelHi, 4);
-      drawDetailedSword(pb, cx + 17, torsoY + 9, cx + 44, torsoY + 21, '#ffffff', auraColor, '#fef08a', true);
-    } else if (frame === 'launcher') {
-      pb.line(cx + 5 + lean, torsoY + 2, cx + 12, torsoY - 8, steelHi, 4);
-      drawDetailedSword(pb, cx + 13, torsoY - 9, cx + 26, torsoY - 32, '#ffffff', steelHi, auraColor, true);
-    } else {
-      pb.line(cx + 6 + lean, torsoY + 4, cx + 13 + lean, torsoY + 7, steelMid, 4);
-      drawDetailedSword(
-        pb,
-        cx + 14 + lean,
-        torsoY + 7,
-        cx + 31 + lean,
-        torsoY - 13,
-        steelSpec,
-        steelMid,
-        auraColor,
-        true
+    // Layer 1: Sweeping Crimson Cape
+    pb.drawLayer((s) => {
+      s.taperedQuad(
+        cx - 4 + lean,
+        torsoY + 2,
+        5.0,
+        cx - 12 + capeWave,
+        hipY + 15,
+        9.5,
+        '#360909',
+        crimsonDark,
+        crimsonMid
       );
-    }
+    }, '#1f0707');
+
+    // Layer 2 & 3: Heavy Articulated Steel Greaves & Tapered Sabatons in 3/4 Stance
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(
+        s,
+        cx + 3 + lean,
+        hipY + 1,
+        cx + 5 + legR,
+        baseY - 2 - liftR,
+        2.8,
+        steelDeep,
+        steelDark,
+        steelMid,
+        steelDeep,
+        steelDark,
+        steelMid,
+        gold
+      );
+    }, '#141a22');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(
+        s,
+        cx - 4 + lean,
+        hipY + 1,
+        cx - 6 + legL,
+        baseY - liftL,
+        2.9,
+        steelDark,
+        steelMid,
+        steelHi,
+        steelDark,
+        steelMid,
+        steelSpec,
+        gold
+      );
+    }, '#141a22');
+
+    // Layer 4: Tattered Crimson Vaelor Tabard & Fluted Steel Breastplate
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx + lean, hipY - 3, 6.8, cx + lean, hipY + 7, 8.2, crimsonDark, crimsonMid, crimsonHi);
+      s.line(cx - 7 + lean, hipY + 7, cx + 7 + lean, hipY + 7, gold, 1);
+      // Steel hip faulds / tassets flanking tabard
+      s.taperedQuad(cx - 5 + lean, hipY - 2, 2.2, cx - 6 + lean, hipY + 4, 2.5, steelDeep, steelDark, steelMid);
+      s.taperedQuad(cx + 5 + lean, hipY - 2, 2.2, cx + 6 + lean, hipY + 4, 2.5, steelDark, steelMid, steelHi);
+
+      // Broad Fluted Steel Cuirass & Gorget
+      s.taperedQuad(cx + lean, torsoY + 1, 8.4, cx + lean, hipY - 2, 6.4, steelDark, steelMid, steelHi);
+      s.line(cx - 4 + lean, torsoY + 3, cx + 5 + lean, torsoY + 3, steelSpec, 1);
+      // Engraved breastplate fluting & filed-off Vaelor crest scar
+      s.line(cx + 1 + lean, torsoY + 4, cx + 1 + lean, hipY - 4, steelDark, 1);
+      s.line(cx - 2 + lean, torsoY + 5, cx + 4 + lean, torsoY + 9, steelDeep, 1);
+      s.capsule(cx - 6 + lean, hipY - 2, cx + 6 + lean, hipY - 2, 1.5, '#382214', '#5e3b24', gold);
+      s.rect(cx + 1 + lean, hipY - 3, 2, 2, gold);
+      // Layered Tiered Steel Pauldrons
+      s.shadedOval(cx - 7 + lean, torsoY + 3, 4.0, 3.4, steelDeep, steelMid, steelHi);
+      s.shadedOval(cx + 7 + lean, torsoY + 3, 4.0, 3.4, steelDark, steelHi, steelSpec);
+    }, '#141a22');
+
+    // Layer 5: Reference-Sheet Veteran Head (Open Tanned Forehead & Ear, Swept-Back Silver Hair, 2 Stern Eyes & Trimmed Beard!)
+    pb.drawLayer((s) => {
+      s.rect(cx - 1 + lean, torsoY - 2, 4, 3, steelDeep); // armored gorget collar
+      draw3QuarterFace(s, cx + lean, headY + 2, skinSh, skinMid, skin, '#334155', beardDark);
+      // Swept-back silver hair crown (stops cleanly above tanned ear so it never forms a C-helmet!)
+      s.shadedOval(cx + lean, headY + 1.5, 5.8, 2.3, beardDark, beardMid, beardHi);
+      s.capsule(cx - 4 + lean, headY + 2, cx - 4 + lean, headY + 5, 1.4, beardDark, beardMid, beardHi);
+      s.px(cx - 4 + lean, headY + 7, skinMid); // exposed tanned ear separating hair from beard!
+      s.px(cx - 4 + lean, headY + 8, skinSh);
+      s.px(cx + 2 + lean, headY + 2, beardHi); // widow's peak
+      // Trimmed silver mustache + sculpted jawline beard strictly on lower chin
+      s.line(cx + 1 + lean, headY + 10, cx + 5 + lean, headY + 10, beardMid, 1);
+      s.line(cx - 1 + lean, headY + 11, cx + 2 + lean, headY + 13, beardDark, 2);
+      s.line(cx + 2 + lean, headY + 13, cx + 5 + lean, headY + 12, beardMid, 2);
+      s.px(cx + 3 + lean, headY + 12, beardHi);
+    }, '#161b22');
+
+    // Layer 6: Forward Wood-and-Steel Vaelor Heater Shield (on left arm, matching reference sheet!)
+    pb.drawLayer((s) => {
+      const kx =
+        frame === 'attack1' || frame === 'attack2' || frame === 'attack3'
+          ? cx - 11 + lean
+          : cx + 13 + lean;
+      const ky = torsoY + 2;
+      s.taperedQuad(kx, ky, 5.8, kx, ky + 11, 5.0, steelDark, steelMid, steelHi);
+      s.taperedQuad(kx, ky + 2, 4.0, kx, ky + 10, 3.3, '#472713', '#704020', '#965830');
+      s.tri(kx - 5.0, ky + 11, kx + 5.0, ky + 11, kx, ky + 18, steelMid);
+      s.tri(kx - 3.2, ky + 11, kx + 3.2, ky + 11, kx, ky + 15, '#704020');
+      s.oval(kx, ky + 7, 1.8, 1.8, gold);
+    }, '#141920');
+
+    // Layer 7: Near Right Gauntleted Sword Arm & Heavy Vaelor Broadsword!
+    pb.drawLayer((s) => {
+      const shX = cx - 6 + lean;
+      const shY = torsoY + 4;
+      if (frame === 'bellCast' || frame === 'ultCast') {
+        const handX = cx + 6 + lean;
+        const handY = torsoY - 10;
+        s.capsule(shX, shY, handX, handY, 2.3, steelDark, steelMid, steelHi);
+        if (frame === 'bellCast') {
+          s.shadedOval(handX + 1, handY - 5, 4.5, 4.5, '#1e40af', '#93c5fd', '#e0f2fe');
+        } else {
+          drawArticulatedSword(s, handX, handY, handX + 2, handY - 26, '#93c5fd', '#e2e8f0', '#eab308', true);
+        }
+      } else if (frame === 'aoeCast') {
+        const handX = cx + 6 + lean;
+        const handY = torsoY + 7;
+        s.capsule(shX, shY, handX, handY, 2.3, steelDark, steelMid, steelHi);
+        drawArticulatedSword(s, handX, handY, handX + 2, baseY - 2, '#93c5fd', '#e2e8f0', '#eab308', true);
+      } else if (frame === 'attack1' || frame === 'skill') {
+        const fShX = cx + 3 + lean;
+        const handX = cx + 15 + lean;
+        const handY = torsoY + 5;
+        s.capsule(fShX, shY, handX, handY, 2.3, steelDark, steelMid, steelHi);
+        drawArticulatedSword(s, handX, handY, handX + 29, handY - 1, steelHi, steelSpec, auraColor, true);
+      } else if (frame === 'attack2') {
+        const fShX = cx + 3 + lean;
+        const handX = cx + 13 + lean;
+        const handY = torsoY - 1;
+        s.capsule(fShX, shY, handX, handY, 2.3, steelDark, steelMid, steelHi);
+        drawArticulatedSword(s, handX, handY, handX + 27, handY - 15, steelHi, steelSpec, auraColor, true);
+      } else if (frame === 'attack3' || frame === 'plunge') {
+        const fShX = cx + 3 + lean;
+        const handX = cx + 14 + lean;
+        const handY = torsoY + 9;
+        s.capsule(fShX, shY, handX, handY, 2.3, steelDark, steelMid, steelHi);
+        drawArticulatedSword(s, handX, handY, handX + 28, handY + 15, auraColor, steelSpec, '#fde047', true);
+      } else if (frame === 'launcher') {
+        const handX = cx + 9 + lean;
+        const handY = torsoY - 8;
+        s.capsule(shX, shY, handX, handY, 2.3, steelDark, steelMid, steelHi);
+        drawArticulatedSword(s, handX, handY, handX + 12, handY - 25, steelHi, steelSpec, auraColor, true);
+      } else {
+        // Exact Reference-Sheet Low-Ready Knight Broadsword Stance!
+        const elbowX = cx - 10 + lean;
+        const elbowY = torsoY + 8;
+        const handX = cx - 7 + lean;
+        const handY = torsoY + 12;
+        s.capsule(shX, shY, elbowX, elbowY, 2.3, steelDeep, steelMid, steelHi);
+        s.capsule(elbowX, elbowY, handX, handY, 2.1, steelDark, steelHi, steelSpec);
+        drawArticulatedSword(s, handX, handY, cx + 12 + lean, hipY + 14, steelMid, steelSpec, auraColor, true);
+      }
+    }, '#141920');
   } else {
-    // ==================== VESPERA (76x68 Collegium Runaway Fire-Binder) ====================
-    const hairDeep = '#100d17';
-    const hairDark = '#1d1729';
-    const hairMid = '#352a4a';
-    const hairHi = '#574675';
-    const coatDeep = '#210d20';
-    const coatDark = '#3d193a';
-    const coatMid = '#632b5e';
-    const coatHi = '#8c4285';
-    const gold = '#e5a93c';
-    const skin = '#fae4d7';
-    const skinSh = '#d9b5a3';
+    // ==================== VESPERA (Reference-Sheet 3/4 Raven-Haired Witch & Seax Sorcerer) ====================
+    const hairDeep = '#0d0a12';
+    const hairDark = '#1b1526';
+    const hairMid = '#322747';
+    const hairHi = '#564478';
+    const coatDeep = '#1b0e1f';
+    const coatDark = '#341a38';
+    const coatMid = '#562b5c';
+    const coatHi = '#7d4385';
+    const leatherDark = '#291a15';
+    const leatherMid = '#4a3026';
+    const gold = '#d99b26';
+    const skin = '#eed7c8';
+    const skinMid = '#d1b09d';
+    const skinSh = '#ad8875';
 
-    // 1. Cascading Jet-Black Hair & Split Plum-Violet Coat-Tails
-    pb.tri(
-      cx - 5 + lean,
-      headY + 3,
-      cx - 17 + capeWave,
-      hipY + 5,
-      cx - 5 + capeWave * 0.5,
-      hipY + 6,
-      hairDeep
-    );
-    pb.line(cx - 6 + lean, headY + 5, cx - 13 + capeWave, hipY + 3, hairMid, 3);
+    // Layer 1: Cascading Wavy Raven-Black Back Hair & Flared Split Plum Longcoat Tails
+    pb.drawLayer((s) => {
+      s.taperedQuad(
+        cx - 2 + lean,
+        headY + 5,
+        5.0,
+        cx - 11 + capeWave,
+        hipY + 4,
+        8.5,
+        hairDeep,
+        hairDark,
+        hairMid
+      );
+      s.taperedQuad(
+        cx - 2 + lean,
+        hipY - 2,
+        5.5,
+        cx - 10 + capeWave,
+        baseY - 4,
+        9.5,
+        coatDeep,
+        coatDark,
+        coatMid
+      );
+    }, '#100a14');
 
-    pb.tri(
-      cx - 5 + lean,
-      hipY - 2,
-      cx - 16 + capeWave,
-      baseY - 4,
-      cx - 3 + capeWave * 0.4,
-      baseY - 3,
-      coatDeep
-    );
-    pb.line(cx - 5 + lean, hipY, cx - 12 + capeWave, baseY - 6, coatMid, 2);
+    // Layer 2: Far Left Pyromancy Arm & Compact Multi-Tongued Hellfire Flame!
+    const casting =
+      frame === 'attack1' ||
+      frame === 'attack2' ||
+      frame === 'attack3' ||
+      frame === 'launcher' ||
+      frame === 'plunge' ||
+      frame === 'skill' ||
+      frame === 'aoeCast' ||
+      frame === 'ultCast';
+    const flHandX = casting ? cx + 18 + lean : cx + 13 + lean;
+    const flHandY =
+      frame === 'launcher' || frame === 'ultCast'
+        ? torsoY - 8
+        : frame === 'plunge'
+          ? torsoY + 12
+          : torsoY + 9;
+    pb.drawLayer((s) => {
+      s.capsule(cx + 4 + lean, torsoY + 4, flHandX - 2, flHandY + 1, 1.9, coatDark, coatMid, coatHi);
+      s.px(flHandX - 2, flHandY + 1, '#94a3b8'); // inquisitor iron cuff
+      s.oval(flHandX, flHandY + 1, 1.5, 1.3, skinMid);
+    }, '#140c18');
 
-    // 2. High Heeled Sorcerer Boots & Dark Hose
-    const lFootX = cx - 4 + legL;
-    const lFootY = baseY - liftL;
-    pb.line(cx - 2 + lean, hipY, lFootX, lFootY - 4, '#241826', 3);
-    pb.rect(lFootX - 2, lFootY - 5, 7, 5, '#1a101c');
-
-    const rFootX = cx + 3 + legR;
-    const rFootY = baseY - liftR;
-    pb.line(cx + 2 + lean, hipY, rFootX, rFootY - 4, '#362338', 3);
-    pb.rect(rFootX - 2, rFootY - 5, 7, 5, '#29192b');
-    pb.px(rFootX + 1, rFootY - 5, gold);
-
-    // 3. Fitted Plum-Violet High-Collared Coat & Inquisitor-Cuff Wrists
-    pb.rect(cx - 7 + lean, hipY - 3, 14, 10, coatDark);
-    pb.rect(cx - 5 + lean, hipY - 2, 10, 8, coatMid);
-    pb.rect(cx - 6 + lean, torsoY + 1, 13, 12, coatMid);
-    pb.ditherRect(cx - 4 + lean, torsoY + 2, 9, 9, coatHi, coatMid);
-    // Gold filigree waist sash & high flared witch collar
-    pb.rect(cx - 6 + lean, hipY - 3, 13, 2, '#3d2516');
-    pb.rect(cx + 1 + lean, hipY - 3, 3, 2, gold);
-    pb.tri(cx - 8 + lean, torsoY - 2, cx - 3 + lean, torsoY + 2, cx - 6 + lean, torsoY + 3, coatDeep);
-    pb.tri(cx + 8 + lean, torsoY - 2, cx + 3 + lean, torsoY + 2, cx + 6 + lean, torsoY + 3, coatDark);
-
-    // 4. Pale Ivory Face, Sharp Smirk & Sweeping Raven Bangs
-    pb.oval(cx + 1 + lean, headY + 6, 5.5, 6, skin);
-    pb.line(cx - 2 + lean, headY + 11, cx + 3 + lean, headY + 11, skinSh, 1);
-    pb.rect(cx + 2 + lean, headY + 5, 3, 2, '#1a101c');
-    pb.px(cx + 3 + lean, headY + 5, '#f97316'); // blazing ember-gold iris!
-    pb.px(cx + 2 + lean, headY + 4, '#ffffff');
-    pb.line(cx + 2 + lean, headY + 9, cx + 4 + lean, headY + 9, '#be123c', 1); // crimson smirk
-
-    pb.oval(cx + lean, headY + 1, 7.5, 3.5, hairDark);
-    pb.line(cx - 4 + lean, headY - 1, cx + 3 + lean, headY - 1, hairHi, 2);
-    pb.tri(cx - 7 + lean, headY + 1, cx - 1 + lean, headY + 1, cx - 5 + lean, headY + 12, hairDark);
-    pb.line(cx + 4 + lean, headY + 1, cx + 6 + lean, headY + 8, hairMid, 2);
-
-    // 5. Ritual Seax Dagger & Dancing Pyromancy Hellfire!
-    if (frame === 'bellCast') {
-      pb.line(cx + 3 + lean, torsoY + 3, cx + 9, torsoY - 9, coatHi, 3);
-      pb.oval(cx + 10, torsoY - 13, 5, 5, '#c084fc');
-      pb.oval(cx + 10, torsoY - 13, 3, 3, '#ffffff');
-    } else {
-      const casting =
-        frame === 'attack1' ||
-        frame === 'attack2' ||
-        frame === 'attack3' ||
-        frame === 'launcher' ||
-        frame === 'plunge' ||
-        frame === 'skill';
-      const flX = casting ? cx + 22 : cx + 13 + lean;
-      const flY =
-        frame === 'launcher'
-          ? torsoY - 10
-          : frame === 'plunge'
-            ? torsoY + 12
-            : torsoY + 3 + (frame === 'idle1' || frame === 'idle3' ? -2 : 0);
-
-      pb.line(cx + 4 + lean, torsoY + 4, flX - 4, flY + 2, coatMid, 3);
-      pb.px(flX - 4, flY + 2, '#94a3b8'); // iron manacle cuff
-
-      // Multi-layered roaring pyromancy fireball
-      const rOuter = casting ? 7.5 : 4.5;
-      pb.oval(flX, flY, rOuter, rOuter + 1.5, '#dc2626');
-      pb.oval(flX, flY - 1, rOuter * 0.72, rOuter * 0.85, '#f97316');
-      pb.oval(flX, flY - 1, rOuter * 0.45, rOuter * 0.55, '#fbbf24');
-      pb.oval(flX, flY - 1, rOuter * 0.25, rOuter * 0.25, '#ffffff');
-      // Rising flame tongues
-      pb.tri(flX - 3, flY - 3, flX + 3, flY - 3, flX - 1, flY - rOuter - 5, '#f97316');
-      pb.px(flX + 2, flY - rOuter - 3, '#fef08a');
-
-      // Offhand curved Ritual Seax dagger
-      pb.line(cx - 4 + lean, torsoY + 6, cx - 14 + lean, torsoY + 11, '#cbd5e1', 2);
-      pb.line(cx - 6 + lean, torsoY + 7, cx - 15 + lean, torsoY + 12, '#ffffff', 1);
+    {
+      const fFlick = frame === 'idle1' || frame === 'idle3' ? -1 : 0;
+      const fSize = casting ? 3.8 : 2.3;
+      const fy = flHandY - 2 + fFlick;
+      pb.oval(flHandX + 1, fy, fSize, fSize + 0.6, '#b91c1c');
+      pb.tri(
+        flHandX + 1 - fSize,
+        fy,
+        flHandX + 1 + fSize,
+        fy,
+        flHandX + 1,
+        fy - fSize * 2.1,
+        '#ea580c'
+      );
+      pb.oval(flHandX + 1, fy, fSize * 0.58, fSize * 0.68, '#eab308');
+      pb.px(flHandX + 1, fy, '#fef08a');
     }
+
+    // Layer 3 & 4: Sleek Sorcerer Legs & Tapered Heeled Boots in 3/4 Stance
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(
+        s,
+        cx + 2 + lean,
+        hipY + 1,
+        cx + 4 + legR,
+        baseY - 2 - liftR,
+        2.1,
+        '#1b1421',
+        '#2b2033',
+        '#3f2f4a',
+        '#171018',
+        leatherDark,
+        leatherMid,
+        gold
+      );
+    }, '#110b14');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(
+        s,
+        cx - 3 + lean,
+        hipY + 1,
+        cx - 5 + legL,
+        baseY - liftL,
+        2.2,
+        '#241a2b',
+        '#382945',
+        '#4f3b61',
+        leatherDark,
+        leatherMid,
+        '#694638',
+        gold
+      );
+    }, '#110b14');
+
+    // Layer 5: Open Plum-Violet Longcoat Panels, Dark Corset, Hip Tome & Flared Witch Collar!
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx - 4 + lean, hipY - 2, 2.6, cx - 6 + lean, hipY + 11, 3.5, coatDeep, coatDark, coatMid);
+      s.taperedQuad(cx + 4 + lean, hipY - 2, 2.2, cx + 6 + lean, hipY + 9, 2.8, coatDark, coatMid, coatHi);
+      // Hip leather tome pouch (from reference sheet!)
+      s.rect(cx - 5 + lean, hipY, 4, 5, leatherMid);
+      s.px(cx - 4 + lean, hipY + 2, gold);
+      // Sculpted hourglass bodice & plum lapels
+      s.taperedQuad(cx + lean, torsoY + 2, 6.0, cx + lean, hipY - 2, 4.3, coatDark, coatMid, coatHi);
+      s.taperedQuad(cx + 1 + lean, torsoY + 3, 2.3, cx + 1 + lean, hipY - 2, 1.9, '#1c1318', leatherDark, leatherMid);
+      s.capsule(cx - 4.5 + lean, hipY - 2, cx + 4.5 + lean, hipY - 2, 1.3, leatherDark, leatherMid, gold);
+      s.px(cx + 1 + lean, hipY - 2, gold);
+      // High flared witch collar
+      s.tri(cx - 7 + lean, torsoY - 2, cx - 2 + lean, torsoY + 3, cx - 5 + lean, torsoY + 4, coatMid);
+      s.tri(cx + 7 + lean, torsoY - 2, cx + 2 + lean, torsoY + 3, cx + 5 + lean, torsoY + 4, coatHi);
+    }, '#130b17');
+
+    // Layer 6: 3/4 Pale Porcelain Face, Two Amber-Gold Eyes & Asymmetric Wavy Raven Locks (zero boxy helmet!)
+    pb.drawLayer((s) => {
+      s.rect(cx - 1 + lean, torsoY - 2, 4, 3, skinSh);
+      s.line(cx - 1 + lean, torsoY - 1, cx + 2 + lean, torsoY - 1, '#120d14', 1); // velvet choker
+      s.shadedOval(cx - 2 + lean, headY + 6, 5.8, 6.5, hairDeep, hairDark, hairMid);
+      draw3QuarterFace(s, cx + lean, headY + 2, skinSh, skinMid, skin, '#e59917', hairDeep, '#701a3c');
+      // Voluminous off-center parted raven hair waves (arched & organic, never a flat bar!)
+      s.shadedOval(cx - 1 + lean, headY + 2, 5.2, 2.4, hairDeep, hairDark, hairMid);
+      s.shadedOval(cx + 3 + lean, headY + 2.5, 3.6, 2.2, hairDark, hairMid, hairHi);
+      // Sweeping diagonal raven wave across upper far temple & cascading side lock
+      s.line(cx + 1 + lean, headY + 2, cx + 6 + lean, headY + 5, hairDark, 2);
+      s.line(cx + 2 + lean, headY + 1, cx + 5 + lean, headY + 3, hairHi, 1);
+      s.capsule(cx - 4 + lean, headY + 2, cx - 5 + lean, headY + 13, 2.1, hairDeep, hairDark, hairMid);
+      s.capsule(cx - 5 + lean, headY + 9, cx - 3 + lean, headY + 16, 1.5, hairDeep, hairDark, hairHi);
+    }, '#110c17');
+
+    // Layer 7: Near Right Arm & Curved Silver Ritual Seax Dagger (matching reference turnaround!)
+    pb.drawLayer((s) => {
+      const shX = cx - 4 + lean;
+      const shY = torsoY + 4;
+      if (frame === 'bellCast') {
+        s.capsule(shX, shY, cx + 8, torsoY - 10, 1.9, coatDark, coatMid, coatHi);
+        s.shadedOval(cx + 9, torsoY - 14, 4.5, 4.5, '#581c87', '#c084fc', '#f3e8ff');
+      } else if (frame === 'attack1') {
+        const hx = cx + 14 + lean;
+        const hy = torsoY + 5;
+        s.capsule(shX, shY, hx, hy, 1.9, coatDark, coatMid, coatHi);
+        drawArticulatedSword(s, hx, hy, hx + 18, hy - 2, '#94a3b8', '#e2e8f0', auraColor, false, true);
+      } else {
+        const elbX = cx - 8 + lean;
+        const elbY = torsoY + 8;
+        const hx = cx - 12 + lean;
+        const hy = torsoY + 11;
+        s.capsule(shX, shY, elbX, elbY, 1.9, coatDark, coatMid, coatHi);
+        s.capsule(elbX, elbY, hx, hy, 1.7, coatDeep, coatDark, coatMid);
+        s.oval(hx, hy, 1.4, 1.4, skinMid);
+        drawArticulatedSword(s, hx, hy, hx - 13, hy + 6, '#8596ab', '#e2e8f0', auraColor, false, true);
+      }
+    }, '#120b17');
   }
 
   pb.applyOutline('#120d0a');
@@ -947,7 +1394,7 @@ export function getHeroSpriteCanvas(
   return canvas;
 }
 
-// ==================== 64x64 ENEMY & 92x86 BOSS MULTI-FRAME SPRITE BAKER ====================
+// ==================== 72x72 ENEMY & 100x92 BOSS ARTICULATED SPRITE BAKER ====================
 export function getEnemySpriteCanvas(
   kind: EnemyKind,
   frameIdx: number,
@@ -955,22 +1402,21 @@ export function getEnemySpriteCanvas(
   shielded = false
 ): HTMLCanvasElement {
   const f = frameIdx % 4;
-  const key = `${kind}_${f}_${windup ? 1 : 0}_${shielded ? 1 : 0}`;
+  const key = `v4_${kind}_${f}_${windup ? 1 : 0}_${shielded ? 1 : 0}`;
   const cached = enemySpriteCache.get(key);
   if (cached) return cached;
 
   const isBig = kind.startsWith('boss');
-  const w = isBig ? 92 : 64;
-  const h = isBig ? 86 : 64;
+  const w = isBig ? 100 : 72;
+  const h = isBig ? 92 : 72;
   const pb = new PixelBuffer(w, h);
   const cx = Math.floor(w / 2);
-  const by = h - 3;
+  const by = h - 4;
 
-  // Smooth 4-frame stride & breathing kinematics
   const stride = [
-    { s: -5, b: 0 },
+    { s: -6, b: 0 },
     { s: -2, b: -1 },
-    { s: 5, b: 0 },
+    { s: 6, b: 0 },
     { s: 2, b: 1 },
   ][f];
   const step = stride.s;
@@ -978,295 +1424,302 @@ export function getEnemySpriteCanvas(
 
   if (kind === 'brigand' || kind === 'deserter') {
     const isValen = kind === 'deserter';
-    const armorDark = isValen ? '#541212' : '#3b2d22';
-    const armorMid = isValen ? '#8c1d1d' : '#5e4937';
-    const armorHi = isValen ? '#b83232' : '#82664e';
-    const helm = isValen ? '#64748b' : '#47392e';
-    const helmHi = isValen ? '#cbd5e1' : '#6e5847';
+    const armorDark = isValen ? '#4f1111' : '#382a1e';
+    const armorMid = isValen ? '#8c1d1d' : '#5e4735';
+    const armorHi = isValen ? '#bd3333' : '#85664d';
+    const helmDark = isValen ? '#334155' : '#2e241c';
+    const helmMid = isValen ? '#64748b' : '#4a3a2e';
+    const helmHi = isValen ? '#cbd5e1' : '#6e5846';
 
-    // tattered cape
-    pb.tri(cx - 4, by - 33 + bob, cx - 17, by - 11, cx - 5, by - 10, '#261c16');
-    // Boots & legs
-    pb.line(cx - 4, by - 16, cx - 5 + step, by - 2, '#292019', 4);
-    pb.line(cx + 4, by - 16, cx + 4 - step, by - 2, '#3d3026', 4);
-    pb.rect(cx - 7 + step, by - 4, 7, 4, '#1f1712');
-    pb.rect(cx + 2 - step, by - 4, 7, 4, '#2e221b');
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx - 3, by - 36 + bob, 4, cx - 12, by - 12, 7, '#1a130f', '#2b2019', armorDark);
+    }, '#120d0a');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx + 3, by - 18, cx + 4 - step, by - 2, 2.3, '#211914', '#33271f', '#47372c', '#1c130e', '#2e2017', '#453124');
+    }, '#140e0a');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx - 3, by - 18, cx - 5 + step, by, 2.4, '#2b211a', '#403127', '#574436', '#241811', '#3b291d', '#543c2b', '#8c623e');
+    }, '#140e0a');
 
-    // Brigandine torso
-    pb.rect(cx - 8, by - 33 + bob, 17, 18, armorDark);
-    pb.ditherRect(cx - 6, by - 31 + bob, 13, 14, armorMid, armorHi);
-    pb.rect(cx - 8, by - 18 + bob, 17, 3, '#382618');
-    pb.px(cx + 2, by - 18 + bob, '#fbbf24');
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx, by - 35 + bob, 7.2, cx, by - 18 + bob, 5.6, armorDark, armorMid, armorHi);
+      s.capsule(cx - 6, by - 19 + bob, cx + 6, by - 19 + bob, 1.5, '#2b1c11', '#523620', '#c99432');
+    }, '#140f0c');
 
-    // Head & kettle helm
-    pb.oval(cx + 1, by - 39 + bob, 5.5, 5.5, '#d6a381');
-    pb.rect(cx + 3, by - 40 + bob, 3, 2, windup ? '#ef4444' : '#facc15');
-    pb.oval(cx, by - 44 + bob, 8, 3.5, helm);
-    pb.line(cx - 5, by - 46 + bob, cx + 5, by - 46 + bob, helmHi, 2);
+    pb.drawLayer((s) => {
+      draw3QuarterFace(s, cx, by - 47 + bob, '#8f6349', '#bd8b6c', '#d9a989', windup ? '#ef4444' : '#eab308', '#291c14');
+      s.shadedOval(cx, by - 46 + bob, 6.8, 3.0, helmDark, helmMid, helmHi);
+      s.line(cx - 5, by - 44 + bob, cx + 6, by - 44 + bob, helmDark, 1);
+    }, '#14100d');
 
-    // Cleaver / Halberd Spear
-    if (windup) {
-      pb.line(cx + 4, by - 28 + bob, cx - 5, by - 50, '#cbd5e1', 3);
-      pb.tri(cx - 8, by - 50, cx - 1, by - 50, cx - 6, by - 59, '#ffffff');
-    } else {
-      pb.line(cx + 5, by - 26 + bob, cx + 26, by - 23 + bob, '#94a3b8', 3);
-      pb.tri(cx + 21, by - 27 + bob, cx + 21, by - 19 + bob, cx + 30, by - 23 + bob, '#f8fafc');
-    }
+    pb.drawLayer((s) => {
+      const shX = cx + 2;
+      const shY = by - 32 + bob;
+      if (windup) {
+        s.capsule(shX, shY, cx - 2, by - 46, 2.1, armorDark, armorMid, armorHi);
+        drawArticulatedSword(s, cx - 2, by - 46, cx - 7, by - 64, '#94a3b8', '#e2e8f0', '#ef4444', true);
+      } else {
+        s.capsule(shX, shY, cx + 11, by - 27 + bob, 2.1, armorDark, armorMid, armorHi);
+        drawArticulatedSword(s, cx + 11, by - 27 + bob, cx + 30, by - 24 + bob, '#94a3b8', '#e2e8f0', '#eab308', true);
+      }
+    }, '#14100d');
   } else if (kind === 'crossbowman') {
-    // VALEN ARBALEST: Half-cape, visored sallet helm, heavy steel-prod crossbow
-    pb.tri(cx - 5, by - 32 + bob, cx - 18, by - 12, cx - 6, by - 11, '#4a1212');
-    pb.line(cx - 4, by - 15, cx - 5 + Math.round(step * 0.6), by - 2, '#292320', 4);
-    pb.line(cx + 4, by - 15, cx + 5 - Math.round(step * 0.6), by - 2, '#3b322d', 4);
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx - 4, by - 35 + bob, 4, cx - 13, by - 13, 6.5, '#330c0c', '#571515', '#7f1d1d');
+    }, '#170808');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx + 3, by - 17, cx + 4 - Math.round(step * 0.6), by - 2, 2.2, '#1f242d', '#333b4a', '#475569', '#1c1510', '#33261d', '#4d3a2c');
+    }, '#12151c');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx - 3, by - 17, cx - 4 + Math.round(step * 0.6), by, 2.3, '#282f3b', '#3f495c', '#64748b', '#261c15', '#423125', '#5e4736', '#94a3b8');
+    }, '#12151c');
 
-    pb.rect(cx - 8, by - 32 + bob, 16, 17, '#475569');
-    pb.ditherRect(cx - 6, by - 30 + bob, 12, 13, '#64748b', '#7f1d1d');
-    pb.oval(cx, by - 40 + bob, 6.5, 6, '#64748b');
-    pb.rect(cx - 2, by - 41 + bob, 8, 3, '#1e293b'); // visor slit
-    pb.px(cx + 4, by - 40 + bob, windup ? '#fef08a' : '#f87171');
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx, by - 34 + bob, 6.8, cx, by - 17 + bob, 5.4, '#283240', '#475569', '#64748b');
+      s.shadedOval(cx + 1, by - 42 + bob, 5.6, 5.6, '#334155', '#64748b', '#b6c4d4');
+      s.rect(cx, by - 43 + bob, 6, 2, '#0f172a');
+      s.px(cx + 1, by - 43 + bob, windup ? '#fef08a' : '#ef4444');
+      s.px(cx + 5, by - 43 + bob, windup ? '#fef08a' : '#ef4444');
+    }, '#121720');
 
-    // Heavy Arbalest Crossbow stock & glowing bolt
-    const aimY = by - 28 + bob;
-    pb.rect(cx + 3, aimY - 2, 20, 4, '#6e4226');
-    pb.line(cx + 19, aimY - 10, cx + 22, aimY + 10, '#cbd5e1', 2);
-    pb.line(cx + 10, aimY - 1, cx + 28, aimY - 1, windup ? '#fef08a' : '#e2e8f0', 2);
-    if (windup) {
-      pb.oval(cx + 28, aimY - 1, 2.5, 2.5, '#ef4444');
-    }
+    // Articulated arms aiming heavy steel-prod Arbalest Crossbow
+    pb.drawLayer((s) => {
+      const aimY = by - 30 + bob;
+      s.capsule(cx + 2, by - 31 + bob, cx + 12, aimY + 1, 2.0, '#334155', '#475569', '#94a3b8');
+      s.capsule(cx + 5, aimY, cx + 23, aimY, 1.8, '#422614', '#6e4226', '#965c37');
+      s.capsule(cx + 20, aimY - 9, cx + 23, aimY + 9, 1.2, '#475569', '#94a3b8', '#e2e8f0');
+      s.line(cx + 11, aimY - 1, cx + 29, aimY - 1, windup ? '#fef08a' : '#cbd5e1', 2);
+      if (windup) {
+        s.px(cx + 30, aimY - 1, '#ef4444');
+      }
+    }, '#14171f');
   } else if (kind === 'shieldbearer') {
-    // IRONBACK BULWARK: Heavy vanguard soldier carrying a massive riveted pavilion tower shield
-    pb.line(cx - 5, by - 16, cx - 5 + Math.round(step * 0.5), by - 2, '#334155', 5);
-    pb.line(cx + 4, by - 16, cx + 4 - Math.round(step * 0.5), by - 2, '#475569', 5);
-    pb.rect(cx - 10, by - 36 + bob, 20, 20, '#334155');
-    pb.ditherRect(cx - 8, by - 34 + bob, 15, 16, '#64748b', '#94a3b8');
-    pb.oval(cx, by - 43 + bob, 7, 6.5, '#475569');
-    pb.rect(cx + 1, by - 44 + bob, 6, 3, '#0f172a');
-    pb.px(cx + 4, by - 43 + bob, '#fbbf24');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx + 4, by - 18, cx + 4 - Math.round(step * 0.5), by - 2, 2.7, '#1e293b', '#334155', '#475569', '#0f172a', '#1e293b', '#475569');
+    }, '#0f151f');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx - 4, by - 18, cx - 5 + Math.round(step * 0.5), by, 2.8, '#334155', '#475569', '#64748b', '#1e293b', '#334155', '#64748b', '#c99432');
+    }, '#0f151f');
 
-    // Spear/Mace behind or thrusting
-    if (windup) {
-      pb.line(cx - 2, by - 30 + bob, cx - 10, by - 52, '#e2e8f0', 3);
-      pb.oval(cx - 10, by - 53, 4, 4, '#fbbf24');
-    } else {
-      pb.line(cx + 4, by - 26 + bob, cx + 27, by - 26 + bob, '#cbd5e1', 3);
-    }
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx, by - 37 + bob, 8.2, cx, by - 18 + bob, 6.5, '#1e293b', '#475569', '#94a3b8');
+      s.shadedOval(cx - 6, by - 34 + bob, 3.6, 3.2, '#1e293b', '#64748b', '#b6c4d4');
+      s.shadedOval(cx + 1, by - 44 + bob, 6.0, 5.8, '#334155', '#64748b', '#b6c4d4');
+      s.rect(cx + 1, by - 45 + bob, 6, 2, '#0f172a');
+      s.px(cx + 2, by - 45 + bob, '#fbbf24');
+      s.px(cx + 5, by - 45 + bob, '#fbbf24');
+    }, '#0f151f');
 
-    // Massive Tower Shield on front (if unbroken!)
+    pb.drawLayer((s) => {
+      if (windup) {
+        s.capsule(cx - 2, by - 32 + bob, cx - 7, by - 47, 2.2, '#334155', '#64748b', '#b6c4d4');
+        drawArticulatedSword(s, cx - 7, by - 47, cx - 10, by - 64, '#94a3b8', '#e2e8f0', '#eab308', true);
+      } else {
+        s.capsule(cx + 3, by - 28 + bob, cx + 14, by - 27 + bob, 2.2, '#334155', '#64748b', '#b6c4d4');
+        drawArticulatedSword(s, cx + 14, by - 27 + bob, cx + 31, by - 27 + bob, '#94a3b8', '#e2e8f0', '#eab308', true);
+      }
+    }, '#111722');
+
     if (shielded) {
-      const sx = cx + 7;
-      pb.rect(sx, by - 39 + bob, 12, 34, '#1e293b');
-      pb.rect(sx + 2, by - 37 + bob, 8, 30, '#94a3b8');
-      pb.ditherRect(sx + 3, by - 35 + bob, 6, 26, '#cbd5e1', '#64748b');
-      pb.rect(sx + 4, by - 25 + bob, 4, 8, '#d9a441'); // brass boss
-      pb.line(sx + 9, by - 37 + bob, sx + 9, by - 7 + bob, '#f8fafc', 1);
+      pb.drawLayer((s) => {
+        const sx = cx + 11;
+        s.taperedQuad(sx, by - 40 + bob, 5.5, sx, by - 5 + bob, 5.0, '#1e293b', '#64748b', '#b6c4d4');
+        s.taperedQuad(sx, by - 37 + bob, 3.6, sx, by - 8 + bob, 3.2, '#4f1111', '#7f1d1d', '#b91c1c');
+        s.shadedOval(sx + 1, by - 23 + bob, 2.4, 3.5, '#92611c', '#d9a441', '#fde047');
+      }, '#0f151f');
     }
   } else if (kind === 'collegiumAcolyte') {
-    // ROGUE COLLEGIUM PYROMANCER: Hooded crimson-ash scholar floating/stepping with burning grimoire & sigil
-    const robeDark = '#2e1224';
-    const robeMid = '#5c1f42';
-    const robeHi = '#8a2e5c';
-    pb.tri(cx, by - 38 + bob, cx - 14, by - 2, cx + 12, by - 2, robeDark);
-    pb.tri(cx, by - 36 + bob, cx - 10, by - 3, cx + 9, by - 3, robeMid);
-    pb.line(cx - 2, by - 34 + bob, cx - 4, by - 4, '#d9a441', 1); // gold stole
+    // Sculpted Hooded Collegium Pyromancer with sleeves, sash & spellbook/flame
+    pb.taperedQuad(cx, by - 22 + bob, 5.2, cx, by, 10.5, '#210b19', '#451632', '#6e234e');
+    pb.taperedQuad(cx, by - 36 + bob, 6.2, cx, by - 21 + bob, 4.6, '#2e1023', '#5c1f42', '#8a2e5c');
+    pb.line(cx + 1, by - 35 + bob, cx + 2, by - 2, '#d9a441', 1);
 
-    // Pointed Collegium Cowl & glowing mask eyes
-    pb.tri(cx - 8, by - 36 + bob, cx + 7, by - 36 + bob, cx - 3, by - 52 + bob, robeHi);
-    pb.oval(cx + 1, by - 40 + bob, 5, 5, '#170d14');
-    pb.px(cx + 3, by - 40 + bob, '#fbbf24');
-    pb.px(cx + 1, by - 40 + bob, '#f97316');
+    // Pointed wizard cowl & shadowed face
+    pb.shadedOval(cx, by - 42 + bob, 5.5, 5.5, '#210b19', '#451632', '#752754');
+    pb.tri(cx - 6, by - 43 + bob, cx + 5, by - 43 + bob, cx - 3, by - 55 + bob, '#6e234e');
+    pb.oval(cx + 2, by - 42 + bob, 3.2, 3.5, '#12090f');
+    pb.px(cx + 3, by - 42 + bob, '#fbbf24');
 
-    // Orbiting pyromancy flame sigil
-    const orbY = by - 32 + (f % 2 === 0 ? -3 : 1);
-    pb.oval(cx + 16, orbY, windup ? 6 : 4, windup ? 6 : 4, '#ea580c');
-    pb.oval(cx + 16, orbY, windup ? 3.5 : 2, windup ? 3.5 : 2, '#fef08a');
+    // Articulated sleeve & multi-tongue flame orb
+    const orbY = by - 34 + (f % 2 === 0 ? -2 : 1);
+    pb.capsule(cx + 3, by - 33 + bob, cx + 12, orbY + 3, 2.1, '#2e1023', '#5c1f42', '#8a2e5c');
+    const r = windup ? 4.8 : 3.2;
+    pb.oval(cx + 17, orbY, r, r + 1, '#dc2626');
+    pb.tri(cx + 17 - r, orbY, cx + 17 + r, orbY, cx + 17, orbY - r * 2, '#f97316');
+    pb.oval(cx + 17, orbY, r * 0.55, r * 0.55, '#fef08a');
   } else if (kind === 'bellCultist') {
-    // IRON CHOIR BELL-RINGER: Tattered ash vestments, iron face-cage, swinging a resonant cracked bronze chime!
-    pb.tri(cx, by - 38 + bob, cx - 13, by - 2, cx + 12, by - 2, '#1f242d');
-    pb.tri(cx, by - 35 + bob, cx - 9, by - 3, cx + 9, by - 3, '#333c4a');
-    pb.line(cx + 1, by - 35 + bob, cx + 3, by - 4, '#991b1b', 2);
+    // IRON CHOIR BELL-RINGER (100% solid hex colors — zero translucent outline bloat!)
+    pb.taperedQuad(cx, by - 22 + bob, 5.4, cx, by, 10.2, '#141820', '#252c38', '#3b4659');
+    pb.taperedQuad(cx, by - 36 + bob, 6.5, cx, by - 21 + bob, 4.8, '#1b202b', '#30394a', '#475569');
+    pb.line(cx + 1, by - 35 + bob, cx + 3, by - 2, '#991b1b', 2);
 
-    // Iron Choir tall mitre-helm
-    pb.rect(cx - 5, by - 49 + bob, 10, 12, '#475569');
-    pb.line(cx - 3, by - 47 + bob, cx - 3, by - 39 + bob, '#0f172a', 1);
-    pb.line(cx + 1, by - 47 + bob, cx + 1, by - 39 + bob, '#0f172a', 1);
-    pb.px(cx + 3, by - 43 + bob, '#38bdf8');
+    // Tall Iron Choir cage-mitre helm
+    pb.taperedQuad(cx, by - 51 + bob, 3.6, cx, by - 38 + bob, 5.0, '#1e293b', '#475569', '#94a3b8');
+    pb.line(cx - 2, by - 48 + bob, cx - 2, by - 40 + bob, '#0f172a', 1);
+    pb.line(cx + 2, by - 48 + bob, cx + 2, by - 40 + bob, '#0f172a', 1);
+    pb.px(cx + 3, by - 44 + bob, '#38bdf8');
 
-    // Swinging Counterfeit Choir Hand-Bell on chain!
+    // Articulated arm swinging resonant Choir Hand-Bell on chain
     const bx = windup ? cx + 19 : cx + 15;
-    const bellY = windup ? by - 42 : by - 26 + bob;
-    pb.line(cx + 5, by - 30 + bob, bx, bellY - 6, '#94a3b8', 2);
-    pb.tri(bx - 5, bellY + 4, bx + 5, bellY + 4, bx, bellY - 6, '#d9a441');
-    pb.rect(bx - 6, bellY + 3, 12, 2, '#fef08a');
+    const bellY = windup ? by - 43 : by - 26 + bob;
+    pb.capsule(cx + 4, by - 33 + bob, bx - 3, bellY - 6, 2.0, '#1b202b', '#30394a', '#475569');
+    pb.line(bx - 2, bellY - 6, bx, bellY - 4, '#cbd5e1', 1);
+    pb.taperedQuad(bx, bellY - 4, 2.2, bx, bellY + 4, 5.2, '#784d12', '#d9a441', '#fef08a');
+    pb.px(bx, bellY + 5, '#ffffff');
     if (windup) {
-      pb.oval(bx, bellY, 8, 8, 'rgba(56, 189, 248, 0.35)');
-      pb.px(bx, bellY + 5, '#ffffff');
+      // Crisp solid sonic spark arcs around the bell instead of rgba!
+      pb.line(bx - 7, bellY - 2, bx - 7, bellY + 3, '#38bdf8', 1);
+      pb.line(bx + 7, bellY - 2, bx + 7, bellY + 3, '#38bdf8', 1);
+      pb.px(bx, bellY - 7, '#bae6fd');
     }
   } else if (kind === 'fenLeech') {
-    // SALT-FEN SKITTERER: Low, fast multi-legged marsh predator with glowing teal bioluminescent dorsal spines
     const crouch = f % 2 === 0 ? 0 : -2;
     for (let leg = -2; leg <= 2; leg++) {
       const lx = cx + leg * 6;
-      pb.line(lx, by - 12 + crouch, lx + (leg % 2 === 0 ? step : -step), by - 1, '#1e2923', 2);
+      pb.capsule(lx, by - 12 + crouch, lx + (leg % 2 === 0 ? step : -step), by, 1.3, '#111c17', '#1f362c', '#315445');
     }
-    pb.oval(cx, by - 14 + crouch, 16, 8, '#1b382c');
-    pb.oval(cx + 1, by - 15 + crouch, 13, 6, '#2b5946');
-    // Glowing dorsal spines
-    for (let sp = -8; sp <= 6; sp += 5) {
-      pb.tri(cx + sp - 2, by - 20 + crouch, cx + sp + 2, by - 20 + crouch, cx + sp - 1, by - 27 + crouch, '#2dd4bf');
+    pb.shadedOval(cx, by - 14 + crouch, 16, 7.5, '#132920', '#234a3a', '#38735b');
+    for (let sp = -9; sp <= 6; sp += 5) {
+      pb.tri(cx + sp - 2, by - 20 + crouch, cx + sp + 2, by - 20 + crouch, cx + sp - 1, by - 28 + crouch, '#2dd4bf');
     }
-    // Mandibles & eyes
     pb.px(cx + 12, by - 16 + crouch, '#fef08a');
     pb.px(cx + 10, by - 14 + crouch, '#ef4444');
-    pb.line(cx + 14, by - 13 + crouch, cx + 22, by - 11 + crouch, '#f8fafc', 2);
+    pb.capsule(cx + 13, by - 13 + crouch, cx + 22, by - 11 + crouch, 1.2, '#94a3b8', '#e2e8f0', '#ffffff');
   } else if (kind === 'wisp' || kind === 'wraith') {
-    // FEN WISP / HOLLOW SHADE (64x64 spectral entity)
     const isShade = kind === 'wraith';
     const floatY = Math.round(Math.sin((f / 4) * Math.PI * 2) * 4) - 8;
-    const outer = isShade ? '#311042' : '#0f766e';
+    const outer = isShade ? '#280d38' : '#0d544f';
     const mid = isShade ? '#6b21a8' : '#14b8a6';
-    const core = isShade ? '#e9d5ff' : '#99f6e4';
+    const core = isShade ? '#f3e8ff' : '#ccfbf1';
 
-    // Trailing spectral ribbons
-    pb.tri(cx - 9, by - 22 + floatY, cx + 8, by - 22 + floatY, cx - 6 + step, by - 3 + floatY, outer);
-    pb.tri(cx - 3, by - 22 + floatY, cx + 9, by - 22 + floatY, cx + 4 - step, by - 5 + floatY, mid);
-    pb.oval(cx, by - 30 + floatY, isShade ? 11 : 9, isShade ? 13 : 11, outer);
-    pb.oval(cx + 1, by - 30 + floatY, isShade ? 8 : 6.5, isShade ? 10 : 8, mid);
-    pb.oval(cx + 2, by - 31 + floatY, 4, 5, core);
-
-    // Piercing eyes
-    pb.rect(cx + 3, by - 32 + floatY, 3, 2, windup ? '#ef4444' : '#fef08a');
+    pb.tri(cx - 10, by - 24 + floatY, cx + 8, by - 24 + floatY, cx - 7 + step, by - 3 + floatY, outer);
+    pb.tri(cx - 3, by - 24 + floatY, cx + 10, by - 24 + floatY, cx + 5 - step, by - 5 + floatY, mid);
+    pb.shadedOval(cx, by - 32 + floatY, isShade ? 11 : 9, isShade ? 13 : 11, outer, mid, core);
+    pb.oval(cx + 2, by - 33 + floatY, 3.8, 4.5, core);
+    pb.rect(cx + 3, by - 34 + floatY, 3, 2, windup ? '#ef4444' : '#fef08a');
     if (isShade) {
-      // Spectral claws
-      pb.line(cx + 8, by - 26 + floatY, cx + 20, by - 22 + floatY, core, 2);
-      pb.line(cx + 8, by - 22 + floatY, cx + 19, by - 17 + floatY, mid, 2);
+      pb.capsule(cx + 6, by - 28 + floatY, cx + 20, by - 23 + floatY, 1.4, outer, mid, core);
+      pb.capsule(cx + 6, by - 23 + floatY, cx + 19, by - 18 + floatY, 1.3, outer, mid, core);
     }
   } else if (kind === 'ghoul') {
-    // CELLAR GHOUL: Hunched feral stalker with elongated claws & glowing eyes
-    pb.line(cx - 5, by - 14, cx - 6 + step, by - 2, '#363d2e', 4);
-    pb.line(cx + 5, by - 14, cx + 6 - step, by - 2, '#4a5440', 4);
-    pb.oval(cx, by - 24 + bob, 11, 9, '#444f3b');
-    pb.ditherRect(cx - 7, by - 28 + bob, 14, 9, '#5a694e', '#444f3b');
-    // Spine ridges
-    pb.tri(cx - 6, by - 32 + bob, cx - 2, by - 32 + bob, cx - 5, by - 38 + bob, '#cbd5e1');
-    pb.tri(cx - 1, by - 33 + bob, cx + 3, by - 33 + bob, cx, by - 39 + bob, '#cbd5e1');
-    // Feral head slung forward
-    pb.oval(cx + 10, by - 29 + bob, 6.5, 5.5, '#68785a');
-    pb.rect(cx + 12, by - 31 + bob, 3, 2, '#ef4444');
-    // Long bone-white claws
-    const clawY = windup ? by - 40 : by - 18 + bob;
-    pb.line(cx + 7, by - 24 + bob, cx + 21, clawY, '#5a694e', 3);
-    pb.line(cx + 21, clawY, cx + 28, clawY + 3, '#f8fafc', 2);
-    pb.line(cx + 20, clawY + 3, cx + 27, clawY + 6, '#e2e8f0', 1);
+    drawArticulatedLeg(pb, cx - 5, by - 16, cx - 6 + step, by, 2.2, '#252b1f', '#3a4231', '#4f5943', '#1d2118', '#313829', '#464f3b');
+    drawArticulatedLeg(pb, cx + 4, by - 16, cx + 5 - step, by, 2.3, '#2f3627', '#464f3b', '#5e6b4f', '#252b1f', '#3a4231', '#525e45');
+    pb.capsule(cx - 6, by - 21 + bob, cx + 6, by - 28 + bob, 6.2, '#2d3626', '#48543d', '#647556');
+    pb.tri(cx - 5, by - 32 + bob, cx - 1, by - 32 + bob, cx - 4, by - 39 + bob, '#cbd5e1');
+    pb.tri(cx + 1, by - 33 + bob, cx + 5, by - 33 + bob, cx + 2, by - 40 + bob, '#cbd5e1');
+    pb.shadedOval(cx + 11, by - 30 + bob, 6.2, 5.2, '#38422f', '#57664a', '#768a65');
+    pb.rect(cx + 13, by - 32 + bob, 3, 2, '#ef4444');
+
+    const clawY = windup ? by - 42 : by - 18 + bob;
+    pb.capsule(cx + 6, by - 26 + bob, cx + 20, clawY, 2.0, '#2d3626', '#48543d', '#647556');
+    pb.line(cx + 20, clawY, cx + 28, clawY + 3, '#ffffff', 2);
+    pb.line(cx + 19, clawY + 3, cx + 26, clawY + 6, '#cbd5e1', 1);
   } else if (kind === 'husk' || kind === 'automaton') {
-    // ABBEY HUSK / BRONZE KILN AUTOMATON (64x64 heavy construct)
+    // Articulated Heavy Relic Construct / Bronze Automaton (sculpted plates, joints & weapon arm!)
     const isAuto = kind === 'automaton';
-    const plateDark = isAuto ? '#5c3b16' : '#283545';
-    const plateMid = isAuto ? '#966428' : '#475569';
-    const plateHi = isAuto ? '#cfa055' : '#94a3b8';
+    const pDark = isAuto ? '#4a2e10' : '#1e293b';
+    const pMid = isAuto ? '#8f5d24' : '#475569';
+    const pHi = isAuto ? '#d49548' : '#94a3b8';
     const core = isAuto ? '#f97316' : '#2dd4bf';
 
-    pb.line(cx - 6, by - 17, cx - 6 + step, by - 2, plateDark, 5);
-    pb.line(cx + 6, by - 17, cx + 6 - step, by - 2, plateMid, 5);
-    pb.rect(cx - 12, by - 39 + bob, 24, 22, plateDark);
-    pb.ditherRect(cx - 10, by - 37 + bob, 20, 18, plateMid, plateHi);
-    // Glowing acoustic furnace core in chest!
-    pb.oval(cx + 1, by - 28 + bob, 4.5, 4.5, core);
-    pb.oval(cx + 1, by - 28 + bob, 2, 2, '#ffffff');
-    // Pauldrons & riveted helm
-    pb.oval(cx - 12, by - 36 + bob, 5, 5, plateHi);
-    pb.oval(cx + 12, by - 36 + bob, 5, 5, plateHi);
-    pb.rect(cx - 6, by - 49 + bob, 13, 10, plateMid);
-    pb.rect(cx - 2, by - 45 + bob, 8, 2, core);
+    drawArticulatedLeg(pb, cx - 5, by - 19, cx - 6 + step, by, 2.8, pDark, pMid, pHi, '#171717', pDark, pMid);
+    drawArticulatedLeg(pb, cx + 5, by - 19, cx + 6 - step, by, 2.9, pDark, pMid, pHi, pDark, pMid, pHi);
 
-    // Heavy Construct Halberd / Bronze Hammer
+    pb.taperedQuad(cx, by - 40 + bob, 10.5, cx, by - 19 + bob, 7.2, pDark, pMid, pHi);
+    pb.shadedOval(cx + 1, by - 30 + bob, 4.2, 4.2, pDark, core, '#ffffff');
+    pb.shadedOval(cx - 10, by - 37 + bob, 4.5, 4.0, pDark, pMid, pHi);
+    pb.shadedOval(cx + 10, by - 37 + bob, 4.5, 4.0, pDark, pMid, pHi);
+    pb.taperedQuad(cx, by - 50 + bob, 4.8, cx, by - 41 + bob, 5.8, pDark, pMid, pHi);
+    pb.rect(cx - 2, by - 46 + bob, 7, 2, core);
+
     if (windup) {
-      pb.line(cx + 10, by - 33 + bob, cx - 2, by - 56, '#e2e8f0', 3);
-      pb.rect(cx - 8, by - 60, 11, 7, plateHi);
+      pb.capsule(cx + 9, by - 36 + bob, cx + 2, by - 52, 2.4, pDark, pMid, pHi);
+      pb.capsule(cx + 2, by - 52, cx - 4, by - 64, 1.5, '#64748b', '#cbd5e1', '#ffffff');
+      pb.taperedQuad(cx - 4, by - 66, 5.5, cx - 4, by - 59, 4.5, pDark, pMid, pHi);
     } else {
-      pb.line(cx + 10, by - 29 + bob, cx + 28, by - 26 + bob, '#e2e8f0', 3);
-      pb.rect(cx + 24, by - 32 + bob, 6, 12, plateHi);
+      pb.capsule(cx + 9, by - 35 + bob, cx + 16, by - 28 + bob, 2.4, pDark, pMid, pHi);
+      pb.capsule(cx + 14, by - 28 + bob, cx + 30, by - 26 + bob, 1.5, '#64748b', '#cbd5e1', '#ffffff');
+      pb.taperedQuad(cx + 28, by - 33 + bob, 3.8, cx + 28, by - 20 + bob, 3.8, pDark, pMid, pHi);
     }
   } else if (kind === 'bossHound') {
-    // ==================== 92x86 BOSS: MIRE-HOUND GARM ====================
-    pb.line(cx - 19, by - 20, cx - 20 + step * 2, by - 2, '#2b1e18', 6);
-    pb.line(cx - 9, by - 20, cx - 9 - step * 2, by - 2, '#3d2b22', 6);
-    pb.line(cx + 12, by - 20, cx + 13 - step * 2, by - 2, '#3d2b22', 6);
-    pb.line(cx + 21, by - 20, cx + 22 + step * 2, by - 2, '#523a2e', 6);
+    // 100x92 ARTICULATED DIRE MIRE-HOUND BOSS
+    pb.capsule(cx - 18, by - 22, cx - 21 + step * 1.8, by, 3.2, '#1f1511', '#36251e', '#4d352b');
+    pb.capsule(cx - 8, by - 22, cx - 8 - step * 1.8, by, 3.2, '#291c16', '#422e25', '#5c4033');
+    pb.capsule(cx + 12, by - 22, cx + 13 - step * 1.8, by, 3.4, '#291c16', '#422e25', '#5c4033');
+    pb.capsule(cx + 21, by - 22, cx + 23 + step * 1.8, by, 3.5, '#36251e', '#523a2e', '#705040');
 
-    // Muscular armored beast torso & iron spine plates
-    pb.oval(cx - 2, by - 31 + bob, 26, 15, '#3b2a22');
-    pb.ditherRect(cx - 20, by - 40 + bob, 36, 16, '#523b30', '#3b2a22');
+    // Whip-like barbed tail
+    pb.capsule(cx - 24, by - 34 + bob, cx - 38, by - 44 + bob, 2.2, '#1f1511', '#3b2921', '#593e32');
+    // Muscular chest & haunches
+    pb.shadedOval(cx - 8, by - 31 + bob, 16, 12, '#261b15', '#422f26', '#5e4437');
+    pb.shadedOval(cx + 10, by - 34 + bob, 17, 14, '#2e2019', '#4d372c', '#6e5040');
     for (let sp = -18; sp <= 12; sp += 7) {
-      pb.tri(cx + sp, by - 44 + bob, cx + sp + 6, by - 44 + bob, cx + sp + 2, by - 55 + bob, '#94a3b8');
+      pb.tri(cx + sp, by - 45 + bob, cx + sp + 6, by - 45 + bob, cx + sp + 2, by - 57 + bob, '#cbd5e1');
     }
-    // Snarling wolf head, glowing crimson eye & ivory fangs
-    pb.oval(cx + 24, by - 40 + bob, 13, 11, '#543d31');
-    pb.oval(cx + 32, by - 37 + bob, 9, 6, '#3b2a22');
-    pb.rect(cx + 27, by - 44 + bob, 4, 3, '#ef4444');
-    pb.px(cx + 28, by - 44 + bob, '#fef08a');
-    for (let fx = 28; fx <= 38; fx += 3) {
-      pb.tri(cx + fx, by - 33 + bob, cx + fx + 2, by - 33 + bob, cx + fx + 1, by - 28 + bob, '#ffffff');
+    // Snarling armored wolf skull & jaws
+    pb.shadedOval(cx + 25, by - 42 + bob, 12, 10, '#2e2019', '#523b2f', '#735343');
+    pb.capsule(cx + 28, by - 40 + bob, cx + 40, by - 38 + bob, 4.8, '#261b15', '#453127', '#634739');
+    pb.tri(cx + 20, by - 50 + bob, cx + 26, by - 50 + bob, cx + 22, by - 60 + bob, '#453127');
+    pb.rect(cx + 28, by - 45 + bob, 4, 3, '#ef4444');
+    pb.px(cx + 29, by - 45 + bob, '#fef08a');
+    for (let fx = 30; fx <= 40; fx += 3) {
+      pb.tri(cx + fx, by - 34 + bob, cx + fx + 2, by - 34 + bob, cx + fx + 1, by - 28 + bob, '#ffffff');
     }
   } else if (kind === 'bossInquisitor') {
-    // ==================== 92x86 NEW BOSS: INQUISITOR MORVAIN (IRON CHOIR) ====================
-    // Sweeping crimson-lined black inquisitor mantle
-    pb.tri(cx - 6, by - 60 + bob, cx - 34, by - 4, cx + 10, by - 4, '#1c121c');
-    pb.tri(cx - 4, by - 56 + bob, cx - 26, by - 6, cx + 6, by - 6, '#5c1120');
+    // 100x92 ARTICULATED BOSS: INQUISITOR MORVAIN (IRON CHOIR)
+    pb.taperedQuad(cx - 4, by - 60 + bob, 8, cx - 20, by - 3, 18, '#140c14', '#380e1a', '#6e172b');
+    drawArticulatedLeg(pb, cx - 7, by - 26, cx - 9 + step * 1.4, by, 3.4, '#0f172a', '#1e293b', '#475569', '#090d16', '#1e293b', '#475569');
+    drawArticulatedLeg(pb, cx + 7, by - 26, cx + 9 - step * 1.4, by, 3.5, '#1e293b', '#334155', '#64748b', '#0f172a', '#334155', '#64748b', '#d9a441');
 
-    // Greaves
-    pb.line(cx - 8, by - 24, cx - 9 + step * 1.5, by - 3, '#1e293b', 6);
-    pb.line(cx + 8, by - 24, cx + 9 - step * 1.5, by - 3, '#334155', 6);
-
-    // Fluted Black-Iron Choir Cuirass & Golden Acoustic Ribbing
-    pb.rect(cx - 15, by - 58 + bob, 30, 34, '#1e2430');
-    pb.ditherRect(cx - 12, by - 55 + bob, 24, 28, '#334155', '#1e293b');
-    for (let ry = 32; ry <= 52; ry += 5) {
-      pb.line(cx - 9, by - ry + bob, cx + 9, by - ry + bob, '#d9a441', 1);
+    pb.taperedQuad(cx, by - 60 + bob, 14, cx, by - 26 + bob, 9.5, '#141a24', '#283242', '#475569');
+    for (let ry = 34; ry <= 54; ry += 5) {
+      pb.line(cx - 8, by - ry + bob, cx + 8, by - ry + bob, '#d9a441', 1);
     }
-    pb.oval(cx + 1, by - 44 + bob, 5, 5, '#c084fc');
-    pb.px(cx + 1, by - 44 + bob, '#ffffff');
+    pb.shadedOval(cx + 1, by - 45 + bob, 5, 5, '#581c87', '#c084fc', '#ffffff');
+    pb.shadedOval(cx - 13, by - 56 + bob, 5.5, 4.8, '#141a24', '#334155', '#64748b');
+    pb.shadedOval(cx + 13, by - 56 + bob, 5.5, 4.8, '#1e293b', '#475569', '#94a3b8');
 
-    // Towering Crowned Choir Visor Helm
-    pb.rect(cx - 8, by - 73 + bob, 17, 15, '#334155');
-    pb.tri(cx - 8, by - 73 + bob, cx + 9, by - 73 + bob, cx, by - 83 + bob, '#d9a441');
-    pb.rect(cx - 3, by - 67 + bob, 11, 3, '#090d16');
-    pb.px(cx + 4, by - 66 + bob, '#e879f9');
+    pb.taperedQuad(cx, by - 75 + bob, 6.2, cx, by - 61 + bob, 7.8, '#1e293b', '#334155', '#64748b');
+    pb.tri(cx - 7, by - 75 + bob, cx + 7, by - 75 + bob, cx, by - 86 + bob, '#d9a441');
+    pb.rect(cx - 2, by - 68 + bob, 9, 3, '#090d16');
+    pb.px(cx + 4, by - 67 + bob, '#e879f9');
 
-    // Massive Spiked Counterfeit Bell-Censer Staff!
     if (windup) {
-      pb.line(cx + 8, by - 46 + bob, cx - 4, by - 78, '#cbd5e1', 4);
-      pb.oval(cx - 5, by - 79, 9, 9, '#d9a441');
-      pb.oval(cx - 5, by - 79, 5, 5, '#f0abfc');
+      pb.capsule(cx + 11, by - 54 + bob, cx + 2, by - 74, 3.0, '#1e293b', '#475569', '#94a3b8');
+      pb.capsule(cx + 2, by - 74, cx - 4, by - 86, 1.8, '#64748b', '#cbd5e1', '#ffffff');
+      pb.shadedOval(cx - 5, by - 84, 6.5, 6.5, '#784d12', '#fbbf24', '#f0abfc');
     } else {
-      pb.line(cx + 10, by - 42 + bob, cx + 38, by - 38 + bob, '#cbd5e1', 4);
-      pb.tri(cx + 31, by - 28 + bob, cx + 43, by - 28 + bob, cx + 37, by - 43 + bob, '#d9a441');
-      pb.oval(cx + 37, by - 27 + bob, 4, 4, '#e879f9');
+      pb.capsule(cx + 11, by - 54 + bob, cx + 22, by - 42 + bob, 3.0, '#1e293b', '#475569', '#94a3b8');
+      pb.capsule(cx + 18, by - 42 + bob, cx + 42, by - 38 + bob, 1.8, '#64748b', '#cbd5e1', '#ffffff');
+      pb.taperedQuad(cx + 40, by - 43 + bob, 2.5, cx + 40, by - 30 + bob, 6.5, '#784d12', '#d9a441', '#fef08a');
+      pb.oval(cx + 40, by - 28 + bob, 3, 3, '#e879f9');
     }
   } else {
-    // ==================== 92x86 LARGE HUMANOID / CONSTRUCT / STALKER BOSSES ====================
+    // 100x92 ARTICULATED WARLORD / WARDEN / BRUTE / STALKER BOSSES
     const armorDark =
       kind === 'bossBrute'
-        ? '#593714'
+        ? '#4d2e0e'
         : kind === 'bossStalker'
-          ? '#171524'
+          ? '#141221'
           : kind === 'bossWarden'
-            ? '#1d3638'
-            : '#4a1818';
+            ? '#162b2e'
+            : '#3d1212';
     const armorMid =
       kind === 'bossBrute'
-        ? '#966125'
+        ? '#8f591f'
         : kind === 'bossStalker'
-          ? '#2e2947'
+          ? '#2b2645'
           : kind === 'bossWarden'
-            ? '#335c5e'
-            : '#7c2828';
+            ? '#2d5759'
+            : '#752222';
     const armorHi =
       kind === 'bossBrute'
-        ? '#d49546'
+        ? '#cf8d3c'
         : kind === 'bossStalker'
-          ? '#524878'
+          ? '#4f4678'
           : kind === 'bossWarden'
-            ? '#5c9494'
-            : '#ad4242';
+            ? '#569494'
+            : '#ab3838';
     const trim =
       kind === 'bossStalker'
         ? '#f97316'
@@ -1274,36 +1727,32 @@ export function getEnemySpriteCanvas(
           ? '#2dd4bf'
           : '#fbbf24';
 
-    // Sweeping warlord cloak
-    pb.tri(cx - 8, by - 58 + bob, cx - 32, by - 6, cx - 6, by - 5, '#2b0d0d');
-    // Heavy legs
-    pb.line(cx - 9, by - 24, cx - 10 + step * 1.6, by - 3, '#221f26', 7);
-    pb.line(cx + 8, by - 24, cx + 9 - step * 1.6, by - 3, '#35313b', 7);
-    pb.rect(cx - 14 + step * 1.6, by - 5, 11, 5, armorDark);
-    pb.rect(cx + 5 - step * 1.6, by - 5, 11, 5, armorMid);
+    pb.taperedQuad(cx - 6, by - 58 + bob, 8, cx - 22, by - 4, 16, '#1c0808', '#381010', '#591919');
+    drawArticulatedLeg(pb, cx - 8, by - 26, cx - 10 + step * 1.5, by, 3.6, '#1a1821', '#2d2a38', '#474257', armorDark, armorMid, armorHi);
+    drawArticulatedLeg(pb, cx + 7, by - 26, cx + 9 - step * 1.5, by, 3.8, '#25222e', '#3b374a', '#57526b', armorDark, armorMid, armorHi, trim);
 
-    // Towering Cuirass & Spiked Pauldrons
-    pb.rect(cx - 17, by - 58 + bob, 34, 34, armorDark);
-    pb.ditherRect(cx - 14, by - 55 + bob, 28, 28, armorMid, armorHi);
-    pb.oval(cx + 1, by - 43 + bob, 6, 6, trim);
-    pb.oval(cx + 1, by - 43 + bob, 3, 3, '#ffffff');
-    pb.oval(cx - 18, by - 54 + bob, 8, 7, armorHi);
-    pb.oval(cx + 18, by - 54 + bob, 8, 7, armorHi);
+    // Sculpted V-Taper Warlord Cuirass & Layered Pauldrons
+    pb.taperedQuad(cx, by - 59 + bob, 15.5, cx, by - 26 + bob, 10.2, armorDark, armorMid, armorHi);
+    pb.shadedOval(cx + 1, by - 44 + bob, 5.5, 5.5, armorDark, trim, '#ffffff');
+    pb.shadedOval(cx - 15, by - 55 + bob, 6.2, 5.2, armorDark, armorMid, armorHi);
+    pb.shadedOval(cx + 15, by - 55 + bob, 6.2, 5.2, armorDark, armorMid, armorHi);
 
-    // Horned Warlord Helm
-    pb.rect(cx - 9, by - 72 + bob, 19, 15, '#475569');
-    pb.line(cx - 9, by - 70 + bob, cx - 20, by - 81 + bob, trim, 3);
-    pb.line(cx + 10, by - 70 + bob, cx + 21, by - 81 + bob, trim, 3);
-    pb.rect(cx + 2, by - 66 + bob, 6, 3, '#fef08a');
+    // Horned Warlord Greathelm
+    pb.taperedQuad(cx, by - 73 + bob, 6.8, cx, by - 60 + bob, 8.2, '#1e293b', '#475569', '#94a3b8');
+    pb.capsule(cx - 7, by - 71 + bob, cx - 18, by - 82 + bob, 1.8, '#92611c', trim, '#ffffff');
+    pb.capsule(cx + 7, by - 71 + bob, cx + 19, by - 82 + bob, 1.8, '#92611c', trim, '#ffffff');
+    pb.rect(cx + 1, by - 67 + bob, 6, 3, '#fef08a');
 
-    // Colossal Boss Greataxe / Greatsword
+    // Articulated Arm & Colossal Boss Greatsword / Halberd-Axe
     if (windup) {
-      pb.line(cx + 12, by - 48 + bob, cx - 6, by - 79, '#e2e8f0', 4);
-      pb.tri(cx - 18, by - 74, cx + 2, by - 74, cx - 8, by - 84, trim);
+      pb.capsule(cx + 12, by - 53 + bob, cx + 2, by - 73, 3.2, armorDark, armorMid, armorHi);
+      drawArticulatedSword(pb, cx + 2, by - 73, cx - 10, by - 89, '#cbd5e1', '#ffffff', trim, true);
+      pb.tri(cx - 16, by - 80, cx - 3, by - 78, cx - 10, by - 89, trim);
     } else {
-      pb.line(cx + 12, by - 42 + bob, cx + 41, by - 38 + bob, '#e2e8f0', 4);
-      pb.tri(cx + 30, by - 50 + bob, cx + 30, by - 26 + bob, cx + 44, by - 38 + bob, '#f8fafc');
-      pb.line(cx + 31, by - 48 + bob, cx + 43, by - 38 + bob, trim, 2);
+      pb.capsule(cx + 12, by - 53 + bob, cx + 22, by - 40 + bob, 3.2, armorDark, armorMid, armorHi);
+      drawArticulatedSword(pb, cx + 22, by - 40 + bob, cx + 47, by - 34 + bob, '#cbd5e1', '#ffffff', trim, true);
+      pb.tri(cx + 34, by - 43 + bob, cx + 34, by - 28 + bob, cx + 48, by - 34 + bob, '#f8fafc');
+      pb.line(cx + 35, by - 42 + bob, cx + 47, by - 34 + bob, trim, 2);
     }
   }
 
@@ -1340,6 +1789,8 @@ export function drawHd2dShadow(
 
 export function resolvePlayerFrameKey(p: PlayerEntity): HeroFrameKey {
   if (p.action === 'hurt') return 'hurt';
+  if (p.action === 'ultCast') return 'ultCast';
+  if (p.action === 'aoeCast') return 'aoeCast';
   if (p.action === 'bellCast') return 'bellCast';
   if (p.action === 'skill' || p.action === 'linkEntry') return 'skill';
   if (p.action === 'launcher') return 'launcher';
@@ -1366,8 +1817,8 @@ export function drawPixelAfterimage(ctx: CanvasRenderingContext2D, img: Afterima
   ctx.scale(img.facing, 1);
   ctx.drawImage(
     spr,
-    -30 * SPRITE_SCALE,
-    -64 * SPRITE_SCALE,
+    -32 * SPRITE_SCALE,
+    -67 * SPRITE_SCALE,
     spr.width * SPRITE_SCALE,
     spr.height * SPRITE_SCALE
   );
@@ -1386,19 +1837,6 @@ export function drawPixelPlayer(
   const py = Math.round(p.y);
 
   ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  const glowR = p.action === 'skill' || p.action === 'linkEntry' || p.action === 'bellCast' ? 78 : 46;
-  const g = ctx.createRadialGradient(px, py - 48, 4, px, py - 48, glowR);
-  const alpha = p.action === 'skill' || p.action === 'linkEntry' ? '44' : '1f';
-  g.addColorStop(0, `${auraColor}${alpha}`);
-  g.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(px, py - 48, glowR, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  ctx.save();
   ctx.imageSmoothingEnabled = false;
   ctx.translate(px, py);
   if (p.invulnTimer > 0 && p.action !== 'dash' && Math.floor(worldTime * 20) % 2 === 0) {
@@ -1407,8 +1845,8 @@ export function drawPixelPlayer(
   ctx.scale(p.facing, 1);
   ctx.drawImage(
     spr,
-    -30 * SPRITE_SCALE,
-    -64 * SPRITE_SCALE,
+    -32 * SPRITE_SCALE,
+    -67 * SPRITE_SCALE,
     spr.width * SPRITE_SCALE,
     spr.height * SPRITE_SCALE
   );
@@ -1422,7 +1860,7 @@ export function drawPixelEnemy(
 ) {
   const frameIdx = Math.floor(e.animTime * 7) % 4;
   const spr = getEnemySpriteCanvas(e.kind, frameIdx, e.state === 'windup', Boolean(e.shielded));
-  const scale = e.isBoss ? 2.1 : 1.85;
+  const scale = e.isBoss ? 2.0 : 1.75;
   const drawW = Math.round(spr.width * scale);
   const drawH = Math.round(spr.height * scale);
   const ex = Math.round(e.x);
@@ -1512,7 +1950,6 @@ function strokeTaperedCrescent(
   for (let i = 0; i < segments; i++) {
     const t0 = i / segments;
     const t1 = (i + 1) / segments;
-    // Taper smoothly from razor-thin tail (t=0) to thick glowing blade head (t=1)
     const profile = Math.sin(Math.pow(t1, 0.72) * Math.PI * 0.92);
     const w = Math.max(1, maxWidth * profile);
     const segA0 = a0 + (a1 - a0) * t0;
@@ -1538,7 +1975,6 @@ export function drawPixelSlashArc(ctx: CanvasRenderingContext2D, arc: SlashArc) 
     ctx.rotate(0.55);
   }
 
-  // Slight dynamic sweep expansion over lifetime
   const sweepStart = arc.startAngle + progress * 0.35;
   const sweepEnd = arc.endAngle + progress * 0.12;
   const glowCol = arc.glowColor || arc.color;
@@ -1547,7 +1983,6 @@ export function drawPixelSlashArc(ctx: CanvasRenderingContext2D, arc: SlashArc) 
     ctx.save();
     if (rotOffset !== 0) ctx.rotate(rotOffset);
 
-    // 1. Wide outer atmospheric weapon aura
     ctx.globalAlpha = ratio * 0.45;
     strokeTaperedCrescent(
       ctx,
@@ -1560,7 +1995,6 @@ export function drawPixelSlashArc(ctx: CanvasRenderingContext2D, arc: SlashArc) 
       14
     );
 
-    // 2. Saturated chromatic elemental / steel body
     ctx.globalAlpha = Math.min(1, ratio * 1.15);
     strokeTaperedCrescent(
       ctx,
@@ -1573,7 +2007,6 @@ export function drawPixelSlashArc(ctx: CanvasRenderingContext2D, arc: SlashArc) 
       16
     );
 
-    // 3. Secondary inner echo trail
     ctx.globalAlpha = ratio * 0.65;
     strokeTaperedCrescent(
       ctx,
@@ -1586,7 +2019,6 @@ export function drawPixelSlashArc(ctx: CanvasRenderingContext2D, arc: SlashArc) 
       12
     );
 
-    // 4. Razor-sharp white-hot specular blade edge
     ctx.globalAlpha = Math.min(1, ratio * 1.3);
     strokeTaperedCrescent(
       ctx,
@@ -1599,7 +2031,6 @@ export function drawPixelSlashArc(ctx: CanvasRenderingContext2D, arc: SlashArc) 
       14
     );
 
-    // 5. Leading-edge starburst gleam at tip of swing
     const tipX = Math.cos(sweepEnd) * arc.radiusX * 0.96;
     const tipY = Math.sin(sweepEnd) * arc.radiusY * 0.96;
     ctx.fillStyle = '#ffffff';
@@ -1611,7 +2042,6 @@ export function drawPixelSlashArc(ctx: CanvasRenderingContext2D, arc: SlashArc) 
   };
 
   if (arc.style === 'cross') {
-    // Twin intersecting Link-Arts X-Slash!
     drawSingleRibbon(-0.35);
     drawSingleRibbon(0.45);
   } else {

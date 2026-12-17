@@ -163,6 +163,23 @@ class SoundEngine {
     this.playNoise(0.18, 0.09, 1500);
   }
 
+  public playAoeCast() {
+    this.playNoise(0.26, 0.12, 950);
+    this.playTone(196, 392, 0.28, 'sawtooth', 0.11, 0);
+    this.playTone(392, 784, 0.34, 'triangle', 0.11, 0.06);
+    this.playTone(587.33, 1174.66, 0.32, 'sine', 0.08, 0.12);
+  }
+
+  public playUltimate() {
+    // Dramatic multi-layered Resonance Burst chord + sub-bass impact
+    this.playTone(110, 55, 0.65, 'sawtooth', 0.16, 0);
+    this.playNoise(0.38, 0.15, 1400, 0.04);
+    const chord = [440, 554.37, 659.25, 880, 1318.5];
+    chord.forEach((f, idx) => {
+      this.playTone(f, f * 1.02, 0.55, 'triangle', 0.11, 0.05 + idx * 0.045);
+    });
+  }
+
   public playDash() {
     this.playNoise(0.1, 0.07, 2400);
     this.playTone(320, 560, 0.09, 'sine', 0.05);

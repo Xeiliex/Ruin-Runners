@@ -28,20 +28,20 @@ export function PauseModal({
 
         <div className="border-y border-[#342a21] py-4 space-y-1.5 text-xs text-[#c4b7a5] font-mono">
           <div className="flex justify-between">
-            <span>Move &amp; Jump</span>
-            <span className="text-[#faf4ea]">A / D · Space</span>
+            <span>2.5D Courtyard Move &amp; Double Jump</span>
+            <span className="text-[#faf4ea]">WASD / Arrows · Space×2</span>
           </div>
           <div className="flex justify-between">
-            <span>Aim Arrows / Spells (Sareth &amp; Vespera)</span>
-            <span className="text-[#4ade80]">Mouse Cursor or W / S</span>
+            <span>Aim Ranged / AOE (Sareth &amp; Vespera)</span>
+            <span className="text-[#4ade80]">3D Mouse Cursor</span>
           </div>
           <div className="flex justify-between">
-            <span>Attack / Launcher / Air Plunge</span>
-            <span className="text-[#faf4ea]">Click/J · W+J · Air S+J</span>
+            <span>Attack / Air Plunge / 8-Way Dash</span>
+            <span className="text-[#faf4ea]">Click/J · Air S+J · Shift/L</span>
           </div>
           <div className="flex justify-between">
-            <span>Hero Skill &amp; Dodge Dash</span>
-            <span className="text-[#faf4ea]">Right-Click/K · L/Shift</span>
+            <span>Signature Skill / Custom AOE / Ultimate</span>
+            <span className="text-[#fde047]">Right-Click/K · U · V</span>
           </div>
           <div className="flex justify-between">
             <span>Ring &amp; Shatter Artificial Bell / Cycle</span>

@@ -335,6 +335,12 @@ export const HERO_PROFILES: Record<HeroId, HeroProfile> = {
     skillName: 'Cinder Lunge',
     skillDesc:
       'Channels a flint-ember spark along her blade for a lunging horizontal cleave that staggers ruin foes.',
+    aoeName: 'Cinderbreak Crucible',
+    aoeDesc:
+      'Slams her ignited blade into the courtyard, erupting a searing 3D ember ring that launches foes, breaks shields, and burns inside the zone.',
+    ultName: 'Dawn-Spark Overdrive',
+    ultDesc:
+      'Blitzed 7-strike golden resonance omni-slash across surrounding foes culminating in a towering Solar Pillar detonation.',
     accentColor: '#d9a441',
     baseAttributes: { strength: 10, agility: 11, vitality: 10, resonance: 10 },
     autoGrowth: { strength: 1, agility: 1 },
@@ -343,7 +349,7 @@ export const HERO_PROFILES: Record<HeroId, HeroProfile> = {
     baseAtk: 14,
     baseDef: 6,
     baseCrit: 11,
-    moveSpeed: 300,
+    moveSpeed: 315,
   },
   sareth: {
     id: 'sareth',
@@ -355,6 +361,12 @@ export const HERO_PROFILES: Record<HeroId, HeroProfile> = {
     skillName: 'Volley of Redgap',
     skillDesc:
       'Leaps backward and fires a fanned 5-arrow piercing volley with high Agility critical scaling.',
+    aoeName: 'Rain of Thorns',
+    aoeDesc:
+      'Lofts a whistling flare that rains emerald broadheads and snare brambles over a target 3D zone, slowing foes by 60% and dealing rapid hits.',
+    ultName: 'Tempest of Ironback',
+    ultDesc:
+      'Vaults skyward and unleashes an 18-arrow cyclone barrage across the entire courtyard with guaranteed critical strikes.',
     accentColor: '#4ade80',
     baseAttributes: { strength: 8, agility: 14, vitality: 8, resonance: 8 },
     autoGrowth: { agility: 2 },
@@ -363,7 +375,7 @@ export const HERO_PROFILES: Record<HeroId, HeroProfile> = {
     baseAtk: 12,
     baseDef: 5,
     baseCrit: 16,
-    moveSpeed: 340,
+    moveSpeed: 355,
   },
   garren: {
     id: 'garren',
@@ -375,6 +387,12 @@ export const HERO_PROFILES: Record<HeroId, HeroProfile> = {
     skillName: 'Shield-Breaker Slam',
     skillDesc:
       'Charges forward behind his steel-rimmed kite shield, shattering enemy guard before a heavy cleave.',
+    aoeName: 'Bastion of Vaelor',
+    aoeDesc:
+      'Raises a consecrated steel-gold rampart circle that blasts enemies back, shatters shields, pulses damage, and grants +45% DEF inside.',
+    ultName: 'Sovereign Judgment',
+    ultDesc:
+      'Calls down 5 colossal 3D Caelum Sword-Pillars of Light across the battlefield, stunning all enemies and healing the party for 25% HP.',
     accentColor: '#93c5fd',
     baseAttributes: { strength: 14, agility: 7, vitality: 15, resonance: 6 },
     autoGrowth: { strength: 1, vitality: 1 },
@@ -383,7 +401,7 @@ export const HERO_PROFILES: Record<HeroId, HeroProfile> = {
     baseAtk: 16,
     baseDef: 11,
     baseCrit: 8,
-    moveSpeed: 268,
+    moveSpeed: 282,
   },
   vespera: {
     id: 'vespera',
@@ -395,6 +413,12 @@ export const HERO_PROFILES: Record<HeroId, HeroProfile> = {
     skillName: 'Ember Barrage',
     skillDesc:
       'Hurls surging waves of crimson-orange hellfire that pierce enemy ranks and leave targets burning.',
+    aoeName: 'Hellfire Vortex',
+    aoeDesc:
+      'Conjures a swirling crimson-violet firestorm at her target point that gravitationally pulls surrounding foes inward while incinerating them.',
+    ultName: 'Eclipse Cataclysm',
+    ultDesc:
+      'Tears open a forbidden Collegium eclipse, bombarding the courtyard with hellfire meteors and erupting magma-violet pillars.',
     accentColor: '#f97316',
     baseAttributes: { strength: 7, agility: 11, vitality: 7, resonance: 16 },
     autoGrowth: { resonance: 2 },
@@ -403,7 +427,7 @@ export const HERO_PROFILES: Record<HeroId, HeroProfile> = {
     baseAtk: 13,
     baseDef: 4,
     baseCrit: 14,
-    moveSpeed: 316,
+    moveSpeed: 328,
   },
 };
 
