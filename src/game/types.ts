@@ -52,6 +52,11 @@ export interface OutpostCommission {
   rewardGold: number;
   rewardBell?: { id: ArtificialBellId; count: number };
   rewardMaterial?: { id: MaterialId; count: number };
+  unlockStageReq?: number;
+  minOutpostLevel?: number;
+  repeatable?: boolean;
+  rotationGroup?: 'A' | 'B' | 'C';
+  category?: 'Story Errand' | 'Trial Bounty' | 'Supply Run' | 'Secret Vault';
 }
 
 export interface HeroAttributes {
@@ -286,6 +291,8 @@ export interface SaveData {
   totalBellsShattered: number;
   outpostStamps: number;
   completedCommissions: string[];
+  boardRotation?: number;
+  commissionCompletions?: Record<string, number>;
   clearedStages: string[];
   allocatedAttributes: Record<HeroId, HeroAttributes>;
   weaponTiers: Record<HeroId, number>;

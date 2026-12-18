@@ -130,6 +130,8 @@ export function createInitialSave(): SaveData {
     totalBellsShattered: 0,
     outpostStamps: 0,
     completedCommissions: [],
+    boardRotation: 0,
+    commissionCompletions: {},
     clearedStages: [],
     allocatedAttributes: {
       alina: emptyAttrs(),
@@ -212,6 +214,8 @@ export function loadSave(slot: SaveSlotIndex = getActiveSlot()): SaveData | null
       totalBellsShattered: parsed.totalBellsShattered ?? 0,
       outpostStamps: stamps,
       completedCommissions: parsed.completedCommissions ?? [],
+      boardRotation: parsed.boardRotation ?? 0,
+      commissionCompletions: parsed.commissionCompletions ?? {},
       clearedStages: parsed.clearedStages ?? Object.keys(parsed.bestRanks ?? {}),
       weaponSockets: {
         ...base.weaponSockets,
@@ -289,6 +293,8 @@ export function importSaveJson(raw: string): SaveData | null {
         hollowChime: rawBells.hollowChime ?? 0,
         curfewBell: rawBells.curfewBell ?? 0,
       },
+      boardRotation: parsed.boardRotation ?? 0,
+      commissionCompletions: parsed.commissionCompletions ?? {},
       weaponSockets: {
         ...base.weaponSockets,
         ...(parsed.weaponSockets ?? {}),
