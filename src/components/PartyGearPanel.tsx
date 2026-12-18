@@ -1,11 +1,27 @@
-import { useState } from 'react';
-import { Flame, Plus } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Plus } from 'lucide-react';
 import { HERO_ORDER, playableHeroes, HERO_PROFILES, RARITY_COLORS } from '../game/data';
 import { computeHeroStats, xpForNextLevel } from '../game/save';
 import { sound } from '../game/sound';
-import type { EquipmentItem, GearSlot, HeroAttributes, HeroId, SaveData } from '../game/types';
-import { HeroPixelSprite } from './HeroPixelSprite';
+import type { EquipmentItem, EquipmentStats, GearSlot, HeroAttributes, HeroId, SaveData } from '../game/types';
+import { drawGearArt } from '../game/gearArt';
 import { HeroPortrait } from './HeroPortrait';
+
+const SLOTS: GearSlot[] = ['weapon', 'armor', 'ring', 'charm'];
+const ITEM_STATS: Array<[keyof EquipmentStats, string, string?]> = [
+  ['strength', 'Strength'], ['agility', 'Agility'], ['vitality', 'Vitality'], ['resonance', 'Resonance'],
+  ['atk', 'Attack'], ['maxHp', 'Max HP'], ['def', 'Defense'], ['critChance', 'Critical chance', '%'],
+  ['xpBonus', 'Experience bonus', '%'], ['lifesteal', 'Life steal', '%'], ['linkBonus', 'Link bonus', '%'],
+];
+
+function GearIcon({ item }: { item: EquipmentItem }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const { slot, rarity } = item;
+  useEffect(() => {
+    if (ref.current) drawGearArt(ref.current, slot, rarity);
+  }, [slot, rarity]);
+  return <canvas ref={ref} aria-hidden="true" className="size-9 shrink-0 [image-rendering:pixelated]" />;
+}
 
 interface PartyGearPanelProps {
   save: SaveData;
@@ -60,6 +76,7 @@ export function PartyGearPanel({
   compact = false,
 }: PartyGearPanelProps) {
   const [selectedHero, setSelectedHero] = useState<HeroId>(playableHeroes(save.completedFinale).includes(initialHero) ? initialHero : "alina");
+  const [selectedItem, setSelectedItem] = useState<string>();
   const [slotFilter, setSlotFilter] = useState<GearSlot | 'all'>('all');
 
   const activeStats = computeHeroStats(save, selectedHero);
@@ -140,336 +157,154 @@ export function PartyGearPanel({
       ? save.inventory
       : save.inventory.filter((i) => i.slot === slotFilter);
 
+
+  const inspected = filteredInventory.find((item) => item.id === selectedItem) ?? filteredInventory[0];
+  const equipped = inspected && save.inventory.find((item) => item.id === save.equipped[selectedHero][inspected.slot]);
+  const owner = inspected && HERO_ORDER.find((hero) => save.equipped[hero][inspected.slot] === inspected.id);
+  const silverButton = 'rounded border border-[#614b35] bg-[#282018] px-3 py-2 text-xs text-[#f0dfc7] hover:border-[#d9a441]';
+  const panel = 'min-w-0 rounded-lg border border-[#4a3a2d] bg-[#1b1612] p-3 sm:p-4';
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-      {/* Left Column: Hero Selector, Attribute Allocation & Derived Stats */}
-      <div className="lg:col-span-5 bg-[#1b1612]/95 border border-[#45382c] rounded-lg p-5 space-y-4">
-        {/* 4-Hero Segmented Switcher */}
-        <div className="grid grid-cols-4 gap-1 p-1 bg-[#130f0c] rounded-md border border-[#342a21]">
-          {playableHeroes(save.completedFinale).map((h) => (
-            <button
-              key={h}
-              type="button"
-              onClick={() => setSelectedHero(h)}
-              className={`py-2 px-1 text-xs font-semibold rounded transition-colors whitespace-nowrap truncate ${
-                selectedHero === h
-                  ? 'bg-[#2e251d] text-[#faf4ea]'
-                  : 'text-[#9e9180] hover:text-[#e5d5bc]'
-              }`}
-            >
-              {HERO_PROFILES[h].name.replace('Ser ', '')}
-            </button>
-          ))}
-        </div>
-
-        {/* Hero Identity, Live 16-Bit Sprite & Level / XP */}
-        <div className="flex items-center gap-3.5">
-          <HeroPortrait
-            heroId={selectedHero}
-            className="w-16 h-16 rounded-md border border-[#5c4a38]"
-          />
-          <div className="shrink-0 bg-[#120e0b] border border-[#342a21] rounded-md px-1 py-0.5 flex items-center justify-center">
-            <HeroPixelSprite
-              heroId={selectedHero}
-              auraColor={activeStats.weaponAuraColor}
-              scale={2}
-            />
-          </div>
-          <div className="flex-1 min-w-0 space-y-1">
-            <div className="flex items-baseline justify-between gap-2">
-              <h2 className="font-display text-xl font-bold text-[#faf4ea] truncate">
-                {profile.name}
-              </h2>
-              <span className="font-mono text-xs text-[#fbbf24] font-semibold tabular-nums shrink-0">
-                Lv. {save.level}
-              </span>
-            </div>
-            <div className="text-xs text-[#d9a441] truncate">{profile.title}</div>
-            <div className="space-y-1 pt-0.5">
-              <div className="flex justify-between text-[11px] font-mono text-[#b8aa97] tabular-nums">
-                <span>EXP</span>
-                <span>
-                  {save.xp} / {xpNeeded}
-                </span>
-              </div>
-              <div className="h-1.5 w-full bg-[#2a211b] rounded-sm overflow-hidden">
-                <div
-                  className="h-full bg-[#d9a441]"
-                  style={{ width: `${Math.min(100, (save.xp / Math.max(1, xpNeeded)) * 100)}%` }}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Core Attribute Allocator (Strength / Agility / Vitality / Resonance) */}
-        <div className="border-t border-[#342a21] pt-3.5 space-y-2.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-[#e5d5bc]">Core Attributes</span>
-            <span
-              className={`font-mono font-semibold tabular-nums ${
-                save.statPoints > 0 ? 'text-[#fbbf24]' : 'text-[#8d7f6e]'
-              }`}
-            >
-              {save.statPoints} Stat Point{save.statPoints === 1 ? '' : 's'} Available
-            </span>
-          </div>
-
-          <div className="space-y-2">
-            {ATTR_META.map((a) => {
-              const val = activeStats.attributes[a.key];
-              return (
-                <div
-                  key={a.key}
-                  className="flex items-center justify-between gap-3 px-3 py-2 bg-[#14100d] border border-[#312820] rounded-md"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="font-mono font-semibold" style={{ color: a.color }}>
-                        {a.short}
-                      </span>
-                      <span className="text-[#f5efe6] font-medium">{a.label}</span>
-                    </div>
-                    <div className="text-[11px] text-[#9c8e7c] truncate">{a.desc}</div>
-                  </div>
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    <span className="font-mono text-sm font-semibold text-[#faf4ea] tabular-nums w-7 text-right">
-                      {val}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={save.statPoints <= 0}
-                      onClick={() => handleAllocateAttr(a.key)}
-                      aria-label={`Increase ${a.label}`}
-                      className={`p-1.5 rounded transition-colors ${
-                        save.statPoints > 0
-                          ? 'bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659]'
-                          : 'bg-[#26201b] text-[#5e5348] cursor-not-allowed'
-                      }`}
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Derived Combat Telemetry */}
-        <div className="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums border-t border-[#342a21] pt-3.5">
-          <div className="bg-[#14100d] px-2.5 py-2 rounded border border-[#2c231c]">
-            <div className="text-[10px] text-[#9c8e7c]">Max HP</div>
-            <div className="text-[#faf4ea] font-semibold">{activeStats.maxHp}</div>
-          </div>
-          <div className="bg-[#14100d] px-2.5 py-2 rounded border border-[#2c231c]">
-            <div className="text-[10px] text-[#9c8e7c]">Attack</div>
-            <div className="text-[#fbbf24] font-semibold">{activeStats.atk}</div>
-          </div>
-          <div className="bg-[#14100d] px-2.5 py-2 rounded border border-[#2c231c]">
-            <div className="text-[10px] text-[#9c8e7c]">Defense</div>
-            <div className="text-[#faf4ea] font-semibold">{activeStats.def}</div>
-          </div>
-          <div className="bg-[#14100d] px-2.5 py-2 rounded border border-[#2c231c]">
-            <div className="text-[10px] text-[#9c8e7c]">Crit Rate</div>
-            <div className="text-[#4ade80] font-semibold">{activeStats.critChance}%</div>
-          </div>
-          <div className="bg-[#14100d] px-2.5 py-2 rounded border border-[#2c231c]">
-            <div className="text-[10px] text-[#9c8e7c]">Speed</div>
-            <div className="text-[#93c5fd] font-semibold">{activeStats.moveSpeed}</div>
-          </div>
-          <div className="bg-[#14100d] px-2.5 py-2 rounded border border-[#2c231c]">
-            <div className="text-[10px] text-[#9c8e7c]">Skill Bonus</div>
-            <div className="text-[#fb923c] font-semibold">+{activeStats.skillPowerBonus}%</div>
-          </div>
-        </div>
-
-        {/* Hero Combat Kit: Skill, Custom AOE & Ultimate */}
-        <div className="space-y-1.5 border-t border-[#342a21] pt-3 text-xs">
-          <div className="text-[#c8bba8] font-medium">Signature Combat Kit</div>
-          <div className="bg-[#14100d] border border-[#2c231c] rounded p-2 space-y-1">
-            <div>
-              <span className="font-mono text-[#38bdf8]">[K] {profile.skillName}:</span>{' '}
-              <span className="text-[#b8aa97]">{profile.skillDesc}</span>
-            </div>
-            <div>
-              <span className="font-mono text-[#c084fc]">[U] AOE — {profile.aoeName}:</span>{' '}
-              <span className="text-[#b8aa97]">{profile.aoeDesc}</span>
-            </div>
-            <div>
-              <span className="font-mono text-[#fde047]">[V] ULT — {profile.ultName}:</span>{' '}
-              <span className="text-[#b8aa97]">{profile.ultDesc}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Equipped 4 Gear Slots */}
-        <div className="space-y-2 border-t border-[#342a21] pt-3.5">
-          <div className="text-xs font-medium text-[#c8bba8]">Equipped Gear ({profile.name})</div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {(['weapon', 'armor', 'ring', 'charm'] as GearSlot[]).map((slot) => {
-              const id = save.equipped[selectedHero][slot];
-              const item = save.inventory.find((i) => i.id === id);
-              return (
-                <div
-                  key={slot}
-                  className="flex items-center justify-between px-3 py-2 bg-[#14100d] border border-[#342a21] rounded-md text-xs gap-2"
-                >
-                  <div className="min-w-0">
-                    <span className="capitalize text-[#9c8e7c] mr-1.5">{slot}:</span>
-                    {item ? (
-                      <span
-                        className="font-semibold truncate"
-                        style={{ color: RARITY_COLORS[item.rarity].text }}
-                      >
-                        {item.name}
-                      </span>
-                    ) : (
-                      <span className="text-[#6e6256]">Empty</span>
-                    )}
-                  </div>
-                  {item && (
-                    <button
-                      type="button"
-                      onClick={() => handleUnequipSlot(slot)}
-                      className="text-[11px] text-[#b8aa97] hover:text-[#f87171] shrink-0"
-                    >
-                      Remove
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* Right Column: Loot Satchel & Equipment Drops */}
-      <div className="lg:col-span-7 bg-[#1b1612]/95 border border-[#45382c] rounded-lg p-5 flex flex-col">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <div className="grid items-start gap-3 lg:grid-cols-[minmax(240px,0.75fr)_minmax(0,1.75fr)]">
+      <section className={panel} aria-label="Character equipment">
+        <div className="flex items-center gap-3">
+          <HeroPortrait heroId={selectedHero} className="size-12 shrink-0 rounded border border-[#654d36]" />
           <div>
-            <h2 className="font-display text-xl font-bold text-[#faf4ea]">
-              Loot Satchel ({save.inventory.length})
-            </h2>
-            <div className="text-xs text-[#a89b88]">
-              Equipping onto <strong className="text-[#f5efe6]">{profile.name}</strong>
-            </div>
+            <h2 className="font-display text-lg text-[#f7ead7]">{profile.name}</h2>
+            <p className="text-xs text-[#d3b88f]">Level {save.level} · {save.xp}/{xpNeeded} XP</p>
           </div>
+        </div>
+        {save.completedFinale && (
+          <div className="mt-3 flex flex-wrap gap-1" aria-label="Party members">
+            {playableHeroes(save.completedFinale).map((hero) => (
+              <button key={hero} type="button" aria-pressed={selectedHero === hero} className={silverButton}
+                onClick={() => setSelectedHero(hero)}>{HERO_PROFILES[hero].name}</button>
+            ))}
+          </div>
+        )}
 
-          <div className="flex items-center gap-1 p-1 bg-[#130f0c] rounded-md border border-[#342a21] text-xs">
-            {(['all', 'weapon', 'armor', 'ring', 'charm'] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => setSlotFilter(s)}
-                className={`px-2.5 py-1 capitalize rounded transition-colors whitespace-nowrap ${
-                  slotFilter === s
-                    ? 'bg-[#2e251d] text-[#faf4ea] font-medium'
-                    : 'text-[#9e9180] hover:text-[#e5d5bc]'
-                }`}
-              >
-                {s}
-              </button>
+        <h3 className="mb-2 mt-4 font-display text-sm text-[#dbc49f]">Equipped</h3>
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-1">
+          {SLOTS.map((slot) => {
+            const item = save.inventory.find((entry) => entry.id === save.equipped[selectedHero][slot]);
+            return (
+              <div key={slot} className="flex min-w-0 items-center gap-1 rounded border border-[#3c3025] bg-[#15110e]">
+                <button type="button" aria-label={`Browse ${slot} gear`} aria-pressed={slotFilter === slot}
+                  className="flex min-w-0 flex-1 items-center gap-2 p-1.5 text-left hover:bg-[#2c221a]"
+                  onClick={() => {
+                    setSlotFilter(slot);
+                    setSelectedItem(save.inventory.find((entry) => entry.slot === slot && entry.id !== item?.id)?.id);
+                  }}>
+                  {item && <GearIcon item={item} />}
+                  <span className="min-w-0">
+                    <span className="block text-xs capitalize text-[#bfa889]">{slot}</span>
+                    <span className="block text-xs font-semibold" style={{ color: item && RARITY_COLORS[item.rarity].text }}>
+                      {item?.name ?? 'Empty'}
+                    </span>
+                  </span>
+                </button>
+                {item && <button type="button" aria-label={`Remove ${item.name}`} title={`Remove ${item.name}`}
+                  className="shrink-0 px-2 py-2 text-[#c9b69d] hover:text-red-300"
+                  onClick={() => handleUnequipSlot(slot)}>×</button>}
+              </div>
+            );
+          })}
+        </div>
+        <details className="mt-4 border-t border-[#48382a] pt-2 text-xs">
+          <summary className="cursor-pointer text-[#dec6a4]">Attributes and abilities{save.statPoints > 0 && ` · ${save.statPoints} points`}</summary>
+          <div className="my-2 grid grid-cols-2 gap-1">
+            {ATTR_META.map((attr) => (
+              <div key={attr.key} title={attr.desc} className="flex items-center justify-between gap-1 rounded bg-[#14100d] px-2 py-1">
+                <span style={{ color: attr.color }}>{attr.short} {activeStats.attributes[attr.key]}</span>
+                <button type="button" disabled={save.statPoints <= 0} aria-label={`Increase ${attr.label}`}
+                  className="p-1 disabled:opacity-30" onClick={() => handleAllocateAttr(attr.key)}>
+                  <Plus className="size-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+          <p className="leading-relaxed text-[#d4bfa5]">{activeStats.maxHp} HP · {activeStats.atk} ATK · {activeStats.def} DEF · {activeStats.critChance}% Crit · {activeStats.moveSpeed} Speed · +{activeStats.skillPowerBonus}% Skill</p>
+          <dl className="mt-2 space-y-1 text-[#c2ac90]">
+            <div><dt className="inline text-[#ebd1ac]">{profile.skillName} [K] </dt><dd className="inline">{profile.skillDesc}</dd></div>
+            <div><dt className="inline text-[#ebd1ac]">{profile.aoeName} [U] </dt><dd className="inline">{profile.aoeDesc}</dd></div>
+            <div><dt className="inline text-[#ebd1ac]">{profile.ultName} [V] </dt><dd className="inline">{profile.ultDesc}</dd></div>
+          </dl>
+        </details>
+      </section>
+
+      <section className={panel} aria-label="Inventory and gear comparison">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-lg text-[#f7ead7]">Loot Satchel <span className="text-xs text-[#bfa889]">{save.inventory.length}</span></h2>
+          <div className="flex flex-wrap gap-1" aria-label="Filter gear">
+            {(['all', ...SLOTS] as const).map((slot) => (
+              <button key={slot} type="button" aria-pressed={slotFilter === slot}
+                className="rounded px-2 py-1 text-xs capitalize text-[#cfb998] hover:bg-[#31251b] aria-pressed:bg-[#493723] aria-pressed:text-[#fff0d8]"
+                onClick={() => setSlotFilter(slot)}>{slot}</button>
             ))}
           </div>
         </div>
-
-        {filteredInventory.length === 0 ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-center py-10 text-sm text-[#9c8e7c]">
-            <Flame className="w-7 h-7 text-[#6b5a49] mb-2" />
-            <p>Defeat enemies and open chests on expeditions to collect loot drops.</p>
-          </div>
-        ) : (
-          <div
-            className={`space-y-2.5 overflow-y-auto pr-1 ${
-              compact ? 'max-h-[420px]' : 'max-h-[540px]'
-            }`}
-          >
-            {filteredInventory.map((item) => {
-              const owner = HERO_ORDER.find((h) => save.equipped[h][item.slot] === item.id);
-              const isEquippedHere = owner === selectedHero;
-              const rarityStyle = RARITY_COLORS[item.rarity];
-
-              return (
-                <div
-                  key={item.id}
-                  className="p-3.5 rounded-md border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  style={{
-                    backgroundColor: rarityStyle.bg,
-                    borderColor: rarityStyle.border,
-                  }}
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-sm">
-                      <span className="font-semibold" style={{ color: rarityStyle.text }}>
-                        {item.name}
+        {inspected ? (
+          <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+            <ul className={`space-y-1 overflow-y-auto pr-1 ${compact ? 'max-h-40 sm:max-h-80' : 'max-h-48 sm:max-h-96'}`} aria-label="Inventory items">
+              {filteredInventory.map((item) => {
+                const style = RARITY_COLORS[item.rarity];
+                const wearer = HERO_ORDER.find((hero) => save.equipped[hero][item.slot] === item.id);
+                return (
+                  <li key={item.id}>
+                    <button type="button" aria-pressed={inspected.id === item.id} onClick={() => setSelectedItem(item.id)}
+                      className="flex w-full min-w-0 items-center gap-2 rounded border border-[#3a2e24] bg-[#15110e] p-1.5 text-left hover:bg-[#30251b] aria-pressed:border-[#be914f] aria-pressed:bg-[#31251b]">
+                      <GearIcon item={item} />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold" style={{ color: style.text }}>{item.name}</span>
+                        <span className="block text-[11px] text-[#bea98e]">{wearer ? HERO_PROFILES[wearer].name : `${item.rarity} · Lv. ${item.level}`}</span>
                       </span>
-                      <span className="text-xs text-[#b8aa97] capitalize">
-                        · {item.rarity} {item.slot} · Lv.{item.level}
-                      </span>
-                      {owner && (
-                        <span className="text-xs text-[#6ee7b7] font-medium">
-                          · Equipped ({HERO_PROFILES[owner].name})
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap gap-3 text-xs font-mono tabular-nums text-[#f0e6d6]">
-                      {item.stats.strength ? (
-                        <span className="text-[#fbbf24]">+{item.stats.strength} STR</span>
-                      ) : null}
-                      {item.stats.agility ? (
-                        <span className="text-[#4ade80]">+{item.stats.agility} AGI</span>
-                      ) : null}
-                      {item.stats.vitality ? (
-                        <span className="text-[#93c5fd]">+{item.stats.vitality} VIT</span>
-                      ) : null}
-                      {item.stats.resonance ? (
-                        <span className="text-[#fb923c]">+{item.stats.resonance} RES</span>
-                      ) : null}
-                      {item.stats.atk ? <span>+{item.stats.atk} ATK</span> : null}
-                      {item.stats.maxHp ? <span>+{item.stats.maxHp} HP</span> : null}
-                      {item.stats.def ? <span>+{item.stats.def} DEF</span> : null}
-                      {item.stats.critChance ? <span>+{item.stats.critChance}% Crit</span> : null}
-                      {item.stats.xpBonus ? <span>+{item.stats.xpBonus}% XP</span> : null}
-                      {item.stats.lifesteal ? (
-                        <span>+{item.stats.lifesteal}% Leech</span>
-                      ) : null}
-                      {item.stats.linkBonus ? <span>+{item.stats.linkBonus}% Link</span> : null}
-                    </div>
-
-                    <p className="text-xs text-[#a89b88]">{item.flavor}</p>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={isEquippedHere}
-                      onClick={() => handleEquipItem(item)}
-                      className={`px-3.5 py-2 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
-                        isEquippedHere
-                          ? 'bg-[#2a221c] text-[#8d7f6e] cursor-default'
-                          : 'bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659]'
-                      }`}
-                    >
-                      {isEquippedHere ? 'Equipped' : 'Equip'}
                     </button>
-                    {!owner && (
-                      <button
-                        type="button"
-                        onClick={() => handleSellItem(item)}
-                        className="px-3 py-2 text-xs font-medium text-[#d6cab8] bg-[#211b17] border border-[#4a3d31] hover:border-[#d9a441] rounded transition-colors whitespace-nowrap"
-                      >
-                        Salvage (+{item.sellValue}S)
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="min-w-0 rounded border border-[#54412e] bg-[#15110e] p-3">
+              <h3 className="font-display text-sm text-[#dec6a4]">Compare <span className="capitalize">{inspected.slot}</span></h3>
+              <table className="mt-2 w-full table-fixed text-xs">
+                <thead className="text-[#c0ac90]">
+                  <tr><th scope="col" className="w-[34%] text-left font-normal">Bonus</th>
+                    {[equipped, inspected].map((item, index) => (
+                      <th key={index} scope="col" className="pb-2 align-top font-normal">
+                        <span className="block">{index === 0 ? 'Equipped' : 'Inventory'}</span>
+                        <span className="block break-words font-semibold" style={{ color: item && RARITY_COLORS[item.rarity].text }}>{item?.name ?? 'Empty'}</span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="tabular-nums">
+                  {ITEM_STATS.filter(([key]) => equipped?.stats[key] || inspected.stats[key]).map(([key, label, unit = '']) => {
+                    const current = equipped?.stats[key] ?? 0;
+                    const next = inspected.stats[key] ?? 0;
+                    const delta = next - current;
+                    return <tr key={key} className="border-t border-[#3a2d22]">
+                      <th scope="row" className="py-1.5 text-left font-normal text-[#c4af94]">{label}</th>
+                      <td className="text-center">{current}{unit}</td>
+                      <td className="text-center">{next}{unit}{delta !== 0 && (
+                        <span className={delta > 0 ? 'text-emerald-300' : 'text-red-300'}> ({delta > 0 ? '+' : ''}{delta}{unit})</span>
+                      )}</td>
+                    </tr>;
+                  })}
+                </tbody>
+              </table>
+              <p className="mt-2 text-xs leading-relaxed text-[#bfaa90]">{inspected.flavor}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" disabled={owner === selectedHero}
+                  className="rounded bg-[#d9a441] px-3 py-2 text-xs font-semibold text-[#140f0b] hover:bg-[#e5b659] disabled:bg-[#2a221c] disabled:text-[#ac9a83]"
+                  onClick={() => handleEquipItem(inspected)}>
+                  {owner === selectedHero ? 'Equipped' : owner ? `Equip from ${HERO_PROFILES[owner].name}` : 'Equip'}
+                </button>
+                {!owner && <button type="button" className={silverButton} onClick={() => handleSellItem(inspected)}>Salvage (+{inspected.sellValue}S)</button>}
+              </div>
+            </div>
           </div>
-        )}
-      </div>
+        ) : <p className="py-4 text-sm text-[#bfaa90]">{save.inventory.length ? 'No items in this slot.' : 'Collect gear from enemies and chests on expeditions.'}</p>}
+      </section>
     </div>
   );
 }

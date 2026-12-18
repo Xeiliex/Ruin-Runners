@@ -6,6 +6,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { RARITY_COLORS } from './data';
+import { drawGearArt } from './gearArt';
 import {
   createBuildingTextureSet,
   createFogRibbonTexture,
@@ -597,7 +598,7 @@ export class Hd2dSceneRenderer {
   private orbPool: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
   private lootPool: {
     group: THREE.Group;
-    chestMat: THREE.MeshStandardMaterial;
+    icon: THREE.Sprite;
     beamMat: THREE.MeshBasicMaterial;
   }[] = [];
   private particlePool: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
@@ -625,7 +626,7 @@ export class Hd2dSceneRenderer {
   private projArrowGeo: THREE.BoxGeometry;
   private projOrbGeo: THREE.OctahedronGeometry;
   private particleGeo: THREE.OctahedronGeometry;
-  private lootBoxGeo: THREE.BoxGeometry;
+  private lootTextures = new Map<string, THREE.CanvasTexture>();
   private lootBeamGeo: THREE.CylinderGeometry;
   private aoeWallGeo: THREE.CylinderGeometry;
   private ultPillarGeo: THREE.CylinderGeometry;
@@ -732,7 +733,6 @@ export class Hd2dSceneRenderer {
     this.projArrowGeo = new THREE.BoxGeometry(0.68, 0.1, 0.1);
     this.projOrbGeo = new THREE.OctahedronGeometry(0.24, 1);
     this.particleGeo = new THREE.OctahedronGeometry(0.11, 0);
-    this.lootBoxGeo = new THREE.BoxGeometry(0.56, 0.42, 0.4);
     this.lootBeamGeo = new THREE.CylinderGeometry(0.08, 0.24, 2.8, 8, 1, true);
     this.aoeWallGeo = new THREE.CylinderGeometry(1, 1, 1.05, 24, 1, true);
     this.ultPillarGeo = new THREE.CylinderGeometry(0.85, 1.15, 11.5, 16, 1, true);
@@ -4226,14 +4226,12 @@ export class Hd2dSceneRenderer {
       }
     }
 
-    // 10. Update Ground Loot Drops (3D Satchel + Glowing Volumetric Rarity Pillar!)
+    // 10. Update Ground Loot Drops (gear sprite and rarity beam)
     this.syncPoolCount(this.lootPool, state.groundLoot.length, () => {
       const group = new THREE.Group();
-      const chestMat = new THREE.MeshStandardMaterial({
-        color: 0xd9a441,
-        roughness: 0.4,
-        metalness: 0.5,
-      });
+      const icon = new THREE.Sprite(new THREE.SpriteMaterial({ alphaTest: 0.4 }));
+      icon.position.y = 0.51;
+      icon.scale.set(1.05, 1.05, 1);
       const beamMat = new THREE.MeshBasicMaterial({
         color: 0xfbbf24,
         transparent: true,
@@ -4242,13 +4240,11 @@ export class Hd2dSceneRenderer {
         depthWrite: false,
         side: THREE.DoubleSide,
       });
-      const box = new THREE.Mesh(this.lootBoxGeo, chestMat);
-      box.position.y = 0.24;
       const beam = new THREE.Mesh(this.lootBeamGeo, beamMat);
       beam.position.y = 1.4;
-      group.add(box, beam);
+      group.add(icon, beam);
       this.scene.add(group);
-      return { group, chestMat, beamMat };
+      return { group, icon, beamMat };
     });
     for (let i = 0; i < this.lootPool.length; i++) {
       const slot = this.lootPool[i];
@@ -4256,7 +4252,20 @@ export class Hd2dSceneRenderer {
         const drop = state.groundLoot[i];
         const style = RARITY_COLORS[drop.item.rarity];
         slot.group.visible = true;
-        slot.chestMat.color.set(style.text);
+        const key = drop.item.slot + drop.item.rarity;
+        let texture = this.lootTextures.get(key);
+        if (!texture) {
+          const canvas = document.createElement('canvas');
+          drawGearArt(canvas, drop.item.slot, drop.item.rarity);
+          texture = new THREE.CanvasTexture(canvas);
+          texture.magFilter = THREE.NearestFilter;
+          texture.colorSpace = THREE.SRGBColorSpace;
+          this.lootTextures.set(key, texture);
+        }
+        if (slot.icon.material.map !== texture) {
+          slot.icon.material.map = texture;
+          slot.icon.material.needsUpdate = true;
+        }
         slot.beamMat.color.set(style.beam);
         slot.group.position.set(
           this.to3dX(drop.x),
@@ -4667,7 +4676,7 @@ export class Hd2dSceneRenderer {
     this.projArrowGeo.dispose();
     this.projOrbGeo.dispose();
     this.particleGeo.dispose();
-    this.lootBoxGeo.dispose();
+    for (const texture of this.lootTextures.values()) texture.dispose();
     this.lootBeamGeo.dispose();
     this.aoeWallGeo.dispose();
     this.ultPillarGeo.dispose();
@@ -4693,7 +4702,7 @@ export class Hd2dSceneRenderer {
     for (const p of this.projPool) p.mat.dispose();
     for (const o of this.orbPool) o.mat.dispose();
     for (const l of this.lootPool) {
-      l.chestMat.dispose();
+      l.icon.material.dispose();
       l.beamMat.dispose();
     }
     for (const z of this.aoePool) {
