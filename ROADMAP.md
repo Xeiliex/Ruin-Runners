@@ -12,7 +12,7 @@ The current build is ready for beta playtesting. Production readiness depends on
 | --- | --- | --- |
 | 1 | Campaign and crossover | Complete all six Ruins with ordinary combat and no test shortcuts. Check the cave meeting, bonus hero unlocks, existing saves, and the deployed Tactics Bell link. |
 | 2 | Rooms and interaction | Verify every camp doorway, vault return, and chest reward across different frame rates. Check NPC and enemy collision on stairs, ledges, and narrow approaches. |
-| 3 | A lived-in frontier | Seed the camp and ruins with vines, lizards, birds, and insects. Tune visibility and density by biome and weather, then measure frame time on low-end hardware. |
+| 3 | A lived-in frontier *(Tuned)* | Vines, lizards, birds, and insects (`AmbientWildlife.ts`) now tune density, palette, wind sway, and shelter behavior by biome (`StageTheme`), weather (`WeatherKind`), and low-end/software WebGL (`isSoftwareGl`). Low-end FPS measurement remains for beta pass. |
 | 4 | Tavern mission variety *(Done)* | Expanded `OUTPOST_COMMISSIONS` to 15 authored requests (Sky-Spire, Boss Gauntlet, Under-Hall Secret Vault, and 3 rotating repeatable Supply Runs A/B/C) with stage unlock gates, persistent `boardRotation`, and `commissionCompletions` save tracking in `TownHub.tsx`. |
 | 5 | Animation and combat | Polish anticipation, contact, recovery, and landing poses for each hero. Run an unassisted balance pass with keyboard and gamepad. |
 | 6 | Release candidate | Test clean install and save migration, supported browsers and input, accessibility, loading, and sustained frame time. Resolve progression blockers and verify the hosted builds together. |

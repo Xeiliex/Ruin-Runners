@@ -779,7 +779,12 @@ export class Hd2dSceneRenderer {
     this.scene.add(this.bellFlashLight);
 
     // 8. Build the 3D Textured Low-Poly HD-2D Living Nature & Diorama Environment
-    this.wildlife = new AmbientWildlife(this.worldLen3d, this.atm.isIndoor);
+    this.wildlife = new AmbientWildlife(
+      this.worldLen3d,
+      this.atm.isIndoor,
+      this.stage.theme,
+      this.isSoftwareGl
+    );
     this.scene.add(this.wildlife.group);
     this.build3dEnvironment(platforms);
     if (stage.theme === 'camp') {
@@ -3474,7 +3479,11 @@ export class Hd2dSceneRenderer {
     // 1. Update Tilted Diorama Camera + Smooth Walk-In House Follow & Combat Zoom-Punch Framing
     const rawBlend = Math.max(0, Math.min(1, state.indoorBlend ?? 0));
     const sb = rawBlend * rawBlend * (3 - 2 * rawBlend);
-    this.wildlife.update(t, (state.indoorShopIndex ?? -1) >= 0 && rawBlend > .55);
+    this.wildlife.update(
+      t,
+      (state.indoorShopIndex ?? -1) >= 0 && rawBlend > 0.55,
+      this.weather
+    );
     const punchRaw = Math.max(0, Math.min(1, state.cameraZoomPunch ?? 0));
     const punch = sb < 0.05 ? punchRaw * (1 - sb * 20) : 0;
 
