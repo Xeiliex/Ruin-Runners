@@ -519,6 +519,10 @@ export class Hd2dSceneRenderer {
   // Living Nature, Wind, Weather, Parallax Fog & Accumulating Snow
   private weather: WeatherKind;
   private lastRenderTime = 0;
+  private heroWasGrounded = true;
+  private heroLastAirVy = 0;
+  private heroLandTimer = 0;
+  private heroLandStrength = 0;
   private fogBaseTex: THREE.CanvasTexture;
   private snowField: SnowField;
   private snowMesh!: THREE.Mesh;
@@ -3704,12 +3708,116 @@ export class Hd2dSceneRenderer {
     const anchorOffsetX = 0.22 * p.facing;
     this.heroMesh.position.set(px3 + anchorOffsetX, py3 + 1.24, pz3 + 0.06);
     this.heroMesh.rotation.y = p.facing < 0 ? Math.PI : 0;
+
+    // Detect landing transition & decay weighted landing squash-and-stretch
+    if (p.grounded && !this.heroWasGrounded) {
+      this.heroLandStrength = Math.min(1, Math.max(0.28, Math.abs(this.heroLastAirVy) / 680));
+      this.heroLandTimer = 0.14;
+    } else if (!p.grounded) {
+      this.heroLastAirVy = Math.max(this.heroLastAirVy, Math.abs(p.vy));
+    } else {
+      this.heroLastAirVy = 0;
+    }
+    this.heroWasGrounded = p.grounded;
+    if (this.heroLandTimer > 0) {
+      this.heroLandTimer = Math.max(0, this.heroLandTimer - rawDt);
+    }
+
+    // Per-hero motion signature (Alina agile, Sareth coiled scout, Garren heavy knight, Vespera airy caster)
+    const poseProfile =
+      p.hero === 'garren'
+        ? { weight: 1.28, lunge: 0.26, recoil: 0.14, tiltScale: 1.0, floatLift: 0 }
+        : p.hero === 'sareth'
+          ? { weight: 0.9, lunge: 0.16, recoil: 0.26, tiltScale: 0.85, floatLift: 0 }
+          : p.hero === 'vespera'
+            ? { weight: 0.72, lunge: 0.14, recoil: 0.14, tiltScale: 0.78, floatLift: 0.16 }
+            : { weight: 1.0, lunge: 0.24, recoil: 0.16, tiltScale: 1.05, floatLift: 0 };
+
     const stride = p.grounded && p.action === 'run' ? Math.sin(p.animTime * Math.PI * 13 / 3) : 0;
-    const airborneStretch = !p.grounded ? Math.min(0.07, Math.abs(p.vy) / 9000) : 0;
-    const recoil = p.action === 'hurt' ? -0.045 : 0;
-    const stretch = airborneStretch + recoil + stride * 0.025;
-    this.heroMesh.scale.set(2.88 * (1 - stretch * 0.6), 2.64 * (1 + stretch), 1);
-    this.heroMesh.position.y += 1.24 * stretch;
+    const airborneStretch = !p.grounded ? Math.min(0.085, Math.abs(p.vy) / 7600) : 0;
+    const landNorm = this.heroLandTimer / 0.14;
+    const landSquash =
+      this.heroLandTimer > 0
+        ? Math.sin(landNorm * Math.PI) * 0.135 * this.heroLandStrength * poseProfile.weight
+        : 0;
+
+    let poseStretch = 0;
+    let poseShiftX = 0;
+    let poseShiftY = 0;
+    let poseTiltZ = 0;
+
+    const isAttackPose =
+      p.action === 'attack1' ||
+      p.action === 'attack2' ||
+      p.action === 'attack3' ||
+      p.action === 'heavy1' ||
+      p.action === 'heavy2' ||
+      p.action === 'heavyFinisher' ||
+      p.action === 'dashAttack' ||
+      p.action === 'counterStrike' ||
+      p.action === 'launcher' ||
+      p.action === 'airAttack' ||
+      p.action === 'plunge' ||
+      p.action === 'skill' ||
+      p.action === 'aoeCast' ||
+      p.action === 'ultCast' ||
+      p.action === 'bellCast';
+
+    if (isAttackPose && p.actionDuration > 0.01) {
+      const phase = Math.max(0, Math.min(1, 1 - p.actionTimer / p.actionDuration));
+      const isHeavy =
+        p.action === 'attack3' ||
+        p.action === 'heavy1' ||
+        p.action === 'heavy2' ||
+        p.action === 'heavyFinisher' ||
+        p.action === 'counterStrike' ||
+        p.action === 'skill' ||
+        p.action === 'aoeCast' ||
+        p.action === 'ultCast' ||
+        p.action === 'bellCast';
+      const power = isHeavy ? 1.28 : 1.0;
+
+      if (phase < 0.24) {
+        // Anticipation: coil back & compress (or levitate for Vespera / launcher)
+        const u = Math.sin((phase / 0.24) * Math.PI * 0.5);
+        poseStretch = -0.068 * u * poseProfile.weight * (isHeavy ? 1.15 : 0.9);
+        poseShiftX = -poseProfile.recoil * u * power * p.facing;
+        poseShiftY = poseProfile.floatLift * u * power;
+        poseTiltZ = 0.095 * u * poseProfile.tiltScale;
+      } else if (phase < 0.56) {
+        // Contact: crisp lunge forward, dynamic stretch, weapon follow-through tilt
+        const u = Math.sin(((phase - 0.24) / 0.32) * Math.PI);
+        const dir = p.hero === 'sareth' && !isHeavy ? -0.45 : 1;
+        poseStretch = 0.088 * u * power;
+        poseShiftX = poseProfile.lunge * dir * u * power * p.facing;
+        poseShiftY = (p.action === 'launcher' ? 0.2 : poseProfile.floatLift * 0.65) * u;
+        poseTiltZ = -0.115 * dir * u * poseProfile.tiltScale * power;
+      } else {
+        // Recovery: smooth settle back to neutral stance
+        const u = 1 - (phase - 0.56) / 0.44;
+        const ease = u * u;
+        poseStretch = -0.025 * ease;
+        poseShiftX = poseProfile.lunge * 0.28 * ease * p.facing;
+        poseTiltZ = -0.032 * ease * poseProfile.tiltScale;
+      }
+    } else if (p.action === 'dash') {
+      poseStretch = 0.04;
+      poseTiltZ = -0.11 * poseProfile.tiltScale;
+    } else if (p.action === 'hurt') {
+      poseStretch = -0.065;
+      poseShiftX = -0.16 * p.facing;
+      poseTiltZ = 0.14;
+    } else if (p.action === 'run' && p.grounded) {
+      poseTiltZ = -0.035;
+    }
+
+    const totalStretch = airborneStretch + poseStretch + stride * 0.025 - landSquash;
+    const scaleX = 2.88 * (1 - totalStretch * 0.58);
+    const scaleY = 2.64 * (1 + totalStretch);
+    this.heroMesh.scale.set(scaleX, scaleY, 1);
+    this.heroMesh.position.x += poseShiftX;
+    this.heroMesh.position.y += 1.24 * totalStretch + poseShiftY;
+    this.heroMesh.rotation.z = poseTiltZ;
 
     // Subtle atmospheric Z-depth tint: cooler shaded tone near rear ruin arches (Z=-142), warmer sunlit tone near front parapet (Z=+142)
     const zNorm = Math.max(-1, Math.min(1, (p.z || 0) / 142));
