@@ -776,7 +776,7 @@ export class CampEngine {
       }
     } else if (p.z < COURTYARD_Z_MIN - 2) {
       const corridorRoom = CAMP_SHOP_ROOMS.find(
-        (r) => Math.abs(p.x - r.centerX) <= r.doorHalfW + 12
+        (r) => Math.abs(p.x - r.centerX) <= r.doorHalfW
       );
       if (corridorRoom) {
         minZ = corridorRoom.minZ;

@@ -204,8 +204,14 @@ export class PhysicsWorld {
    * Soft-body 2.5D cylinder separation on the (X, Z) plane so enemies fan out naturally
    * in 3D courtyard depth around the player instead of overlapping in a flat stack.
    */
-  public resolveCrowdSeparation(bodies: PhysicsBody[], dt: number) {
+  public resolveCrowdSeparation(
+    bodies: PhysicsBody[],
+    dt: number,
+    worldMinX = -Infinity,
+    worldMaxX = Infinity
+  ) {
     const n = bodies.length;
+    const gain = Math.min(0.45, 5.5 * dt);
     for (let i = 0; i < n; i++) {
       const a = bodies[i];
       for (let j = i + 1; j < n; j++) {
@@ -221,12 +227,12 @@ export class PhysicsWorld {
           const nz = dist > 0.01 ? (b.z - a.z) / dist : (j % 2 === 0 ? 0.6 : -0.6);
           const overlap = minDist - dist;
           const totalMass = a.mass + b.mass;
-          const pushA = (b.mass / totalMass) * overlap * 5.5 * dt;
-          const pushB = (a.mass / totalMass) * overlap * 5.5 * dt;
+          const pushA = (b.mass / totalMass) * overlap * gain;
+          const pushB = (a.mass / totalMass) * overlap * gain;
 
-          a.x -= nx * pushA;
+          a.x = Math.max(worldMinX, Math.min(worldMaxX, a.x - nx * pushA));
           a.z = Math.max(COURTYARD_Z_MIN, Math.min(COURTYARD_Z_MAX, a.z - nz * pushA * 0.85));
-          b.x += nx * pushB;
+          b.x = Math.max(worldMinX, Math.min(worldMaxX, b.x + nx * pushB));
           b.z = Math.max(COURTYARD_Z_MIN, Math.min(COURTYARD_Z_MAX, b.z + nz * pushB * 0.85));
         }
       }

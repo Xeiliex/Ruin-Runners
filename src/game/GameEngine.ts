@@ -1903,7 +1903,7 @@ export class GameEngine {
       });
     }
     if (bodies.length >= 2) {
-      this.physics.resolveCrowdSeparation(bodies, dt);
+      this.physics.resolveCrowdSeparation(bodies, dt, 48, this.worldLength - 48);
       let idx = 0;
       for (const e of this.enemies) {
         if (e.state === 'dead' || !e.grounded) continue;
