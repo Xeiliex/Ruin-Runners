@@ -49,7 +49,7 @@ const WEATHER_REMARK: Record<HeroId, Record<WeatherKind, string>> = {
     rain: 'Damp air makes igniting clean fire take twice the spark—so I’ll just burn twice as hot.',
     mist: 'Half this valley mist tastes of burnt copper and fen salt. Someone’s been tampering with old resonance veins.',
     breeze: 'A dry breeze feeds a flame nicely. Whenever you’re ready to melt a blockade, say the word.',
-    embers: 'Now *this* sky speaks my language—floating kiln sparks all across the courtyard!',
+    embers: 'Now this sky speaks my language—floating kiln sparks all across the courtyard!',
   },
 };
 

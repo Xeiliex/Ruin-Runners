@@ -903,16 +903,16 @@ export class GameEngine {
 
     if (this.stage.isBossRush) {
       // Boss Rush Mode: 3 consecutive Chapter Bosses + Elite Key-Keeper on the sky-balcony!
-      this.spawnEnemy('bossBrigand', z0 + 360, 0, 0, lvl, 0, true, false);
+      this.spawnEnemy('bossBrigand', z0 + 360, GROUND_Y, 0, lvl, 0, true, false);
       spawnAt(pick(2), xKeySky + 80, -1, { onLedgeY: 228, isElite: true });
 
-      this.spawnEnemy('bossWarden', z1 + 360, 1, 0, lvl + 1, 1, true, false);
+      this.spawnEnemy('bossWarden', z1 + 360, GROUND_Y, 0, lvl + 1, 1, true, false);
       spawnAt(pick(0), z1 + 210, 1, { z: -70 });
 
-      this.spawnEnemy('bossInquisitor', z2 + 360, 2, 0, lvl + 1, 2, true, false);
+      this.spawnEnemy('bossInquisitor', z2 + 360, GROUND_Y, 0, lvl + 1, 2, true, false);
       spawnAt(pick(1), z2 + 210, 2, { z: 75 });
 
-      this.spawnEnemy('bossBrute', len - 280, 3, 0, lvl + 1, 3, true, false);
+      this.spawnEnemy('bossBrute', len - 280, GROUND_Y, 0, lvl + 1, 3, true, false);
       spawnAt(pick(3), len - 520, 3, { z: -70 });
       return;
     }
@@ -4170,7 +4170,8 @@ export class GameEngine {
             continue;
           }
           z.cleared = true;
-          if (z.isBossZone) {
+          const isFinalZone = i === this.zones.length - 1;
+          if (z.isBossZone && (!this.stage.isBossRush || isFinalZone)) {
             const exitKind = this.stage.isFinalApproach ? 'caveMouth' : 'portal';
             this.props.push({
               id: this.nextEntityId++,
