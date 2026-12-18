@@ -1,4 +1,4 @@
-import { FORGE_TIERS, HERO_PROFILES, RESONANCE_SOCKETS, getOutpostLevel } from './data';
+import { FORGE_TIERS, HERO_PROFILES, RESONANCE_SOCKETS, STAGES, getOutpostLevel } from './data';
 import type {
   ArtificialBellId,
   ComputedHeroStats,
@@ -176,52 +176,100 @@ export function createInitialSave(): SaveData {
   };
 }
 
+function normalizeSave(parsed: Partial<SaveData>): SaveData | null {
+  if (
+    !parsed ||
+    (parsed.version !== 3 && parsed.version !== 4) ||
+    !parsed.equipped?.alina ||
+    !parsed.allocatedAttributes?.alina
+  ) {
+    return null;
+  }
+
+  const base = createInitialSave();
+  const rawBells: Partial<Record<ArtificialBellId, number>> =
+    parsed.artificialBells ?? defaultArtificialBells();
+  const mergedBells: Record<ArtificialBellId, number> = {
+    stillchime: rawBells.stillchime ?? 0,
+    sunderToller: rawBells.sunderToller ?? 0,
+    tideknell: rawBells.tideknell ?? 0,
+    hollowChime: rawBells.hollowChime ?? 0,
+    curfewBell: rawBells.curfewBell ?? 0,
+  };
+
+  const bestRanks = parsed.bestRanks ?? {};
+  const clearedStages = Array.from(
+    new Set([...(parsed.clearedStages ?? []), ...Object.keys(bestRanks)])
+  );
+
+  let highestClearedIdx = -1;
+  for (const stage of STAGES) {
+    if (clearedStages.includes(stage.id)) {
+      highestClearedIdx = Math.max(highestClearedIdx, stage.index);
+    }
+  }
+  const unlockedStageIndex = Math.min(
+    STAGES.length - 1,
+    Math.max(0, parsed.unlockedStageIndex ?? 0, highestClearedIdx + 1)
+  );
+
+  const completedFinale = Boolean(
+    parsed.completedFinale ||
+      clearedStages.includes('alderbrook-ridge') ||
+      bestRanks['alderbrook-ridge']
+  );
+
+  const stamps = parsed.outpostStamps ?? 0;
+  const outpost = getOutpostLevel(stamps);
+
+  return {
+    ...base,
+    ...parsed,
+    version: 4,
+    maxRations: Math.max(parsed.maxRations ?? 5, 5 + outpost.maxRationsBonus),
+    materials: {
+      ...base.materials,
+      ...(parsed.materials ?? {}),
+    },
+    permanentBonuses: {
+      ...base.permanentBonuses,
+      ...(parsed.permanentBonuses ?? {}),
+    },
+    allocatedAttributes: {
+      ...base.allocatedAttributes,
+      ...(parsed.allocatedAttributes ?? {}),
+    },
+    weaponTiers: {
+      ...base.weaponTiers,
+      ...(parsed.weaponTiers ?? {}),
+    },
+    equipped: {
+      ...base.equipped,
+      ...(parsed.equipped ?? {}),
+    },
+    artificialBells: mergedBells,
+    equippedBell: parsed.equippedBell ?? 'stillchime',
+    totalBellsShattered: parsed.totalBellsShattered ?? 0,
+    outpostStamps: stamps,
+    completedCommissions: parsed.completedCommissions ?? [],
+    boardRotation: parsed.boardRotation ?? 0,
+    commissionCompletions: parsed.commissionCompletions ?? {},
+    clearedStages,
+    bestRanks,
+    unlockedStageIndex,
+    completedFinale,
+    weaponSockets: {
+      ...base.weaponSockets,
+      ...(parsed.weaponSockets ?? {}),
+    },
+  };
+}
+
 export function loadSave(slot: SaveSlotIndex = getActiveSlot()): SaveData | null {
   try {
     const raw = localStorage.getItem(slotStorageKey(slot));
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<SaveData>;
-    if (
-      !parsed ||
-      (parsed.version !== 3 && parsed.version !== 4) ||
-      !parsed.equipped?.alina ||
-      !parsed.allocatedAttributes?.alina
-    ) {
-      return null;
-    }
-
-    const base = createInitialSave();
-    const rawBells: Partial<Record<ArtificialBellId, number>> =
-      parsed.artificialBells ?? defaultArtificialBells();
-    const mergedBells: Record<ArtificialBellId, number> = {
-      stillchime: rawBells.stillchime ?? 0,
-      sunderToller: rawBells.sunderToller ?? 0,
-      tideknell: rawBells.tideknell ?? 0,
-      hollowChime: rawBells.hollowChime ?? 0,
-      curfewBell: rawBells.curfewBell ?? 0,
-    };
-
-    const stamps = parsed.outpostStamps ?? 0;
-    const outpost = getOutpostLevel(stamps);
-
-    return {
-      ...base,
-      ...parsed,
-      version: 4,
-      maxRations: Math.max(parsed.maxRations ?? 5, 5 + outpost.maxRationsBonus),
-      artificialBells: mergedBells,
-      equippedBell: parsed.equippedBell ?? 'stillchime',
-      totalBellsShattered: parsed.totalBellsShattered ?? 0,
-      outpostStamps: stamps,
-      completedCommissions: parsed.completedCommissions ?? [],
-      boardRotation: parsed.boardRotation ?? 0,
-      commissionCompletions: parsed.commissionCompletions ?? {},
-      clearedStages: parsed.clearedStages ?? Object.keys(parsed.bestRanks ?? {}),
-      weaponSockets: {
-        ...base.weaponSockets,
-        ...(parsed.weaponSockets ?? {}),
-      },
-    };
+    return normalizeSave(JSON.parse(raw) as Partial<SaveData>);
   } catch {
     return null;
   }
@@ -267,39 +315,7 @@ export function exportSaveJson(data: SaveData): string {
 
 export function importSaveJson(raw: string): SaveData | null {
   try {
-    const parsed = JSON.parse(raw) as Partial<SaveData>;
-    if (
-      !parsed ||
-      (parsed.version !== 3 && parsed.version !== 4) ||
-      !parsed.equipped?.alina ||
-      !parsed.allocatedAttributes?.alina
-    ) {
-      return null;
-    }
-    const base = createInitialSave();
-    const rawBells: Partial<Record<ArtificialBellId, number>> =
-      parsed.artificialBells ?? defaultArtificialBells();
-    const stamps = parsed.outpostStamps ?? 0;
-    const outpost = getOutpostLevel(stamps);
-    return {
-      ...base,
-      ...parsed,
-      version: 4,
-      maxRations: Math.max(parsed.maxRations ?? 5, 5 + outpost.maxRationsBonus),
-      artificialBells: {
-        stillchime: rawBells.stillchime ?? 0,
-        sunderToller: rawBells.sunderToller ?? 0,
-        tideknell: rawBells.tideknell ?? 0,
-        hollowChime: rawBells.hollowChime ?? 0,
-        curfewBell: rawBells.curfewBell ?? 0,
-      },
-      boardRotation: parsed.boardRotation ?? 0,
-      commissionCompletions: parsed.commissionCompletions ?? {},
-      weaponSockets: {
-        ...base.weaponSockets,
-        ...(parsed.weaponSockets ?? {}),
-      },
-    };
+    return normalizeSave(JSON.parse(raw) as Partial<SaveData>);
   } catch {
     return null;
   }

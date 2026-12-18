@@ -369,7 +369,8 @@ export function PrologueFinaleModal({
             {continuation && (
               <a
                 href={continuation}
-                className="px-4 py-2.5 text-sm font-semibold bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659] rounded-md"
+                rel="noopener noreferrer"
+                className="px-4 py-2.5 text-sm font-semibold bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659] rounded-md transition-colors whitespace-nowrap"
               >
                 Continue to Tactics Bell
               </a>
@@ -384,7 +385,11 @@ export function PrologueFinaleModal({
             <button
               type="button"
               onClick={onReturnToTown}
-              className="px-6 py-2.5 text-sm font-semibold bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659] rounded-md transition-colors whitespace-nowrap"
+              className={
+                continuation
+                  ? 'px-5 py-2.5 text-sm font-medium bg-[#1f212b] text-[#f5efe6] border border-[#3e4254] hover:border-[#d9a441] rounded-md transition-colors whitespace-nowrap'
+                  : 'px-6 py-2.5 text-sm font-semibold bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659] rounded-md transition-colors whitespace-nowrap'
+              }
             >
               Return to Camp (Keep Looting)
             </button>

@@ -778,7 +778,7 @@ export class GameEngine {
           { triggerX: z0, banner: 'BOSS RUSH I · VANGUARD CAPTAIN', triggered: false, cleared: false, isBossZone: true },
           { triggerX: z1, banner: 'BOSS RUSH II · RELIQUARY WARDEN', triggered: false, cleared: false, isBossZone: true },
           { triggerX: z2, banner: 'BOSS RUSH III · CHOIR INQUISITOR', triggered: false, cleared: false, isBossZone: true },
-          { triggerX: z3, banner: 'GAUNTLET SANCTUM CLEARED?', triggered: false, cleared: false, isBossZone: true },
+          { triggerX: z3, banner: 'BOSS RUSH IV · GAUNTLET SANCTUM', triggered: false, cleared: false, isBossZone: true },
         ]
       : [
           { triggerX: z0, banner: 'OUTER RUIN VANGUARD', triggered: false, cleared: false },

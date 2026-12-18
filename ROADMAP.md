@@ -10,7 +10,7 @@ The current build is ready for beta playtesting. Production readiness depends on
 
 | Priority | Beta work | Acceptance check |
 | --- | --- | --- |
-| 1 | Campaign and crossover | Complete all six Ruins with ordinary combat and no test shortcuts. Check the cave meeting, bonus hero unlocks, existing saves, and the deployed Tactics Bell link. |
+| 1 | Campaign and crossover *(Audited)* | Verified all 6 Ruins' zone/boss/exit chains, cave meeting (`caveMouth` -> `PROLOGUE_FINALE`), bonus hero unlock gating (`playableHeroes`), and `VITE_TACTICS_BELL_URL` crossover handoff (`StageResultModal.tsx`). Unified `loadSave`/`importSaveJson` via `normalizeSave` (`save.ts`) to migrate legacy v3/v4 saves, infer `completedFinale` & `unlockedStageIndex` from clears/ranks, and merge nested hero/material records. Full unassisted human playtest & live hosted Tactics Bell URL check remain for beta sign-off. |
 | 2 | Rooms and interaction | Verify every camp doorway, vault return, and chest reward across different frame rates. Check NPC and enemy collision on stairs, ledges, and narrow approaches. |
 | 3 | A lived-in frontier *(Tuned)* | Vines, lizards, birds, and insects (`AmbientWildlife.ts`) now tune density, palette, wind sway, and shelter behavior by biome (`StageTheme`), weather (`WeatherKind`), and low-end/software WebGL (`isSoftwareGl`). Low-end FPS measurement remains for beta pass. |
 | 4 | Tavern mission variety *(Done)* | Expanded `OUTPOST_COMMISSIONS` to 15 authored requests (Sky-Spire, Boss Gauntlet, Under-Hall Secret Vault, and 3 rotating repeatable Supply Runs A/B/C) with stage unlock gates, persistent `boardRotation`, and `commissionCompletions` save tracking in `TownHub.tsx`. |
