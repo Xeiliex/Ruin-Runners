@@ -2,6 +2,7 @@ import { ARTIFICIAL_BELLS, RARITY_COLORS } from './data';
 import type {
   Afterimage,
   ArtificialBellId,
+  CampNpcKind,
   EnemyEntity,
   EnemyKind,
   FloatingNumber,
@@ -19,57 +20,115 @@ import type {
 class PixelBuffer {
   public w: number;
   public h: number;
+  public unitScale: number;
   private grid: (string | null)[];
 
-  constructor(w: number, h: number) {
+  constructor(w: number, h: number, unitScale = 1) {
     this.w = w;
     this.h = h;
+    this.unitScale = unitScale;
     this.grid = new Array(w * h).fill(null);
   }
 
-  public px(x: number, y: number, color: string | null) {
+  public hiPx(x: number, y: number, color: string | null) {
     const ix = Math.round(x);
     const iy = Math.round(y);
     if (ix < 0 || ix >= this.w || iy < 0 || iy >= this.h) return;
     this.grid[iy * this.w + ix] = color;
   }
 
-  public get(x: number, y: number): string | null {
-    const ix = Math.round(x);
-    const iy = Math.round(y);
-    if (ix < 0 || ix >= this.w || iy < 0 || iy >= this.h) return null;
-    return this.grid[iy * this.w + ix];
-  }
-
-  public rect(x: number, y: number, w: number, h: number, color: string) {
+  public hiRect(x: number, y: number, w: number, h: number, color: string) {
     const x0 = Math.round(x);
     const y0 = Math.round(y);
     const iw = Math.round(w);
     const ih = Math.round(h);
     for (let dy = 0; dy < ih; dy++) {
       for (let dx = 0; dx < iw; dx++) {
-        this.px(x0 + dx, y0 + dy, color);
+        this.hiPx(x0 + dx, y0 + dy, color);
       }
     }
   }
 
+  public hiLine(x0: number, y0: number, x1: number, y1: number, color: string, thick = 1) {
+    let ix0 = Math.round(x0);
+    let iy0 = Math.round(y0);
+    const ix1 = Math.round(x1);
+    const iy1 = Math.round(y1);
+    const dx = Math.abs(ix1 - ix0);
+    const dy = Math.abs(iy1 - iy0);
+    const sx = ix0 < ix1 ? 1 : -1;
+    const sy = iy0 < iy1 ? 1 : -1;
+    let err = dx - dy;
+    const half = Math.floor(thick / 2);
+
+    while (true) {
+      if (thick <= 1) {
+        this.hiPx(ix0, iy0, color);
+      } else {
+        this.hiRect(ix0 - half, iy0 - half, thick, thick, color);
+      }
+      if (ix0 === ix1 && iy0 === iy1) break;
+      const e2 = 2 * err;
+      if (e2 > -dy) {
+        err -= dy;
+        ix0 += sx;
+      }
+      if (e2 < dx) {
+        err += dx;
+        iy0 += sy;
+      }
+    }
+  }
+
+  public px(x: number, y: number, color: string | null) {
+    const s = this.unitScale;
+    if (s <= 1) {
+      this.hiPx(x, y, color);
+      return;
+    }
+    const bx = Math.round(x * s);
+    const by = Math.round(y * s);
+    for (let dy = 0; dy < s; dy++) {
+      for (let dx = 0; dx < s; dx++) {
+        this.hiPx(bx + dx, by + dy, color);
+      }
+    }
+  }
+
+  public get(x: number, y: number): string | null {
+    const ix = Math.round(x * this.unitScale);
+    const iy = Math.round(y * this.unitScale);
+    if (ix < 0 || ix >= this.w || iy < 0 || iy >= this.h) return null;
+    return this.grid[iy * this.w + ix];
+  }
+
+  public rect(x: number, y: number, w: number, h: number, color: string) {
+    const s = this.unitScale;
+    this.hiRect(x * s, y * s, w * s, h * s, color);
+  }
+
   public oval(cx: number, cy: number, rx: number, ry: number, color: string) {
-    const x0 = Math.floor(cx - rx);
-    const x1 = Math.ceil(cx + rx);
-    const y0 = Math.floor(cy - ry);
-    const y1 = Math.ceil(cy + ry);
+    const s = this.unitScale;
+    const scx = cx * s;
+    const scy = cy * s;
+    const srx = Math.max(0.5, rx * s);
+    const sry = Math.max(0.5, ry * s);
+    const x0 = Math.floor(scx - srx);
+    const x1 = Math.ceil(scx + srx);
+    const y0 = Math.floor(scy - sry);
+    const y1 = Math.ceil(scy + sry);
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
-        const nx = (x - cx) / Math.max(0.5, rx);
-        const ny = (y - cy) / Math.max(0.5, ry);
+        const nx = (x - scx) / srx;
+        const ny = (y - scy) / sry;
         if (nx * nx + ny * ny <= 1.0) {
-          this.px(x, y, color);
+          this.hiPx(x, y, color);
         }
       }
     }
   }
 
-  // Lit 3-tone ellipsoid (top-right directional light matching our 3D scene!)
+  // Lit 3-tone ellipsoid with crisp 2x resolution contours & hi-bit ordered dither bands
   public shadedOval(
     cx: number,
     cy: number,
@@ -79,24 +138,30 @@ class PixelBuffer {
     midCol: string,
     hiCol: string
   ) {
-    const x0 = Math.floor(cx - rx);
-    const x1 = Math.ceil(cx + rx);
-    const y0 = Math.floor(cy - ry);
-    const y1 = Math.ceil(cy + ry);
+    const s = this.unitScale;
+    const scx = cx * s;
+    const scy = cy * s;
+    const srx = Math.max(0.5, rx * s);
+    const sry = Math.max(0.5, ry * s);
+    const x0 = Math.floor(scx - srx);
+    const x1 = Math.ceil(scx + srx);
+    const y0 = Math.floor(scy - sry);
+    const y1 = Math.ceil(scy + sry);
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
-        const nx = (x - cx) / Math.max(0.5, rx);
-        const ny = (y - cy) / Math.max(0.5, ry);
+        const nx = (x - scx) / srx;
+        const ny = (y - scy) / sry;
         if (nx * nx + ny * ny <= 1.0) {
           const light = nx * 0.42 - ny * 0.68;
-          const col = light > 0.24 ? hiCol : light < -0.22 ? darkCol : midCol;
-          this.px(x, y, col);
+          const dither = s >= 2 && (x + y) % 2 === 0 ? 0.065 : -0.045;
+          const col = light + dither > 0.24 ? hiCol : light + dither < -0.22 ? darkCol : midCol;
+          this.hiPx(x, y, col);
         }
       }
     }
   }
 
-  // Articulated 3-tone capsule limb/torso segment with directional lighting
+  // Articulated 3-tone capsule limb/torso segment rendered natively at full raster resolution
   public capsule(
     x0: number,
     y0: number,
@@ -107,12 +172,18 @@ class PixelBuffer {
     midCol: string,
     hiCol?: string
   ) {
-    const minX = Math.floor(Math.min(x0, x1) - r - 1);
-    const maxX = Math.ceil(Math.max(x0, x1) + r + 1);
-    const minY = Math.floor(Math.min(y0, y1) - r - 1);
-    const maxY = Math.ceil(Math.max(y0, y1) + r + 1);
-    const dx = x1 - x0;
-    const dy = y1 - y0;
+    const s = this.unitScale;
+    const sx0 = x0 * s;
+    const sy0 = y0 * s;
+    const sx1 = x1 * s;
+    const sy1 = y1 * s;
+    const sr = r * s;
+    const minX = Math.floor(Math.min(sx0, sx1) - sr - 1);
+    const maxX = Math.ceil(Math.max(sx0, sx1) + sr + 1);
+    const minY = Math.floor(Math.min(sy0, sy1) - sr - 1);
+    const maxY = Math.ceil(Math.max(sy0, sy1) + sr + 1);
+    const dx = sx1 - sx0;
+    const dy = sy1 - sy0;
     const lenSq = dx * dx + dy * dy;
     const hi = hiCol || midCol;
 
@@ -120,17 +191,18 @@ class PixelBuffer {
       for (let x = minX; x <= maxX; x++) {
         let t = 0;
         if (lenSq > 0.001) {
-          t = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / lenSq));
+          t = Math.max(0, Math.min(1, ((x - sx0) * dx + (y - sy0) * dy) / lenSq));
         }
-        const px = x0 + t * dx;
-        const py = y0 + t * dy;
+        const px = sx0 + t * dx;
+        const py = sy0 + t * dy;
         const ox = x - px;
         const oy = y - py;
         const dist = Math.hypot(ox, oy);
-        if (dist <= r) {
-          const light = (ox * 0.45 - oy * 0.65) / Math.max(0.8, r);
-          const col = light > 0.25 ? hi : light < -0.2 ? darkCol : midCol;
-          this.px(x, y, col);
+        if (dist <= sr) {
+          const light = (ox * 0.45 - oy * 0.65) / Math.max(0.8, sr);
+          const dither = s >= 2 && (x + y) % 2 === 0 ? 0.06 : -0.04;
+          const col = light + dither > 0.25 ? hi : light + dither < -0.2 ? darkCol : midCol;
+          this.hiPx(x, y, col);
         }
       }
     }
@@ -148,22 +220,30 @@ class PixelBuffer {
     midCol: string,
     hiCol?: string
   ) {
-    const yStart = Math.round(Math.min(topY, botY));
-    const yEnd = Math.round(Math.max(topY, botY));
+    const s = this.unitScale;
+    const stX = topX * s;
+    const stY = topY * s;
+    const stW = topHalfW * s;
+    const sbX = botX * s;
+    const sbY = botY * s;
+    const sbW = botHalfW * s;
+    const yStart = Math.round(Math.min(stY, sbY));
+    const yEnd = Math.round(Math.max(stY, sbY));
     const span = Math.max(1, yEnd - yStart);
     const hi = hiCol || midCol;
     for (let y = yStart; y <= yEnd; y++) {
-      const t = (y - topY) / (botY - topY || 1);
-      const cx = topX + (botX - topX) * t;
-      const hw = topHalfW + (botHalfW - topHalfW) * t;
+      const t = (y - stY) / (sbY - stY || 1);
+      const cx = stX + (sbX - stX) * t;
+      const hw = stW + (sbW - stW) * t;
       const x0 = Math.round(cx - hw);
       const x1 = Math.round(cx + hw);
       for (let x = x0; x <= x1; x++) {
         const nx = (x - cx) / Math.max(1, hw);
         const ny = (y - yStart) / span;
         const light = nx * 0.48 - ny * 0.25;
-        const col = light > 0.24 ? hi : light < -0.25 ? darkCol : midCol;
-        this.px(x, y, col);
+        const dither = s >= 2 && (x + y) % 2 === 0 ? 0.065 : -0.045;
+        const col = light + dither > 0.24 ? hi : light + dither < -0.25 ? darkCol : midCol;
+        this.hiPx(x, y, col);
       }
     }
   }
@@ -177,59 +257,41 @@ class PixelBuffer {
     y3: number,
     color: string
   ) {
-    const minX = Math.floor(Math.min(x1, x2, x3));
-    const maxX = Math.ceil(Math.max(x1, x2, x3));
-    const minY = Math.floor(Math.min(y1, y2, y3));
-    const maxY = Math.ceil(Math.max(y1, y2, y3));
-    const edge = (ax: number, ay: number, bx: number, by: number, px: number, py: number) =>
-      (px - ax) * (by - ay) - (py - ay) * (bx - ax);
+    const s = this.unitScale;
+    const ax = x1 * s;
+    const ay = y1 * s;
+    const bx = x2 * s;
+    const by = y2 * s;
+    const cx = x3 * s;
+    const cy = y3 * s;
+    const minX = Math.floor(Math.min(ax, bx, cx));
+    const maxX = Math.ceil(Math.max(ax, bx, cx));
+    const minY = Math.floor(Math.min(ay, by, cy));
+    const maxY = Math.ceil(Math.max(ay, by, cy));
+    const edge = (px0: number, py0: number, px1: number, py1: number, px: number, py: number) =>
+      (px - px0) * (py1 - py0) - (py - py0) * (px1 - px0);
 
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
-        const w0 = edge(x2, y2, x3, y3, x, y);
-        const w1 = edge(x3, y3, x1, y1, x, y);
-        const w2 = edge(x1, y1, x2, y2, x, y);
+        const w0 = edge(bx, by, cx, cy, x, y);
+        const w1 = edge(cx, cy, ax, ay, x, y);
+        const w2 = edge(ax, ay, bx, by, x, y);
         if ((w0 >= 0 && w1 >= 0 && w2 >= 0) || (w0 <= 0 && w1 <= 0 && w2 <= 0)) {
-          this.px(x, y, color);
+          this.hiPx(x, y, color);
         }
       }
     }
   }
 
   public line(x0: number, y0: number, x1: number, y1: number, color: string, thick = 1) {
-    let ix0 = Math.round(x0);
-    let iy0 = Math.round(y0);
-    const ix1 = Math.round(x1);
-    const iy1 = Math.round(y1);
-    const dx = Math.abs(ix1 - ix0);
-    const dy = Math.abs(iy1 - iy0);
-    const sx = ix0 < ix1 ? 1 : -1;
-    const sy = iy0 < iy1 ? 1 : -1;
-    let err = dx - dy;
-    const half = Math.floor(thick / 2);
-
-    while (true) {
-      if (thick <= 1) {
-        this.px(ix0, iy0, color);
-      } else {
-        this.rect(ix0 - half, iy0 - half, thick, thick, color);
-      }
-      if (ix0 === ix1 && iy0 === iy1) break;
-      const e2 = 2 * err;
-      if (e2 > -dy) {
-        err -= dy;
-        ix0 += sx;
-      }
-      if (e2 < dx) {
-        err += dx;
-        iy0 += sy;
-      }
-    }
+    const s = this.unitScale;
+    const effThick = s >= 2 ? (thick <= 1 ? 1 : Math.round(thick * s * 0.75)) : thick;
+    this.hiLine(x0 * s, y0 * s, x1 * s, y1 * s, color, effThick);
   }
 
   // Composite a sub-part with automatic 1px INTERNAL sel-out dark crease ONLY where overlapping existing pixels!
   public drawLayer(drawFn: (sub: PixelBuffer) => void, selOutColor = '#18110d') {
-    const sub = new PixelBuffer(this.w, this.h);
+    const sub = new PixelBuffer(this.w, this.h, this.unitScale);
     drawFn(sub);
     const dirs = [
       [1, 0],
@@ -332,12 +394,13 @@ export type HeroFrameKey =
   | 'bellCast'
   | 'hurt';
 
-export const HERO_SPRITE_W = 96;
-export const HERO_SPRITE_H = 88;
+export const HERO_SPRITE_W = 192;
+export const HERO_SPRITE_H = 176;
 
 const heroSpriteCache = new Map<string, HTMLCanvasElement>();
 const enemySpriteCache = new Map<string, HTMLCanvasElement>();
 const bellSpriteCache = new Map<string, HTMLCanvasElement>();
+const npcSpriteCache = new Map<string, HTMLCanvasElement>();
 
 // ==================== 32x32 ARTIFICIAL BELL PIXEL ICON BAKER ====================
 export function getBellSpriteCanvas(
@@ -437,18 +500,33 @@ function drawArticulatedSword(
   pb.oval(gripX - ux * 3.8, gripY - uy * 3.8, 1.5, 1.5, '#d99b26');
 
   // Tapered steel blade body strictly along [hilt -> tip]
-  const steps = Math.ceil(len * 1.25);
+  const steps = Math.ceil(len * pb.unitScale * 1.35);
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const curve = curvedSeax ? Math.sin(t * Math.PI) * 1.8 : 0;
     const bx = hiltX + (tipX - hiltX) * t + px * curve;
     const by = hiltY + (tipY - hiltY) * t + py * curve;
     const halfW = (broad ? 2.1 : 1.45) * (1 - t * 0.58);
-    pb.px(bx, by, bladeMid);
-    pb.px(bx + px * halfW * 0.75, by + py * halfW * 0.75, '#475569');
-    pb.px(bx - px * halfW * 0.72, by - py * halfW * 0.72, bladeHi);
-    if (t > 0.48 && t < 0.92 && i % 2 === 0) {
-      pb.px(bx - px * (halfW + 0.25), by - py * (halfW + 0.25), aura);
+    if (pb.unitScale >= 2) {
+      const s = pb.unitScale;
+      const sbx = bx * s;
+      const sby = by * s;
+      const shw = halfW * s;
+      pb.hiPx(sbx, sby, t < 0.72 && broad ? '#536275' : bladeMid);
+      pb.hiPx(sbx + px * shw * 0.55, sby + py * shw * 0.55, '#475569');
+      pb.hiPx(sbx + px * shw * 0.9, sby + py * shw * 0.9, '#2b3440');
+      pb.hiPx(sbx - px * shw * 0.5, sby - py * shw * 0.5, bladeMid);
+      pb.hiPx(sbx - px * shw * 0.92, sby - py * shw * 0.92, bladeHi);
+      if (t > 0.45 && t < 0.92 && i % 3 === 0) {
+        pb.hiPx(sbx - px * (shw + 0.5), sby - py * (shw + 0.5), aura);
+      }
+    } else {
+      pb.px(bx, by, bladeMid);
+      pb.px(bx + px * halfW * 0.75, by + py * halfW * 0.75, '#475569');
+      pb.px(bx - px * halfW * 0.72, by - py * halfW * 0.72, bladeHi);
+      if (t > 0.48 && t < 0.92 && i % 2 === 0) {
+        pb.px(bx - px * (halfW + 0.25), by - py * (halfW + 0.25), aura);
+      }
     }
   }
   pb.px(tipX, tipY, '#e2e8f0');
@@ -465,9 +543,14 @@ function drawArticulatedSword(
     '#c78d28',
     '#eab308'
   );
+  if (pb.unitScale >= 2) {
+    const s = pb.unitScale;
+    pb.hiRect(Math.round((hiltX - px * gw) * s) - 1, Math.round((hiltY - py * gw) * s) - 1, 2, 2, '#f59e0b');
+    pb.hiRect(Math.round((hiltX + px * gw) * s) - 1, Math.round((hiltY + py * gw) * s) - 1, 2, 2, '#f59e0b');
+  }
 }
 
-// Sleek tapered HD-2D 2-bone leg with folded knee cuff & sculpted 3px-tall 3/4 boot (never a chunky brick!)
+// Sleek tapered HD-2D 2-bone leg with folded knee cuff & sculpted 3/4 boot
 function drawArticulatedLeg(
   pb: PixelBuffer,
   hipX: number,
@@ -485,27 +568,45 @@ function drawArticulatedLeg(
 ) {
   const kneeX = Math.round((hipX + footX) * 0.5 + 1.4);
   const kneeY = Math.round((hipY + (footY - 3)) * 0.5);
-  // Thigh
   pb.capsule(hipX, hipY, kneeX, kneeY, thighR, pantDark, pantMid, pantHi);
-  // Tapered calf boot shaft
   const ankleX = Math.round(footX);
   const ankleY = Math.round(footY - 3);
   pb.capsule(kneeX, kneeY + 1, ankleX, ankleY, Math.max(1.4, thighR * 0.76), bootDark, bootMid, bootHi);
-  // Knee boot cuff / plate rim
-  if (cuffColor) {
-    pb.line(kneeX - 2, kneeY + 1, kneeX + 2, kneeY + 1, cuffColor, 1);
+  if (pb.unitScale >= 2) {
+    const s = pb.unitScale;
+    const skx = kneeX * s;
+    const sky = kneeY * s;
+    const sfx = Math.round(footX * s);
+    const sfy = Math.round(footY * s);
+    // Native-resolution knee fold highlight + leather boot cuff
+    pb.hiLine(skx - 3, sky - 1, skx + 3, sky - 1, pantHi, 1);
+    if (cuffColor) {
+      pb.hiLine(skx - 4, sky + 2, skx + 4, sky + 2, cuffColor, 2);
+      pb.hiLine(skx - 4, sky + 4, skx + 4, sky + 4, bootDark, 1);
+    }
+    // Ankle strap & sole-separated tapered boot
+    pb.hiLine(sfx - 3, sfy - 6, sfx + 3, sfy - 6, '#1c120b', 1);
+    pb.hiPx(sfx + 2, sfy - 6, '#d99b26');
+    pb.hiRect(sfx - 4, sfy - 4, 9, 3, bootMid);
+    pb.hiRect(sfx - 2, sfy - 4, 6, 1, bootHi);
+    pb.hiRect(sfx - 4, sfy - 1, 13, 2, '#16100b');
+    pb.hiRect(sfx + 4, sfy - 3, 4, 2, bootDark);
+    pb.hiPx(sfx + 8, sfy - 2, bootMid);
+  } else {
+    if (cuffColor) {
+      pb.line(kneeX - 2, kneeY + 1, kneeX + 2, kneeY + 1, cuffColor, 1);
+    }
+    const fx = Math.round(footX);
+    const fy = Math.round(footY);
+    pb.rect(fx - 2, fy - 2, 5, 2, bootMid);
+    pb.rect(fx - 2, fy - 1, 7, 2, bootDark);
+    pb.rect(fx - 1, fy - 2, 4, 1, bootHi);
+    pb.px(fx + 3, fy - 1, bootMid);
+    pb.px(fx + 4, fy, bootDark);
   }
-  // Sculpted 3px-tall tapered HD-2D foot (crisp heel, instep & 2px tapered toe!)
-  const fx = Math.round(footX);
-  const fy = Math.round(footY);
-  pb.rect(fx - 2, fy - 2, 5, 2, bootMid);
-  pb.rect(fx - 2, fy - 1, 7, 2, bootDark);
-  pb.rect(fx - 1, fy - 2, 4, 1, bootHi);
-  pb.px(fx + 3, fy - 1, bootMid);
-  pb.px(fx + 4, fy, bootDark);
 }
 
-// Hand-tuned 3/4 JRPG Two-Eye Head & Face Renderer (strictly integer coords — zero half-pixel squinting!)
+// Hand-tuned 3/4 JRPG Two-Eye Head & Face Renderer (scales up to expressive hi-bit 20x22 face!)
 function draw3QuarterFace(
   pb: PixelBuffer,
   hx: number,
@@ -519,48 +620,80 @@ function draw3QuarterFace(
 ) {
   const x = Math.round(hx);
   const y = Math.round(hy);
-  // Sculpted 3/4 cranium & tapered jawline (10px wide x 11px tall)
   pb.shadedOval(x + 1, y + 5, 4.8, 5.4, skinDark, skinMid, skinHi);
-  // Subtle warm cheek & 3/4 chin definition
+
+  if (pb.unitScale >= 2) {
+    const sx = x * 2;
+    const sy = y * 2;
+    // Detailed 3/4 jawline chin contour, near ear shell & lobe highlight
+    pb.hiRect(sx + 4, sy + 20, 4, 1, skinMid);
+    pb.hiRect(sx + 5, sy + 21, 3, 1, skinDark);
+    pb.hiRect(sx - 7, sy + 11, 2, 3, skinMid);
+    pb.hiPx(sx - 6, sy + 13, skinDark);
+
+    // Subtle rosy cheek warmth
+    pb.hiPx(sx - 1, sy + 14, skinMid);
+    pb.hiPx(sx + 10, sy + 14, skinMid);
+
+    // Expressive Near Eye (2px upper lash, sclera, 2x3 iris + dark pupil + specular catchlight)
+    pb.hiLine(sx - 1, sy + 9, sx + 3, sy + 9, '#140d0a', 1);
+    pb.hiRect(sx - 1, sy + 10, 4, 2, '#ddd6c7');
+    pb.hiRect(sx + 1, sy + 10, 2, 3, irisColor);
+    pb.hiPx(sx + 1, sy + 11, '#140d0a');
+    pb.hiPx(sx, sy + 10, '#f3ede2');
+
+    // Expressive Far 3/4 Eye (cleanly separated across lit nose-bridge!)
+    pb.hiLine(sx + 9, sy + 9, sx + 12, sy + 9, '#140d0a', 1);
+    pb.hiRect(sx + 9, sy + 10, 3, 2, '#ddd6c7');
+    pb.hiRect(sx + 10, sy + 10, 2, 3, irisColor);
+    pb.hiPx(sx + 10, sy + 11, '#140d0a');
+    pb.hiPx(sx + 9, sy + 10, '#f3ede2');
+
+    // Arched expressive brows cleanly separated above upper lashlines
+    pb.hiLine(sx - 2, sy + 6, sx + 3, sy + 6, browColor, 1);
+    pb.hiLine(sx + 8, sy + 6, sx + 13, sy + 6, browColor, 1);
+
+    // Nose ridge highlight, nostril shade & 2-pixel sculpted mouth
+    pb.hiPx(sx + 6, sy + 12, skinHi);
+    pb.hiPx(sx + 7, sy + 14, skinHi);
+    pb.hiPx(sx + 6, sy + 15, skinMid);
+    const mouthCol = lipColor || skinDark;
+    pb.hiLine(sx + 4, sy + 18, sx + 6, sy + 18, mouthCol, 1);
+    pb.hiPx(sx + 5, sy + 19, skinDark);
+    return;
+  }
+
+  // Fallback 1x crisp coordinates
   pb.px(x + 2, y + 10, skinMid);
   pb.px(x + 3, y + 10, skinDark);
-  pb.px(x - 3, y + 6, skinMid); // near ear
+  pb.px(x - 3, y + 6, skinMid);
 
-  // TWO expressive 3/4 JRPG eyes separated by a 3px lit nose-bridge!
-  // Near eye (x, y+5..6)
   pb.px(x, y + 5, '#17100c');
   pb.px(x + 1, y + 5, '#17100c');
   pb.px(x, y + 6, '#241812');
   pb.px(x + 1, y + 6, irisColor);
-  pb.px(x, y + 5, '#dfd6c7'); // soft upper-left catchlight (never harsh pure white)
-  // Far 3/4 eye (x + 5, y+5..6)
+  pb.px(x, y + 5, '#dfd6c7');
   pb.px(x + 5, y + 5, '#17100c');
   pb.px(x + 5, y + 6, irisColor);
 
-  // Expressive brows cleanly 2px above eyes
   pb.line(x - 1, y + 3, x + 2, y + 3, browColor, 1);
   pb.line(x + 4, y + 3, x + 6, y + 3, browColor, 1);
 
-  // Nose bridge highlight & subtle mouth/lip (clean JRPG 3/4 read without a dark nose dot!)
   pb.px(x + 3, y + 6, skinHi);
-  if (lipColor) {
-    pb.px(x + 2, y + 9, lipColor);
-  } else {
-    pb.px(x + 2, y + 9, skinDark);
-  }
+  pb.px(x + 2, y + 9, lipColor || skinDark);
 }
 
-// ==================== 96x88 3/4 HD-2D ARTICULATED HERO SPRITE BAKER ====================
+// ==================== 192x176 (4x PIXEL COUNT) HI-BIT HERO SPRITE BAKER ====================
 export function getHeroSpriteCanvas(
   hero: HeroId,
   frame: HeroFrameKey,
   auraColor = '#d9a441'
 ): HTMLCanvasElement {
-  const key = `v4_${hero}_${frame}_${auraColor}`;
+  const key = `v5_hibit_${hero}_${frame}_${auraColor}`;
   const cached = heroSpriteCache.get(key);
   if (cached) return cached;
 
-  const pb = new PixelBuffer(HERO_SPRITE_W, HERO_SPRITE_H);
+  const pb = new PixelBuffer(HERO_SPRITE_W, HERO_SPRITE_H, 2);
   const cx = 42; // Centered 3/4 spine inside 96px frame
   const baseY = 79; // Ground contact row for front boot (back boot sits at baseY - 2 for 3/4 depth!)
 
@@ -768,7 +901,7 @@ export function getHeroSpriteCanvas(
       s.taperedQuad(cx + lean, hipY - 3, 5.8, cx + lean, hipY + 5, 7.6, tunicDark, tunicMid, tunicHi);
       // Center 3/4 split revealing dark breeches underneath
       s.taperedQuad(cx + 2 + lean, hipY, 1.0, cx + 3 + lean, hipY + 5, 1.8, '#1f1916', '#2b231e', '#2b231e');
-      // Dormant Golden Bell hanging from hip strap (exact match to reference sheet!)
+      // Dormant Golden Bell hanging from hip strap + tunic embroidery & corset stitch detail
       const bx = cx - 3 + lean;
       const by = hipY + 1;
       s.px(bx, by - 1, '#784912');
@@ -776,6 +909,8 @@ export function getHeroSpriteCanvas(
       s.line(bx - 2, by + 4, bx + 2, by + 4, '#eab308', 1);
       s.px(bx, by + 1, '#eab308');
       s.px(bx, by + 5, '#fde047');
+      s.hiLine(bx * 2 - 4, (by + 3) * 2, bx * 2 + 4, (by + 3) * 2, '#92400e', 1);
+      s.hiLine((cx - 4 + lean) * 2, (hipY + 5) * 2, (cx + 5 + lean) * 2, (hipY + 5) * 2, '#c78d28', 1);
     }, '#1a120c');
 
     // Layer 6: Sculpted Leather Adventurer Jacket, Corset Belt & Slate-Navy Hooded Mantle
@@ -816,12 +951,13 @@ export function getHeroSpriteCanvas(
       s.line(cx + 2 + lean, headY + 2, cx + 6 + lean, headY + 4, hairHi, 1);
       s.px(cx + 1 + lean, headY + 1, hairDark); // natural hair part crease
       s.capsule(cx - 4 + lean, headY + 3, cx - 4 + lean, headY + 10, 1.8, hairDark, hairMid, hairHi);
-      // Woven copper braid draping down over near shoulder
+      // Woven copper braid draping down over near shoulder + individual braid link gleams
       const brSway = Math.round(capeWave * 0.25);
       for (let b = 0; b < 5; b++) {
         const bx = cx - 3 + lean + Math.round(b * 0.2 * brSway);
         const by = headY + 11 + b * 2.5;
         s.shadedOval(bx, by, 1.7, 1.4, hairDark, hairMid, hairHi);
+        s.hiPx(Math.round(bx * 2), Math.round(by * 2) - 1, '#e88b5a');
       }
       s.px(cx - 3 + lean, headY + 24, '#eab308');
     }, '#1c110c');
@@ -971,13 +1107,15 @@ export function getHeroSpriteCanvas(
     pb.drawLayer((s) => {
       // Outer hood volume
       s.shadedOval(cx + lean, headY + 6, 6.6, 6.8, cloakDeep, cloakDark, cloakMid);
-      // Dark hood interior framing face
+      // Dark hood interior framing face + stitched hem trim
       s.oval(cx + 2 + lean, headY + 7, 4.9, 5.4, '#131a12');
+      s.hiLine((cx - 2 + lean) * 2, (headY + 2) * 2, (cx - 2 + lean) * 2, (headY + 11) * 2, cloakHi, 1);
       // 3/4 Two-Eye Face inside cowl
       draw3QuarterFace(s, cx + 1 + lean, headY + 2, skinSh, skinMid, skin, '#65a34e', '#291d14');
       // Short rugged ranger beard/stubble strictly along lower jaw & chin
       s.line(cx - 1 + lean, headY + 10, cx + 2 + lean, headY + 12, beard, 2);
       s.line(cx + 2 + lean, headY + 12, cx + 5 + lean, headY + 11, beard, 2);
+      s.hiPx((cx + 1 + lean) * 2, (headY + 11) * 2, '#5e4736');
       // Sweeping pointed hood peak & brow brim casting dramatic shadow
       s.tri(cx - 8 + lean, headY + 4, cx + 6 + lean, headY + 3, cx - 2 + lean, headY - 2, cloakMid);
       s.line(cx - 3 + lean, headY, cx + 6 + lean, headY + 3, cloakHi, 1);
@@ -1122,9 +1260,12 @@ export function getHeroSpriteCanvas(
       s.line(cx - 2 + lean, torsoY + 5, cx + 4 + lean, torsoY + 9, steelDeep, 1);
       s.capsule(cx - 6 + lean, hipY - 2, cx + 6 + lean, hipY - 2, 1.5, '#382214', '#5e3b24', gold);
       s.rect(cx + 1 + lean, hipY - 3, 2, 2, gold);
-      // Layered Tiered Steel Pauldrons
+      // Layered Tiered Steel Pauldrons + Brass Armor Rivets & Tabard Border Stitching
       s.shadedOval(cx - 7 + lean, torsoY + 3, 4.0, 3.4, steelDeep, steelMid, steelHi);
       s.shadedOval(cx + 7 + lean, torsoY + 3, 4.0, 3.4, steelDark, steelHi, steelSpec);
+      s.hiPx((cx - 8 + lean) * 2, (torsoY + 2) * 2, gold);
+      s.hiPx((cx + 8 + lean) * 2, (torsoY + 2) * 2, gold);
+      s.hiPx((cx + 1 + lean) * 2, (hipY - 3) * 2 + 1, '#f59e0b');
     }, '#141a22');
 
     // Layer 5: Reference-Sheet Veteran Head (Open Tanned Forehead & Ear, Swept-Back Silver Hair, 2 Stern Eyes & Trimmed Beard!)
@@ -1342,9 +1483,16 @@ export function getHeroSpriteCanvas(
       s.taperedQuad(cx + 1 + lean, torsoY + 3, 2.3, cx + 1 + lean, hipY - 2, 1.9, '#1c1318', leatherDark, leatherMid);
       s.capsule(cx - 4.5 + lean, hipY - 2, cx + 4.5 + lean, hipY - 2, 1.3, leatherDark, leatherMid, gold);
       s.px(cx + 1 + lean, hipY - 2, gold);
-      // High flared witch collar
+      // Coat filigree brass buttons
+      s.hiPx((cx - 1 + lean) * 2, (torsoY + 5) * 2, gold);
+      s.hiPx((cx - 1 + lean) * 2, (torsoY + 8) * 2, gold);
+      s.hiPx((cx + 3 + lean) * 2, (torsoY + 5) * 2, gold);
+      s.hiPx((cx + 3 + lean) * 2, (torsoY + 8) * 2, gold);
+      // High flared witch collar with silver piping
       s.tri(cx - 7 + lean, torsoY - 2, cx - 2 + lean, torsoY + 3, cx - 5 + lean, torsoY + 4, coatMid);
       s.tri(cx + 7 + lean, torsoY - 2, cx + 2 + lean, torsoY + 3, cx + 5 + lean, torsoY + 4, coatHi);
+      s.hiLine((cx - 7 + lean) * 2, (torsoY - 2) * 2, (cx - 2 + lean) * 2, (torsoY + 3) * 2, '#b97ec4', 1);
+      s.hiLine((cx + 7 + lean) * 2, (torsoY - 2) * 2, (cx + 2 + lean) * 2, (torsoY + 3) * 2, '#b97ec4', 1);
     }, '#130b17');
 
     // Layer 6: 3/4 Pale Porcelain Face, Two Amber-Gold Eyes & Asymmetric Wavy Raven Locks (zero boxy helmet!)
@@ -1529,236 +1677,616 @@ export function getEnemySpriteCanvas(
       }, '#0f151f');
     }
   } else if (kind === 'collegiumAcolyte') {
-    // Sculpted Hooded Collegium Pyromancer with sleeves, sash & spellbook/flame
-    pb.taperedQuad(cx, by - 22 + bob, 5.2, cx, by, 10.5, '#210b19', '#451632', '#6e234e');
-    pb.taperedQuad(cx, by - 36 + bob, 6.2, cx, by - 21 + bob, 4.6, '#2e1023', '#5c1f42', '#8a2e5c');
-    pb.line(cx + 1, by - 35 + bob, cx + 2, by - 2, '#d9a441', 1);
+    // Layered Hooded Collegium Pyromancer with internal sel-out seams & glowing flame orb
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx, by - 22 + bob, 5.4, cx, by, 10.6, '#210b19', '#451632', '#6e234e');
+      s.line(cx - 8, by - 1, cx + 8, by - 1, '#c99432', 1);
+    }, '#14060f');
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx, by - 36 + bob, 6.4, cx, by - 21 + bob, 4.8, '#2e1023', '#5c1f42', '#8a2e5c');
+      s.line(cx + 1, by - 35 + bob, cx + 2, by - 2, '#c99432', 1);
+      s.capsule(cx - 4, by - 20 + bob, cx + 5, by - 20 + bob, 1.3, '#2b1a12', '#523424', '#c99432');
+    }, '#14060f');
 
-    // Pointed wizard cowl & shadowed face
-    pb.shadedOval(cx, by - 42 + bob, 5.5, 5.5, '#210b19', '#451632', '#752754');
-    pb.tri(cx - 6, by - 43 + bob, cx + 5, by - 43 + bob, cx - 3, by - 55 + bob, '#6e234e');
-    pb.oval(cx + 2, by - 42 + bob, 3.2, 3.5, '#12090f');
-    pb.px(cx + 3, by - 42 + bob, '#fbbf24');
+    pb.drawLayer((s) => {
+      // Pointed witch cowl with deep shadow & twin amber eyes
+      s.shadedOval(cx, by - 42 + bob, 5.8, 5.6, '#210b19', '#451632', '#752754');
+      s.tri(cx - 6, by - 43 + bob, cx + 5, by - 43 + bob, cx - 4, by - 57 + bob, '#6e234e');
+      s.oval(cx + 2, by - 42 + bob, 3.6, 3.6, '#0d060a');
+      s.px(cx + 1, by - 42 + bob, windup ? '#ef4444' : '#f59e0b');
+      s.px(cx + 4, by - 42 + bob, windup ? '#ef4444' : '#fbbf24');
+    }, '#14060f');
 
-    // Articulated sleeve & multi-tongue flame orb
-    const orbY = by - 34 + (f % 2 === 0 ? -2 : 1);
-    pb.capsule(cx + 3, by - 33 + bob, cx + 12, orbY + 3, 2.1, '#2e1023', '#5c1f42', '#8a2e5c');
-    const r = windup ? 4.8 : 3.2;
-    pb.oval(cx + 17, orbY, r, r + 1, '#dc2626');
-    pb.tri(cx + 17 - r, orbY, cx + 17 + r, orbY, cx + 17, orbY - r * 2, '#f97316');
-    pb.oval(cx + 17, orbY, r * 0.55, r * 0.55, '#fef08a');
+    pb.drawLayer((s) => {
+      const orbY = by - 34 + (f % 2 === 0 ? -2 : 1);
+      s.capsule(cx + 2, by - 33 + bob, cx + 12, orbY + 3, 2.2, '#2e1023', '#5c1f42', '#8a2e5c');
+      s.oval(cx + 13, orbY + 3, 1.4, 1.3, '#d9a482');
+      const r = windup ? 4.4 : 3.0;
+      s.oval(cx + 18, orbY, r, r + 0.8, '#b91c1c');
+      s.tri(cx + 18 - r, orbY, cx + 18 + r, orbY, cx + 18, orbY - r * 2.1, '#ea580c');
+      s.oval(cx + 18, orbY, r * 0.52, r * 0.52, '#f59e0b');
+      s.px(cx + 18, orbY, '#fde047');
+    }, '#14060f');
   } else if (kind === 'bellCultist') {
-    // IRON CHOIR BELL-RINGER (100% solid hex colors — zero translucent outline bloat!)
-    pb.taperedQuad(cx, by - 22 + bob, 5.4, cx, by, 10.2, '#141820', '#252c38', '#3b4659');
-    pb.taperedQuad(cx, by - 36 + bob, 6.5, cx, by - 21 + bob, 4.8, '#1b202b', '#30394a', '#475569');
-    pb.line(cx + 1, by - 35 + bob, cx + 3, by - 2, '#991b1b', 2);
+    // IRON CHOIR BELL-RINGER (drawLayer sel-out robes, cage-mitre helm & chained censer bell!)
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx, by - 22 + bob, 5.6, cx, by, 10.4, '#141820', '#252c38', '#3b4659');
+      s.line(cx - 8, by - 1, cx + 8, by - 1, '#475569', 1);
+    }, '#0b0e14');
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx, by - 36 + bob, 6.6, cx, by - 21 + bob, 5.0, '#1b202b', '#30394a', '#475569');
+      s.line(cx + 1, by - 35 + bob, cx + 3, by - 2, '#991b1b', 2);
+      s.line(cx + 2, by - 35 + bob, cx + 4, by - 2, '#c99432', 1);
+    }, '#0b0e14');
 
-    // Tall Iron Choir cage-mitre helm
-    pb.taperedQuad(cx, by - 51 + bob, 3.6, cx, by - 38 + bob, 5.0, '#1e293b', '#475569', '#94a3b8');
-    pb.line(cx - 2, by - 48 + bob, cx - 2, by - 40 + bob, '#0f172a', 1);
-    pb.line(cx + 2, by - 48 + bob, cx + 2, by - 40 + bob, '#0f172a', 1);
-    pb.px(cx + 3, by - 44 + bob, '#38bdf8');
+    pb.drawLayer((s) => {
+      // Tall Iron Choir cage-mitre helm with vertical iron bars & twin cyan glints
+      s.taperedQuad(cx, by - 53 + bob, 3.8, cx, by - 38 + bob, 5.4, '#1e293b', '#475569', '#8596ab');
+      s.rect(cx - 2, by - 46 + bob, 6, 3, '#090d14');
+      s.line(cx - 1, by - 50 + bob, cx - 1, by - 40 + bob, '#334155', 1);
+      s.line(cx + 3, by - 50 + bob, cx + 3, by - 40 + bob, '#334155', 1);
+      s.px(cx + 1, by - 45 + bob, '#38bdf8');
+      s.px(cx + 4, by - 45 + bob, '#38bdf8');
+    }, '#0b0e14');
 
-    // Articulated arm swinging resonant Choir Hand-Bell on chain
-    const bx = windup ? cx + 19 : cx + 15;
-    const bellY = windup ? by - 43 : by - 26 + bob;
-    pb.capsule(cx + 4, by - 33 + bob, bx - 3, bellY - 6, 2.0, '#1b202b', '#30394a', '#475569');
-    pb.line(bx - 2, bellY - 6, bx, bellY - 4, '#cbd5e1', 1);
-    pb.taperedQuad(bx, bellY - 4, 2.2, bx, bellY + 4, 5.2, '#784d12', '#d9a441', '#fef08a');
-    pb.px(bx, bellY + 5, '#ffffff');
-    if (windup) {
-      // Crisp solid sonic spark arcs around the bell instead of rgba!
-      pb.line(bx - 7, bellY - 2, bx - 7, bellY + 3, '#38bdf8', 1);
-      pb.line(bx + 7, bellY - 2, bx + 7, bellY + 3, '#38bdf8', 1);
-      pb.px(bx, bellY - 7, '#bae6fd');
-    }
+    pb.drawLayer((s) => {
+      const bx = windup ? cx + 19 : cx + 15;
+      const bellY = windup ? by - 44 : by - 26 + bob;
+      s.capsule(cx + 4, by - 33 + bob, bx - 3, bellY - 6, 2.1, '#1b202b', '#30394a', '#475569');
+      s.line(bx - 2, bellY - 6, bx, bellY - 4, '#94a3b8', 1);
+      s.taperedQuad(bx, bellY - 4, 2.2, bx, bellY + 4, 5.4, '#6e4410', '#c99432', '#eab308');
+      s.line(bx - 5, bellY + 3, bx + 5, bellY + 3, '#784d12', 1);
+      s.px(bx, bellY + 5, '#e2e8f0');
+      if (windup) {
+        s.line(bx - 7, bellY - 2, bx - 7, bellY + 3, '#38bdf8', 1);
+        s.line(bx + 7, bellY - 2, bx + 7, bellY + 3, '#38bdf8', 1);
+        s.px(bx, bellY - 7, '#7dd3fc');
+      }
+    }, '#0b0e14');
   } else if (kind === 'fenLeech') {
+    // Segmented Salt-Fen Chitin Skitterer with articulated legs, dorsal plates & curved ivory pincers
     const crouch = f % 2 === 0 ? 0 : -2;
-    for (let leg = -2; leg <= 2; leg++) {
-      const lx = cx + leg * 6;
-      pb.capsule(lx, by - 12 + crouch, lx + (leg % 2 === 0 ? step : -step), by, 1.3, '#111c17', '#1f362c', '#315445');
-    }
-    pb.shadedOval(cx, by - 14 + crouch, 16, 7.5, '#132920', '#234a3a', '#38735b');
-    for (let sp = -9; sp <= 6; sp += 5) {
-      pb.tri(cx + sp - 2, by - 20 + crouch, cx + sp + 2, by - 20 + crouch, cx + sp - 1, by - 28 + crouch, '#2dd4bf');
-    }
-    pb.px(cx + 12, by - 16 + crouch, '#fef08a');
-    pb.px(cx + 10, by - 14 + crouch, '#ef4444');
-    pb.capsule(cx + 13, by - 13 + crouch, cx + 22, by - 11 + crouch, 1.2, '#94a3b8', '#e2e8f0', '#ffffff');
+    pb.drawLayer((s) => {
+      for (let leg = -2; leg <= 2; leg++) {
+        const lx = cx + leg * 6;
+        const fx = lx + (leg % 2 === 0 ? step : -step);
+        const kneeX = (lx + fx) * 0.5 + 1.5;
+        const kneeY = by - 9 + crouch;
+        s.capsule(lx, by - 12 + crouch, kneeX, kneeY, 1.4, '#111c17', '#1f362c', '#315445');
+        s.capsule(kneeX, kneeY, fx, by, 1.2, '#0d1411', '#1a2e25', '#2a4a3c');
+      }
+    }, '#0b1410');
+    pb.drawLayer((s) => {
+      // Three overlapping dorsal chitin carapace plates
+      s.shadedOval(cx - 8, by - 13 + crouch, 9.5, 6.2, '#10241b', '#1e4234', '#2e634e');
+      s.shadedOval(cx + 1, by - 14 + crouch, 9.5, 7.0, '#132920', '#234a3a', '#38735b');
+      s.shadedOval(cx + 10, by - 14 + crouch, 7.2, 5.8, '#173025', '#295744', '#42856a');
+      // Subtle bioluminescent dorsal spines embedded cleanly in ridge
+      for (let sp = -7; sp <= 7; sp += 5) {
+        s.tri(cx + sp - 2, by - 19 + crouch, cx + sp + 2, by - 19 + crouch, cx + sp - 1, by - 25 + crouch, '#0d9488');
+        s.px(cx + sp - 1, by - 24 + crouch, '#2dd4bf');
+      }
+    }, '#0c1712');
+    pb.drawLayer((s) => {
+      // Dark head shield, twin ruby eyes & curved ivory mandibles
+      s.shadedOval(cx + 14, by - 13 + crouch, 4.5, 4.2, '#0c1410', '#182921', '#264034');
+      s.px(cx + 13, by - 15 + crouch, '#ef4444');
+      s.px(cx + 16, by - 14 + crouch, '#f59e0b');
+      s.capsule(cx + 15, by - 11 + crouch, cx + 22, by - 9 + crouch, 1.3, '#78716c', '#a8a29e', '#d6d3d1');
+      s.capsule(cx + 22, by - 9 + crouch, cx + 24, by - 12 + crouch, 1.0, '#a8a29e', '#d6d3d1', '#e7e5e4');
+    }, '#0b1410');
   } else if (kind === 'wisp' || kind === 'wraith') {
+    // Rich Spectral Cloister Phantom / Hollow Shade (no solid white head blowout!)
     const isShade = kind === 'wraith';
     const floatY = Math.round(Math.sin((f / 4) * Math.PI * 2) * 4) - 8;
-    const outer = isShade ? '#280d38' : '#0d544f';
-    const mid = isShade ? '#6b21a8' : '#14b8a6';
-    const core = isShade ? '#f3e8ff' : '#ccfbf1';
+    const deep = isShade ? '#1c0829' : '#08332f';
+    const outer = isShade ? '#3b1254' : '#0d544f';
+    const mid = isShade ? '#6b21a8' : '#0f766e';
+    const hi = isShade ? '#a855f7' : '#2dd4bf';
+    const eyeCol = windup ? '#ef4444' : isShade ? '#f59e0b' : '#5eead4';
 
-    pb.tri(cx - 10, by - 24 + floatY, cx + 8, by - 24 + floatY, cx - 7 + step, by - 3 + floatY, outer);
-    pb.tri(cx - 3, by - 24 + floatY, cx + 10, by - 24 + floatY, cx + 5 - step, by - 5 + floatY, mid);
-    pb.shadedOval(cx, by - 32 + floatY, isShade ? 11 : 9, isShade ? 13 : 11, outer, mid, core);
-    pb.oval(cx + 2, by - 33 + floatY, 3.8, 4.5, core);
-    pb.rect(cx + 3, by - 34 + floatY, 3, 2, windup ? '#ef4444' : '#fef08a');
+    pb.drawLayer((s) => {
+      // Tattered multi-ribbon floating lower cloak tails
+      s.tri(cx - 10, by - 25 + floatY, cx + 4, by - 25 + floatY, cx - 8 + step, by - 3 + floatY, deep);
+      s.tri(cx - 2, by - 25 + floatY, cx + 10, by - 25 + floatY, cx + 6 - step, by - 5 + floatY, outer);
+      s.tri(cx - 5, by - 24 + floatY, cx + 5, by - 24 + floatY, cx + Math.round(step * 0.4), by - 9 + floatY, mid);
+    }, deep);
+
+    pb.drawLayer((s) => {
+      // Hooded spectral mantle + recessed dark void face with twin piercing eyes
+      s.shadedOval(cx, by - 33 + floatY, isShade ? 10 : 8.5, isShade ? 12 : 10, outer, mid, hi);
+      s.oval(cx + 2, by - 33 + floatY, 4.2, 4.6, '#09070d');
+      s.px(cx + 1, by - 34 + floatY, eyeCol);
+      s.px(cx + 4, by - 34 + floatY, eyeCol);
+      s.px(cx + 4, by - 33 + floatY, '#d8e0e8');
+    }, deep);
+
     if (isShade) {
-      pb.capsule(cx + 6, by - 28 + floatY, cx + 20, by - 23 + floatY, 1.4, outer, mid, core);
-      pb.capsule(cx + 6, by - 23 + floatY, cx + 19, by - 18 + floatY, 1.3, outer, mid, core);
+      pb.drawLayer((s) => {
+        s.capsule(cx + 5, by - 28 + floatY, cx + 19, by - 24 + floatY, 1.5, outer, mid, hi);
+        s.line(cx + 19, by - 24 + floatY, cx + 23, by - 22 + floatY, '#cbd5e1', 1);
+        s.capsule(cx + 5, by - 23 + floatY, cx + 18, by - 18 + floatY, 1.4, outer, mid, hi);
+        s.line(cx + 18, by - 18 + floatY, cx + 22, by - 16 + floatY, '#cbd5e1', 1);
+      }, deep);
     }
   } else if (kind === 'ghoul') {
-    drawArticulatedLeg(pb, cx - 5, by - 16, cx - 6 + step, by, 2.2, '#252b1f', '#3a4231', '#4f5943', '#1d2118', '#313829', '#464f3b');
-    drawArticulatedLeg(pb, cx + 4, by - 16, cx + 5 - step, by, 2.3, '#2f3627', '#464f3b', '#5e6b4f', '#252b1f', '#3a4231', '#525e45');
-    pb.capsule(cx - 6, by - 21 + bob, cx + 6, by - 28 + bob, 6.2, '#2d3626', '#48543d', '#647556');
-    pb.tri(cx - 5, by - 32 + bob, cx - 1, by - 32 + bob, cx - 4, by - 39 + bob, '#cbd5e1');
-    pb.tri(cx + 1, by - 33 + bob, cx + 5, by - 33 + bob, cx + 2, by - 40 + bob, '#cbd5e1');
-    pb.shadedOval(cx + 11, by - 30 + bob, 6.2, 5.2, '#38422f', '#57664a', '#768a65');
-    pb.rect(cx + 13, by - 32 + bob, 3, 2, '#ef4444');
-
-    const clawY = windup ? by - 42 : by - 18 + bob;
-    pb.capsule(cx + 6, by - 26 + bob, cx + 20, clawY, 2.0, '#2d3626', '#48543d', '#647556');
-    pb.line(cx + 20, clawY, cx + 28, clawY + 3, '#ffffff', 2);
-    pb.line(cx + 19, clawY + 3, cx + 26, clawY + 6, '#cbd5e1', 1);
+    // Hunched Cellar Ghoul with articulated limbs, crypt rags & embedded bone spine nodules
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx + 4, by - 16, cx + 5 - step, by - 2, 2.2, '#252b1f', '#3a4231', '#4f5943', '#1d2118', '#313829', '#464f3b');
+    }, '#151912');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx - 5, by - 16, cx - 6 + step, by, 2.3, '#2f3627', '#464f3b', '#5e6b4f', '#252b1f', '#3a4231', '#525e45');
+    }, '#151912');
+    pb.drawLayer((s) => {
+      // Tattered brown loin-rag & hunched muscular spine with shaded bone nodules
+      s.taperedQuad(cx - 2, by - 20 + bob, 5.5, cx - 3, by - 12 + bob, 6.2, '#291f18', '#423328', '#5c4738');
+      s.capsule(cx - 7, by - 21 + bob, cx + 6, by - 29 + bob, 6.0, '#2d3626', '#48543d', '#647556');
+      s.shadedOval(cx - 4, by - 31 + bob, 2.2, 2.5, '#57534e', '#a8a29e', '#d6d3d1');
+      s.shadedOval(cx + 1, by - 33 + bob, 2.2, 2.5, '#57534e', '#a8a29e', '#d6d3d1');
+    }, '#181c14');
+    pb.drawLayer((s) => {
+      // Gaunt ghoul head with red eye & jagged jaw
+      s.shadedOval(cx + 11, by - 30 + bob, 6.0, 5.2, '#38422f', '#57664a', '#768a65');
+      s.rect(cx + 13, by - 32 + bob, 3, 2, '#dc2626');
+      s.px(cx + 14, by - 32 + bob, '#fca5a5');
+      s.line(cx + 10, by - 27 + bob, cx + 15, by - 27 + bob, '#1c1917', 1);
+      s.px(cx + 12, by - 27 + bob, '#d6d3d1');
+      s.px(cx + 14, by - 27 + bob, '#d6d3d1');
+    }, '#181c14');
+    pb.drawLayer((s) => {
+      const clawY = windup ? by - 42 : by - 18 + bob;
+      s.capsule(cx + 6, by - 27 + bob, cx + 19, clawY, 2.1, '#2d3626', '#48543d', '#647556');
+      s.line(cx + 19, clawY, cx + 27, clawY + 3, '#cbd5e1', 2);
+      s.line(cx + 18, clawY + 3, cx + 25, clawY + 6, '#94a3b8', 1);
+    }, '#181c14');
   } else if (kind === 'husk' || kind === 'automaton') {
-    // Articulated Heavy Relic Construct / Bronze Automaton (sculpted plates, joints & weapon arm!)
+    // Heavy Articulated Relic Construct / Bronze Automaton with iron-grated core & beveled hammer
     const isAuto = kind === 'automaton';
     const pDark = isAuto ? '#4a2e10' : '#1e293b';
     const pMid = isAuto ? '#8f5d24' : '#475569';
     const pHi = isAuto ? '#d49548' : '#94a3b8';
-    const core = isAuto ? '#f97316' : '#2dd4bf';
+    const coreDark = isAuto ? '#9a3412' : '#0f766e';
+    const coreHi = isAuto ? '#fb923c' : '#2dd4bf';
 
-    drawArticulatedLeg(pb, cx - 5, by - 19, cx - 6 + step, by, 2.8, pDark, pMid, pHi, '#171717', pDark, pMid);
-    drawArticulatedLeg(pb, cx + 5, by - 19, cx + 6 - step, by, 2.9, pDark, pMid, pHi, pDark, pMid, pHi);
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx + 5, by - 19, cx + 6 - step, by - 2, 2.8, pDark, pMid, pHi, '#171717', pDark, pMid);
+    }, '#120e0b');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx - 5, by - 19, cx - 6 + step, by, 2.9, pDark, pMid, pHi, pDark, pMid, pHi);
+    }, '#120e0b');
 
-    pb.taperedQuad(cx, by - 40 + bob, 10.5, cx, by - 19 + bob, 7.2, pDark, pMid, pHi);
-    pb.shadedOval(cx + 1, by - 30 + bob, 4.2, 4.2, pDark, core, '#ffffff');
-    pb.shadedOval(cx - 10, by - 37 + bob, 4.5, 4.0, pDark, pMid, pHi);
-    pb.shadedOval(cx + 10, by - 37 + bob, 4.5, 4.0, pDark, pMid, pHi);
-    pb.taperedQuad(cx, by - 50 + bob, 4.8, cx, by - 41 + bob, 5.8, pDark, pMid, pHi);
-    pb.rect(cx - 2, by - 46 + bob, 7, 2, core);
+    pb.drawLayer((s) => {
+      // Riveted construct cuirass & recessed iron-grated reactor core
+      s.taperedQuad(cx, by - 40 + bob, 10.6, cx, by - 19 + bob, 7.2, pDark, pMid, pHi);
+      s.shadedOval(cx + 2, by - 30 + bob, 4.4, 4.4, coreDark, coreHi, '#fef08a');
+      s.line(cx, by - 33 + bob, cx, by - 27 + bob, pDark, 1);
+      s.line(cx + 4, by - 33 + bob, cx + 4, by - 27 + bob, pDark, 1);
+      s.shadedOval(cx - 10, by - 37 + bob, 4.6, 4.0, pDark, pMid, pHi);
+      s.shadedOval(cx + 10, by - 37 + bob, 4.6, 4.0, pDark, pMid, pHi);
+    }, '#120e0b');
 
-    if (windup) {
-      pb.capsule(cx + 9, by - 36 + bob, cx + 2, by - 52, 2.4, pDark, pMid, pHi);
-      pb.capsule(cx + 2, by - 52, cx - 4, by - 64, 1.5, '#64748b', '#cbd5e1', '#ffffff');
-      pb.taperedQuad(cx - 4, by - 66, 5.5, cx - 4, by - 59, 4.5, pDark, pMid, pHi);
-    } else {
-      pb.capsule(cx + 9, by - 35 + bob, cx + 16, by - 28 + bob, 2.4, pDark, pMid, pHi);
-      pb.capsule(cx + 14, by - 28 + bob, cx + 30, by - 26 + bob, 1.5, '#64748b', '#cbd5e1', '#ffffff');
-      pb.taperedQuad(cx + 28, by - 33 + bob, 3.8, cx + 28, by - 20 + bob, 3.8, pDark, pMid, pHi);
-    }
+    pb.drawLayer((s) => {
+      // Riveted visor turret head
+      s.taperedQuad(cx, by - 51 + bob, 5.0, cx, by - 41 + bob, 6.0, pDark, pMid, pHi);
+      s.rect(cx - 2, by - 46 + bob, 7, 2, '#0f172a');
+      s.line(cx - 1, by - 46 + bob, cx + 4, by - 46 + bob, coreHi, 1);
+    }, '#120e0b');
+
+    pb.drawLayer((s) => {
+      // Articulated hammer arm + beveled Construct Maul
+      if (windup) {
+        s.capsule(cx + 9, by - 36 + bob, cx + 2, by - 52, 2.5, pDark, pMid, pHi);
+        s.capsule(cx + 2, by - 52, cx - 4, by - 64, 1.4, '#475569', '#8596ab', '#cbd5e1');
+        s.taperedQuad(cx - 4, by - 68, 5.8, cx - 4, by - 59, 4.8, pDark, pMid, pHi);
+        s.line(cx - 9, by - 67, cx + 1, by - 67, coreHi, 1);
+      } else {
+        s.capsule(cx + 9, by - 35 + bob, cx + 16, by - 28 + bob, 2.5, pDark, pMid, pHi);
+        s.capsule(cx + 14, by - 28 + bob, cx + 29, by - 26 + bob, 1.4, '#475569', '#8596ab', '#cbd5e1');
+        s.taperedQuad(cx + 28, by - 34 + bob, 4.2, cx + 28, by - 19 + bob, 4.2, pDark, pMid, pHi);
+        s.line(cx + 31, by - 32 + bob, cx + 31, by - 21 + bob, coreHi, 1);
+      }
+    }, '#120e0b');
   } else if (kind === 'bossHound') {
-    // 100x92 ARTICULATED DIRE MIRE-HOUND BOSS
-    pb.capsule(cx - 18, by - 22, cx - 21 + step * 1.8, by, 3.2, '#1f1511', '#36251e', '#4d352b');
-    pb.capsule(cx - 8, by - 22, cx - 8 - step * 1.8, by, 3.2, '#291c16', '#422e25', '#5c4033');
-    pb.capsule(cx + 12, by - 22, cx + 13 - step * 1.8, by, 3.4, '#291c16', '#422e25', '#5c4033');
-    pb.capsule(cx + 21, by - 22, cx + 23 + step * 1.8, by, 3.5, '#36251e', '#523a2e', '#705040');
+    // 100x92 ARTICULATED DIRE MIRE-HOUND BOSS (neat anchored fangs inside open jaw + shaded spine plates!)
+    pb.drawLayer((s) => {
+      s.capsule(cx - 18, by - 22, cx - 21 + step * 1.8, by - 2, 3.2, '#1f1511', '#36251e', '#4d352b');
+      s.capsule(cx + 12, by - 22, cx + 13 - step * 1.8, by - 2, 3.4, '#291c16', '#422e25', '#5c4033');
+    }, '#140c09');
 
-    // Whip-like barbed tail
-    pb.capsule(cx - 24, by - 34 + bob, cx - 38, by - 44 + bob, 2.2, '#1f1511', '#3b2921', '#593e32');
-    // Muscular chest & haunches
-    pb.shadedOval(cx - 8, by - 31 + bob, 16, 12, '#261b15', '#422f26', '#5e4437');
-    pb.shadedOval(cx + 10, by - 34 + bob, 17, 14, '#2e2019', '#4d372c', '#6e5040');
-    for (let sp = -18; sp <= 12; sp += 7) {
-      pb.tri(cx + sp, by - 45 + bob, cx + sp + 6, by - 45 + bob, cx + sp + 2, by - 57 + bob, '#cbd5e1');
-    }
-    // Snarling armored wolf skull & jaws
-    pb.shadedOval(cx + 25, by - 42 + bob, 12, 10, '#2e2019', '#523b2f', '#735343');
-    pb.capsule(cx + 28, by - 40 + bob, cx + 40, by - 38 + bob, 4.8, '#261b15', '#453127', '#634739');
-    pb.tri(cx + 20, by - 50 + bob, cx + 26, by - 50 + bob, cx + 22, by - 60 + bob, '#453127');
-    pb.rect(cx + 28, by - 45 + bob, 4, 3, '#ef4444');
-    pb.px(cx + 29, by - 45 + bob, '#fef08a');
-    for (let fx = 30; fx <= 40; fx += 3) {
-      pb.tri(cx + fx, by - 34 + bob, cx + fx + 2, by - 34 + bob, cx + fx + 1, by - 28 + bob, '#ffffff');
-    }
+    pb.drawLayer((s) => {
+      // Barbed wolf tail, muscular haunch & shoulder mane with embedded jagged dorsal plates
+      s.capsule(cx - 24, by - 34 + bob, cx - 39, by - 45 + bob, 2.3, '#1f1511', '#3b2921', '#593e32');
+      s.tri(cx - 40, by - 47 + bob, cx - 36, by - 42 + bob, cx - 44, by - 49 + bob, '#78716c');
+      s.shadedOval(cx - 8, by - 31 + bob, 16, 12, '#261b15', '#422f26', '#5e4437');
+      s.shadedOval(cx + 10, by - 34 + bob, 17, 14, '#2e2019', '#4d372c', '#6e5040');
+      for (let sp = -18; sp <= 10; sp += 7) {
+        s.tri(cx + sp, by - 44 + bob, cx + sp + 6, by - 44 + bob, cx + sp + 2, by - 55 + bob, '#6b655e');
+        s.line(cx + sp + 2, by - 54 + bob, cx + sp + 5, by - 44 + bob, '#a8a29e', 1);
+      }
+    }, '#140c09');
+
+    pb.drawLayer((s) => {
+      s.capsule(cx - 8, by - 22, cx - 8 - step * 1.8, by, 3.3, '#291c16', '#422e25', '#5c4033');
+      s.capsule(cx + 21, by - 22, cx + 23 + step * 1.8, by, 3.6, '#36251e', '#523a2e', '#705040');
+    }, '#140c09');
+
+    pb.drawLayer((s) => {
+      // Snarling Iron-Clad Wolf Skull & Anchored Jaw with Ivory Fangs Inside Mouth!
+      s.shadedOval(cx + 24, by - 42 + bob, 12, 10, '#2e2019', '#523b2f', '#735343');
+      // Dark open maw interior
+      s.rect(cx + 27, by - 39 + bob, 15, 7, '#14090b');
+      // Upper snout & armored nose bridge
+      s.capsule(cx + 27, by - 42 + bob, cx + 41, by - 40 + bob, 3.8, '#261b15', '#453127', '#735343');
+      // Lower hinged jaw cleanly framing mouth below teeth
+      s.capsule(cx + 26, by - 32 + bob, cx + 39, by - 31 + bob, 2.5, '#1f1511', '#3b2921', '#593e32');
+      // Two crisp upper fangs + two lower fangs strictly INSIDE the dark maw!
+      for (const fx of [31, 37]) {
+        s.tri(cx + fx, by - 38 + bob, cx + fx + 3, by - 38 + bob, cx + fx + 1, by - 34 + bob, '#e2d7c3');
+        s.tri(cx + fx + 1, by - 33 + bob, cx + fx + 3, by - 33 + bob, cx + fx + 2, by - 36 + bob, '#d6cbb8');
+      }
+      s.tri(cx + 19, by - 50 + bob, cx + 26, by - 50 + bob, cx + 22, by - 61 + bob, '#453127');
+      s.rect(cx + 28, by - 45 + bob, 4, 3, '#dc2626');
+      s.px(cx + 29, by - 45 + bob, '#fbbf24');
+    }, '#140c09');
   } else if (kind === 'bossInquisitor') {
-    // 100x92 ARTICULATED BOSS: INQUISITOR MORVAIN (IRON CHOIR)
-    pb.taperedQuad(cx - 4, by - 60 + bob, 8, cx - 20, by - 3, 18, '#140c14', '#380e1a', '#6e172b');
-    drawArticulatedLeg(pb, cx - 7, by - 26, cx - 9 + step * 1.4, by, 3.4, '#0f172a', '#1e293b', '#475569', '#090d16', '#1e293b', '#475569');
-    drawArticulatedLeg(pb, cx + 7, by - 26, cx + 9 - step * 1.4, by, 3.5, '#1e293b', '#334155', '#64748b', '#0f172a', '#334155', '#64748b', '#d9a441');
+    // 100x92 ARTICULATED BOSS: INQUISITOR MORVAIN (IRON CHOIR) — Choir Great-Censer Flail!
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx - 4, by - 60 + bob, 8, cx - 22, by - 3, 18, '#140c14', '#380e1a', '#6e172b');
+    }, '#0e070e');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx + 7, by - 26, cx + 9 - step * 1.4, by - 2, 3.4, '#0f172a', '#1e293b', '#475569', '#090d16', '#1e293b', '#475569', '#c99432');
+    }, '#0b0e14');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx - 7, by - 26, cx - 9 + step * 1.4, by, 3.5, '#1e293b', '#334155', '#64748b', '#0f172a', '#334155', '#64748b', '#c99432');
+    }, '#0b0e14');
 
-    pb.taperedQuad(cx, by - 60 + bob, 14, cx, by - 26 + bob, 9.5, '#141a24', '#283242', '#475569');
-    for (let ry = 34; ry <= 54; ry += 5) {
-      pb.line(cx - 8, by - ry + bob, cx + 8, by - ry + bob, '#d9a441', 1);
-    }
-    pb.shadedOval(cx + 1, by - 45 + bob, 5, 5, '#581c87', '#c084fc', '#ffffff');
-    pb.shadedOval(cx - 13, by - 56 + bob, 5.5, 4.8, '#141a24', '#334155', '#64748b');
-    pb.shadedOval(cx + 13, by - 56 + bob, 5.5, 4.8, '#1e293b', '#475569', '#94a3b8');
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx, by - 60 + bob, 14, cx, by - 26 + bob, 9.5, '#141a24', '#283242', '#475569');
+      for (let ry = 34; ry <= 54; ry += 5) {
+        s.line(cx - 8, by - ry + bob, cx + 8, by - ry + bob, '#c99432', 1);
+      }
+      s.shadedOval(cx + 1, by - 45 + bob, 5, 5, '#4c1d95', '#a855f7', '#e879f9');
+      s.shadedOval(cx - 13, by - 56 + bob, 5.5, 4.8, '#141a24', '#334155', '#64748b');
+      s.shadedOval(cx + 13, by - 56 + bob, 5.5, 4.8, '#1e293b', '#475569', '#94a3b8');
+    }, '#0b0e14');
 
-    pb.taperedQuad(cx, by - 75 + bob, 6.2, cx, by - 61 + bob, 7.8, '#1e293b', '#334155', '#64748b');
-    pb.tri(cx - 7, by - 75 + bob, cx + 7, by - 75 + bob, cx, by - 86 + bob, '#d9a441');
-    pb.rect(cx - 2, by - 68 + bob, 9, 3, '#090d16');
-    pb.px(cx + 4, by - 67 + bob, '#e879f9');
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx, by - 76 + bob, 6.2, cx, by - 61 + bob, 7.8, '#1e293b', '#334155', '#64748b');
+      s.tri(cx - 7, by - 76 + bob, cx + 7, by - 76 + bob, cx, by - 88 + bob, '#c99432');
+      s.rect(cx - 2, by - 69 + bob, 9, 3, '#090d16');
+      s.px(cx + 1, by - 68 + bob, '#e879f9');
+      s.px(cx + 5, by - 68 + bob, '#e879f9');
+    }, '#0b0e14');
 
-    if (windup) {
-      pb.capsule(cx + 11, by - 54 + bob, cx + 2, by - 74, 3.0, '#1e293b', '#475569', '#94a3b8');
-      pb.capsule(cx + 2, by - 74, cx - 4, by - 86, 1.8, '#64748b', '#cbd5e1', '#ffffff');
-      pb.shadedOval(cx - 5, by - 84, 6.5, 6.5, '#784d12', '#fbbf24', '#f0abfc');
-    } else {
-      pb.capsule(cx + 11, by - 54 + bob, cx + 22, by - 42 + bob, 3.0, '#1e293b', '#475569', '#94a3b8');
-      pb.capsule(cx + 18, by - 42 + bob, cx + 42, by - 38 + bob, 1.8, '#64748b', '#cbd5e1', '#ffffff');
-      pb.taperedQuad(cx + 40, by - 43 + bob, 2.5, cx + 40, by - 30 + bob, 6.5, '#784d12', '#d9a441', '#fef08a');
-      pb.oval(cx + 40, by - 28 + bob, 3, 3, '#e879f9');
-    }
+    pb.drawLayer((s) => {
+      if (windup) {
+        s.capsule(cx + 11, by - 54 + bob, cx + 2, by - 74, 3.0, '#1e293b', '#475569', '#8596ab');
+        s.capsule(cx + 2, by - 74, cx - 4, by - 86, 1.8, '#475569', '#8596ab', '#cbd5e1');
+        s.shadedOval(cx - 5, by - 84, 6.2, 6.2, '#6e4410', '#d9a441', '#e879f9');
+      } else {
+        s.capsule(cx + 11, by - 54 + bob, cx + 21, by - 42 + bob, 3.0, '#1e293b', '#475569', '#8596ab');
+        s.capsule(cx + 18, by - 42 + bob, cx + 40, by - 38 + bob, 1.7, '#475569', '#8596ab', '#cbd5e1');
+        // Swinging Great-Censer Choir Bell on short chain!
+        s.line(cx + 40, by - 38 + bob, cx + 40, by - 34 + bob, '#cbd5e1', 1);
+        s.taperedQuad(cx + 40, by - 34 + bob, 2.5, cx + 40, by - 22 + bob, 6.5, '#6e4410', '#c99432', '#eab308');
+        s.line(cx + 34, by - 23 + bob, cx + 46, by - 23 + bob, '#92611c', 1);
+        s.oval(cx + 40, by - 20 + bob, 2.5, 2.5, '#c084fc');
+      }
+    }, '#0b0e14');
   } else {
-    // 100x92 ARTICULATED WARLORD / WARDEN / BRUTE / STALKER BOSSES
-    const armorDark =
-      kind === 'bossBrute'
-        ? '#4d2e0e'
-        : kind === 'bossStalker'
-          ? '#141221'
-          : kind === 'bossWarden'
-            ? '#162b2e'
-            : '#3d1212';
-    const armorMid =
-      kind === 'bossBrute'
-        ? '#8f591f'
-        : kind === 'bossStalker'
-          ? '#2b2645'
-          : kind === 'bossWarden'
-            ? '#2d5759'
-            : '#752222';
-    const armorHi =
-      kind === 'bossBrute'
-        ? '#cf8d3c'
-        : kind === 'bossStalker'
-          ? '#4f4678'
-          : kind === 'bossWarden'
-            ? '#569494'
-            : '#ab3838';
-    const trim =
-      kind === 'bossStalker'
-        ? '#f97316'
-        : kind === 'bossWarden'
-          ? '#2dd4bf'
-          : '#fbbf24';
+    // 100x92 BESPOKE WARLORD / WARDEN / BRUTE / STALKER BOSSES (drawLayer sel-out + unique helm & weapon per boss!)
+    const isBrute = kind === 'bossBrute';
+    const isStalker = kind === 'bossStalker';
+    const isWarden = kind === 'bossWarden';
 
-    pb.taperedQuad(cx - 6, by - 58 + bob, 8, cx - 22, by - 4, 16, '#1c0808', '#381010', '#591919');
-    drawArticulatedLeg(pb, cx - 8, by - 26, cx - 10 + step * 1.5, by, 3.6, '#1a1821', '#2d2a38', '#474257', armorDark, armorMid, armorHi);
-    drawArticulatedLeg(pb, cx + 7, by - 26, cx + 9 - step * 1.5, by, 3.8, '#25222e', '#3b374a', '#57526b', armorDark, armorMid, armorHi, trim);
+    const armorDark = isBrute
+      ? '#4d2e0e'
+      : isStalker
+        ? '#141221'
+        : isWarden
+          ? '#162b2e'
+          : '#3d1212';
+    const armorMid = isBrute
+      ? '#8f591f'
+      : isStalker
+        ? '#2b2645'
+        : isWarden
+          ? '#2d5759'
+          : '#752222';
+    const armorHi = isBrute
+      ? '#cf8d3c'
+      : isStalker
+        ? '#4f4678'
+        : isWarden
+          ? '#569494'
+          : '#ab3838';
+    const trim = isStalker ? '#f97316' : isWarden ? '#2dd4bf' : '#d9a441';
 
-    // Sculpted V-Taper Warlord Cuirass & Layered Pauldrons
-    pb.taperedQuad(cx, by - 59 + bob, 15.5, cx, by - 26 + bob, 10.2, armorDark, armorMid, armorHi);
-    pb.shadedOval(cx + 1, by - 44 + bob, 5.5, 5.5, armorDark, trim, '#ffffff');
-    pb.shadedOval(cx - 15, by - 55 + bob, 6.2, 5.2, armorDark, armorMid, armorHi);
-    pb.shadedOval(cx + 15, by - 55 + bob, 6.2, 5.2, armorDark, armorMid, armorHi);
+    // Layer 1: Sweeping Fur-Trimmed / Tattered Boss War-Cloak
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx - 6, by - 58 + bob, 8, cx - 24, by - 4, 17, '#1c0808', '#381010', '#591919');
+      if (kind === 'bossBrigand') {
+        s.shadedOval(cx - 4, by - 58 + bob, 14, 3.2, '#4a3525', '#6e5038', '#8c694d');
+      }
+    }, '#120606');
 
-    // Horned Warlord Greathelm
-    pb.taperedQuad(cx, by - 73 + bob, 6.8, cx, by - 60 + bob, 8.2, '#1e293b', '#475569', '#94a3b8');
-    pb.capsule(cx - 7, by - 71 + bob, cx - 18, by - 82 + bob, 1.8, '#92611c', trim, '#ffffff');
-    pb.capsule(cx + 7, by - 71 + bob, cx + 19, by - 82 + bob, 1.8, '#92611c', trim, '#ffffff');
-    pb.rect(cx + 1, by - 67 + bob, 6, 3, '#fef08a');
+    // Layer 2 & 3: Heavy Articulated Boss Greaves & Sabatons
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx + 7, by - 26, cx + 9 - step * 1.5, by - 2, 3.6, '#1a1821', '#2d2a38', '#474257', armorDark, armorMid, armorHi, trim);
+    }, '#110d14');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx - 8, by - 26, cx - 10 + step * 1.5, by, 3.8, '#25222e', '#3b374a', '#57526b', armorDark, armorMid, armorHi, trim);
+    }, '#110d14');
 
-    // Articulated Arm & Colossal Boss Greatsword / Halberd-Axe
-    if (windup) {
-      pb.capsule(cx + 12, by - 53 + bob, cx + 2, by - 73, 3.2, armorDark, armorMid, armorHi);
-      drawArticulatedSword(pb, cx + 2, by - 73, cx - 10, by - 89, '#cbd5e1', '#ffffff', trim, true);
-      pb.tri(cx - 16, by - 80, cx - 3, by - 78, cx - 10, by - 89, trim);
-    } else {
-      pb.capsule(cx + 12, by - 53 + bob, cx + 22, by - 40 + bob, 3.2, armorDark, armorMid, armorHi);
-      drawArticulatedSword(pb, cx + 22, by - 40 + bob, cx + 47, by - 34 + bob, '#cbd5e1', '#ffffff', trim, true);
-      pb.tri(cx + 34, by - 43 + bob, cx + 34, by - 28 + bob, cx + 48, by - 34 + bob, '#f8fafc');
-      pb.line(cx + 35, by - 42 + bob, cx + 47, by - 34 + bob, trim, 2);
-    }
+    // Layer 4: Unique Chest Cuirass & Layered Pauldrons per Boss
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx, by - 59 + bob, isBrute ? 16.5 : 15, cx, by - 26 + bob, 10.2, armorDark, armorMid, armorHi);
+      if (isBrute) {
+        // Volcanic Furnace Grate Chest
+        s.rect(cx - 5, by - 50 + bob, 12, 11, '#291208');
+        s.oval(cx + 1, by - 44 + bob, 4.5, 4.2, '#ea580c');
+        for (let gx = -3; gx <= 5; gx += 4) {
+          s.line(cx + gx, by - 50 + bob, cx + gx, by - 39 + bob, '#3b2416', 1);
+        }
+      } else {
+        s.shadedOval(cx + 1, by - 44 + bob, 5.2, 5.2, armorDark, trim, '#e2e8f0');
+      }
+      // Tiered Pauldrons
+      s.shadedOval(cx - 14, by - 55 + bob, isBrute ? 7.2 : 6.0, 5.2, armorDark, armorMid, armorHi);
+      s.shadedOval(cx + 14, by - 55 + bob, isBrute ? 7.2 : 6.0, 5.2, armorDark, armorMid, armorHi);
+      if (kind === 'bossBrigand' || isBrute) {
+        s.tri(cx - 17, by - 59 + bob, cx - 12, by - 59 + bob, cx - 16, by - 66 + bob, '#8596ab');
+        s.tri(cx + 12, by - 59 + bob, cx + 17, by - 59 + bob, cx + 16, by - 66 + bob, '#cbd5e1');
+      }
+    }, '#120d10');
+
+    // Layer 5: Distinct Boss Helm Silhouette!
+    pb.drawLayer((s) => {
+      if (isStalker) {
+        // Sleek Hooded Assassin-Knight Visor & Flowing Scarf
+        s.shadedOval(cx, by - 67 + bob, 7.6, 7.2, '#141221', '#2b2645', '#4f4678');
+        s.capsule(cx - 6, by - 60 + bob, cx + 6, by - 60 + bob, 2.2, '#3b1518', '#6e2329', '#96323a');
+        s.rect(cx, by - 68 + bob, 7, 2, '#09070d');
+        s.px(cx + 2, by - 68 + bob, '#f97316');
+        s.px(cx + 5, by - 68 + bob, '#fbbf24');
+      } else if (isWarden) {
+        // Tall Crested Gothic Cloister Sallet Helm + Twin Teal Eyes
+        s.taperedQuad(cx, by - 77 + bob, 5.2, cx, by - 60 + bob, 8.2, '#162b2e', '#2d5759', '#569494');
+        s.tri(cx - 3, by - 76 + bob, cx + 3, by - 76 + bob, cx - 5, by - 87 + bob, '#2dd4bf');
+        s.rect(cx, by - 67 + bob, 7, 2, '#091414');
+        s.px(cx + 2, by - 67 + bob, '#5eead4');
+        s.px(cx + 5, by - 67 + bob, '#5eead4');
+      } else {
+        // Greathelm with Curved Bull Horns (Brigand / Brute)
+        s.taperedQuad(cx, by - 73 + bob, 6.8, cx, by - 60 + bob, 8.2, '#1e293b', '#475569', '#8596ab');
+        // Curved inward bull horns (far stronger silhouette than straight V sticks!)
+        s.capsule(cx - 7, by - 71 + bob, cx - 15, by - 76 + bob, 2.0, '#5c3c12', trim, '#d8e0e8');
+        s.capsule(cx - 15, by - 76 + bob, cx - 13, by - 85 + bob, 1.5, '#784d12', '#d9a441', '#e2e8f0');
+        s.capsule(cx + 7, by - 71 + bob, cx + 16, by - 76 + bob, 2.0, '#5c3c12', trim, '#d8e0e8');
+        s.capsule(cx + 16, by - 76 + bob, cx + 14, by - 85 + bob, 1.5, '#784d12', '#d9a441', '#e2e8f0');
+        s.rect(cx, by - 67 + bob, 7, 3, '#090d14');
+        s.px(cx + 2, by - 66 + bob, '#fbbf24');
+        s.px(cx + 5, by - 66 + bob, '#fbbf24');
+      }
+    }, '#100c14');
+
+    // Layer 6: Unique Bespoke Boss Weapon (Zero Giant White Triangles!)
+    pb.drawLayer((s) => {
+      const shX = cx + 12;
+      const shY = by - 53 + bob;
+      if (isStalker) {
+        // Twin Curved Obsidian Assassin War-Blades (Offhand reverse-grip + Main-hand sweep!)
+        drawArticulatedSword(s, cx - 11, by - 40 + bob, cx - 26, by - 27 + bob, '#475569', '#94a3b8', trim, false, true);
+        if (windup) {
+          s.capsule(shX, shY, cx + 4, by - 72, 3.0, armorDark, armorMid, armorHi);
+          drawArticulatedSword(s, cx + 4, by - 72, cx - 10, by - 88, '#475569', '#cbd5e1', trim, true, true);
+        } else {
+          s.capsule(shX, shY, cx + 22, by - 41 + bob, 3.0, armorDark, armorMid, armorHi);
+          drawArticulatedSword(s, cx + 22, by - 41 + bob, cx + 46, by - 36 + bob, '#475569', '#cbd5e1', trim, true, true);
+        }
+      } else if (isWarden) {
+        // Long Steel Abbey Halberd / Glaive (crescent axe head + thrusting pike!)
+        const hx = windup ? cx + 4 : cx + 22;
+        const hy = windup ? by - 72 : by - 42 + bob;
+        const tipX = windup ? cx - 6 : cx + 47;
+        const tipY = windup ? by - 89 : by - 38 + bob;
+        s.capsule(shX, shY, hx, hy, 3.0, armorDark, armorMid, armorHi);
+        s.capsule(hx - 6, hy + 4, tipX, tipY, 1.5, '#3b2416', '#6b4226', '#94a3b8');
+        // Steel axe crescent & pike point
+        s.shadedOval(tipX - 5, tipY + 4, 4.5, 6.0, '#334155', '#8596ab', '#cbd5e1');
+        s.line(tipX - 2, tipY + 9, tipX, tipY + 1, trim, 1);
+      } else if (isBrute) {
+        // Massive Bronze Kiln War-Maul (spiked block smasher with volcanic glow slot!)
+        const hx = windup ? cx + 3 : cx + 22;
+        const hy = windup ? by - 72 : by - 41 + bob;
+        const headX = windup ? cx - 7 : cx + 42;
+        const headY = windup ? by - 84 : by - 38 + bob;
+        s.capsule(shX, shY, hx, hy, 3.2, armorDark, armorMid, armorHi);
+        s.capsule(hx - 4, hy + 2, headX, headY, 1.7, '#3b2416', '#5e3b24', '#8596ab');
+        s.taperedQuad(headX, headY - 9, 6.5, headX, headY + 9, 6.5, '#4a2e10', '#8f5d24', '#cf8d3c');
+        s.line(headX + 3, headY - 7, headX + 3, headY + 7, '#f97316', 2);
+      } else {
+        // Boss Brigand: Notched Executioner Broad-Cleaver Sword (proper steel bevel, zero white triangle!)
+        if (windup) {
+          s.capsule(shX, shY, cx + 3, by - 72, 3.2, armorDark, armorMid, armorHi);
+          drawArticulatedSword(s, cx + 3, by - 72, cx - 9, by - 89, '#8596ab', '#cbd5e1', '#d9a441', true);
+          s.line(cx - 5, by - 84, cx - 9, by - 82, '#334155', 2);
+        } else {
+          s.capsule(shX, shY, cx + 22, by - 40 + bob, 3.2, armorDark, armorMid, armorHi);
+          drawArticulatedSword(s, cx + 22, by - 40 + bob, cx + 47, by - 34 + bob, '#8596ab', '#cbd5e1', '#d9a441', true);
+          s.line(cx + 39, by - 38 + bob, cx + 40, by - 34 + bob, '#334155', 2);
+        }
+      }
+    }, '#110d12');
   }
 
   pb.applyOutline('#120d0a');
   const canvas = pb.toCanvas();
   enemySpriteCache.set(key, canvas);
+  return canvas;
+}
+
+// ==================== 80x76 ANIMATED 3/4 CAMP NPC SPRITE BAKER ====================
+export function getNpcSpriteCanvas(kind: CampNpcKind, frameIdx: number): HTMLCanvasElement {
+  const f = frameIdx % 2;
+  const key = `v1_npc_${kind}_${f}`;
+  const cached = npcSpriteCache.get(key);
+  if (cached) return cached;
+
+  const pb = new PixelBuffer(80, 76);
+  const cx = 38;
+  const baseY = 69;
+  const bob = f === 1 ? 1 : 0;
+  const hipY = baseY - 21 + bob;
+  const torsoY = hipY - 15;
+  const headY = torsoY - 13;
+
+  const skinDark = '#a67458';
+  const skinMid = '#ca9779';
+  const skinHi = '#e3b699';
+
+  if (kind === 'smith') {
+    // Bram the Salvage Smith: burly torso, leather apron, rolled sleeves, dark beard, smithing hammer
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx + 3, hipY + 1, cx + 6, baseY - 2, 2.7, '#29221d', '#3d332b', '#52453b', '#1c130d', '#3b2618', '#5c3c27', '#8c623e');
+    }, '#140f0b');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx - 4, hipY + 1, cx - 6, baseY, 2.8, '#362d26', '#4d4036', '#665649', '#241810', '#4a301e', '#70492e', '#b8832c');
+    }, '#140f0b');
+
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx, torsoY + 1, 7.6, cx, hipY - 1, 6.2, '#8c7e68', '#b5a78e', '#d1c4aa');
+      // Heavy oiled leather smith apron down to knees
+      s.taperedQuad(cx, torsoY + 3, 5.2, cx, hipY + 8, 6.8, '#332014', '#573621', '#7d5033');
+      s.capsule(cx - 5, hipY - 1, cx + 5, hipY - 1, 1.4, '#24160d', '#452b19', '#c99432');
+      s.px(cx + 1, hipY - 1, '#eab308');
+    }, '#17100b');
+
+    pb.drawLayer((s) => {
+      s.rect(cx - 2, torsoY - 2, 5, 3, skinMid);
+      draw3QuarterFace(s, cx, headY + 2, skinDark, skinMid, skinHi, '#3b281c', '#261810');
+      s.shadedOval(cx - 1, headY + 1, 5.4, 2.3, '#1f150f', '#38271c', '#573d2c');
+      // Full smith beard & mustache
+      s.line(cx, headY + 10, cx + 5, headY + 10, '#38271c', 1);
+      s.shadedOval(cx + 1, headY + 13, 4.2, 3.2, '#1f150f', '#38271c', '#4f3829');
+    }, '#17100b');
+
+    // Muscular smithing hammer arm (bobs with hammer swing between frames!)
+    pb.drawLayer((s) => {
+      const shX = cx - 6;
+      const shY = torsoY + 4;
+      const handX = cx + 10;
+      const handY = f === 1 ? torsoY + 3 : torsoY + 8;
+      s.capsule(shX, shY, handX - 2, handY, 2.3, skinDark, skinMid, skinHi);
+      s.capsule(handX, handY + 2, handX + 10, handY - 11, 1.4, '#3b2314', '#6b4126', '#8c5835');
+      s.taperedQuad(handX + 10, handY - 15, 3.8, handX + 10, handY - 8, 3.8, '#283240', '#475569', '#94a3b8');
+    }, '#14171f');
+  } else if (kind === 'brasswright') {
+    // Tamsin the Brasswright: indigo-bronze alchemist coat, brass goggles on brow, glowing bell
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx + 2, hipY + 1, cx + 4, baseY - 2, 2.3, '#1a2030', '#2b354f', '#3f4d70', '#171110', '#38261a', '#593e2b');
+    }, '#111520');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx - 3, hipY + 1, cx - 5, baseY, 2.4, '#232c42', '#374463', '#4e608a', '#241812', '#4a3222', '#6e4b34', '#c99432');
+    }, '#111520');
+
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx, hipY - 2, 5.5, cx, hipY + 9, 7.6, '#151c2b', '#26344f', '#3b5178');
+      s.taperedQuad(cx, torsoY + 1, 6.2, cx, hipY - 1, 4.8, '#1e283d', '#344769', '#4c6794');
+      s.capsule(cx - 5, torsoY + 3, cx + 5, hipY - 2, 1.3, '#3d2515', '#6b4227', '#c99432');
+      s.capsule(cx - 5, hipY - 1, cx + 5, hipY - 1, 1.4, '#2b1b11', '#523420', '#d9a441');
+    }, '#101520');
+
+    pb.drawLayer((s) => {
+      s.rect(cx - 1, torsoY - 2, 4, 3, skinMid);
+      draw3QuarterFace(s, cx, headY + 2, skinDark, skinMid, skinHi, '#2563eb', '#3b2416', '#9f4e48');
+      s.shadedOval(cx - 1, headY + 2, 5.6, 2.4, '#3d2112', '#69391e', '#94542f');
+      s.capsule(cx - 4, headY + 3, cx - 4, headY + 10, 1.6, '#3d2112', '#69391e', '#94542f');
+      // Brass-rimmed alchemist goggles pushed onto forehead!
+      s.line(cx - 3, headY + 2, cx + 5, headY + 2, '#92611c', 2);
+      s.oval(cx + 1, headY + 2, 1.5, 1.4, '#38bdf8');
+      s.oval(cx + 4, headY + 2, 1.3, 1.2, '#7dd3fc');
+    }, '#17100c');
+
+    // Holding glowing bronze Artificial Bell in extended hand
+    pb.drawLayer((s) => {
+      const bx = cx + 14;
+      const byBell = f === 1 ? torsoY + 2 : torsoY + 4;
+      s.capsule(cx + 3, torsoY + 4, bx - 3, byBell + 2, 1.9, '#1e283d', '#344769', '#4c6794');
+      s.taperedQuad(bx, byBell - 4, 1.8, bx, byBell + 3, 4.2, '#784d12', '#c99432', '#fbbf24');
+      s.px(bx, byBell + 4, '#38bdf8');
+    }, '#101520');
+  } else if (kind === 'cook') {
+    // Hobb the Camp Cook: jolly russet vest, clean off-white apron, wooden stew ladle
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx + 3, hipY + 1, cx + 5, baseY - 2, 2.6, '#261f1a', '#3d3229', '#524438', '#1c140e', '#38271b', '#543c2a');
+    }, '#17110c');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx - 3, hipY + 1, cx - 5, baseY, 2.7, '#332922', '#4a3c32', '#615043', '#261b12', '#473121', '#694932');
+    }, '#17110c');
+
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx, torsoY + 1, 7.2, cx, hipY - 1, 6.2, '#5c2214', '#8c351e', '#b54a2c');
+      // Crisp parchment apron across belly
+      s.taperedQuad(cx + 1, torsoY + 3, 4.4, cx + 1, hipY + 8, 5.8, '#8c806c', '#b5a891', '#cfc3ad');
+      s.capsule(cx - 5, hipY - 1, cx + 5, hipY - 1, 1.3, '#3b2416', '#5e3b24', '#c99432');
+    }, '#1a110c');
+
+    pb.drawLayer((s) => {
+      s.rect(cx - 1, torsoY - 2, 4, 3, skinMid);
+      draw3QuarterFace(s, cx, headY + 2, skinDark, skinMid, skinHi, '#4d3b2c', '#4a3222', '#a85a4c');
+      // Curly salt-pepper hair & cook headscarf band
+      s.shadedOval(cx - 1, headY + 1.5, 5.4, 2.3, '#473a32', '#6e5c52', '#9c877b');
+      s.line(cx - 4, headY + 3, cx + 5, headY + 3, '#b91c1c', 1);
+    }, '#17100c');
+
+    pb.drawLayer((s) => {
+      const lx = cx + 13;
+      const ly = f === 1 ? torsoY + 3 : torsoY + 6;
+      s.capsule(cx + 3, torsoY + 4, lx - 2, ly + 2, 2.0, '#8c806c', '#b5a891', '#cfc3ad');
+      s.line(lx - 1, ly + 6, lx + 6, ly - 9, '#7c4624', 2);
+      s.shadedOval(lx + 6, ly - 10, 2.8, 2.0, '#4a2914', '#7c4624', '#a86538');
+    }, '#17100c');
+  } else {
+    // Orla the Quartermaster: weathered olive guild coat, crimson sash, Charter Ledger & brass stamp
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx + 2, hipY + 1, cx + 4, baseY - 2, 2.4, '#1e211b', '#30362b', '#434d3c', '#1a130e', '#38271b', '#543c2a');
+    }, '#121410');
+    pb.drawLayer((s) => {
+      drawArticulatedLeg(s, cx - 3, hipY + 1, cx - 5, baseY, 2.5, '#292e24', '#3f4738', '#56614d', '#241a12', '#473121', '#694932', '#c99432');
+    }, '#121410');
+
+    pb.drawLayer((s) => {
+      s.taperedQuad(cx, hipY - 2, 5.6, cx, hipY + 8, 7.2, '#222b1e', '#384732', '#526649');
+      s.taperedQuad(cx, torsoY + 1, 6.4, cx, hipY - 1, 5.0, '#2e3b29', '#495c41', '#69825d');
+      // Crimson Guild Charter sash across shoulder
+      s.capsule(cx - 5, torsoY + 2, cx + 5, hipY - 2, 1.5, '#541010', '#8c1b1b', '#b82828');
+      s.capsule(cx - 5, hipY - 1, cx + 5, hipY - 1, 1.4, '#2b1b11', '#523420', '#c99432');
+    }, '#121710');
+
+    pb.drawLayer((s) => {
+      s.rect(cx - 1, torsoY - 2, 4, 3, skinMid);
+      draw3QuarterFace(s, cx, headY + 2, skinDark, skinMid, skinHi, '#3b593f', '#261b12', '#8c4b47');
+      // Frontier tricorn-style brimmed scout cap / pinned feather
+      s.shadedOval(cx - 1, headY + 1.5, 6.2, 2.3, '#2b1e14', '#4a3524', '#6e5038');
+      s.line(cx - 6, headY + 2, cx + 6, headY + 2, '#24180f', 1);
+      s.tri(cx - 4, headY + 1, cx - 2, headY + 1, cx - 7, headY - 4, '#b82828');
+    }, '#14100c');
+
+    pb.drawLayer((s) => {
+      const lx = cx + 11;
+      const ly = f === 1 ? torsoY + 5 : torsoY + 7;
+      s.capsule(cx + 3, torsoY + 4, lx - 2, ly + 1, 1.9, '#2e3b29', '#495c41', '#69825d');
+      // Open Parchment Charter Ledger & gold wax seal
+      s.rect(lx - 1, ly - 4, 8, 9, '#9c8e73');
+      s.rect(lx, ly - 3, 6, 7, '#cfc2a7');
+      s.px(lx + 4, ly + 2, '#b91c1c');
+    }, '#121710');
+  }
+
+  pb.applyOutline('#120d0a');
+  const canvas = pb.toCanvas();
+  npcSpriteCache.set(key, canvas);
   return canvas;
 }
 
@@ -1792,12 +2320,21 @@ export function resolvePlayerFrameKey(p: PlayerEntity): HeroFrameKey {
   if (p.action === 'ultCast') return 'ultCast';
   if (p.action === 'aoeCast') return 'aoeCast';
   if (p.action === 'bellCast') return 'bellCast';
-  if (p.action === 'skill' || p.action === 'linkEntry') return 'skill';
+  if (
+    p.action === 'skill' ||
+    p.action === 'linkEntry' ||
+    p.action === 'heavyFinisher' ||
+    p.action === 'counterStrike'
+  ) {
+    return 'skill';
+  }
   if (p.action === 'launcher') return 'launcher';
   if (p.action === 'plunge') return 'plunge';
-  if (p.action === 'attack1' || p.action === 'airAttack') return 'attack1';
-  if (p.action === 'attack2') return 'attack2';
-  if (p.action === 'attack3') return 'attack3';
+  if (p.action === 'attack1' || p.action === 'airAttack' || p.action === 'dashAttack') {
+    return 'attack1';
+  }
+  if (p.action === 'attack2' || p.action === 'heavy1') return 'attack2';
+  if (p.action === 'attack3' || p.action === 'heavy2') return 'attack3';
   if (p.action === 'dash') return 'dash';
   if (!p.grounded) return p.vy < 0 ? 'jump' : 'fall';
   if (p.action === 'run') {
@@ -2041,7 +2578,24 @@ export function drawPixelSlashArc(ctx: CanvasRenderingContext2D, arc: SlashArc) 
     ctx.restore();
   };
 
-  if (arc.style === 'cross') {
+  if (arc.style === 'spin') {
+    drawSingleRibbon(-progress * 1.4);
+    ctx.rotate(Math.PI);
+    drawSingleRibbon(-progress * 1.4);
+  } else if (arc.style === 'counter') {
+    drawSingleRibbon(-0.45);
+    drawSingleRibbon(0.45);
+    // Crisp Bell-Step Riposte diamond impact flare at arc origin
+    ctx.globalAlpha = Math.min(1, ratio * 1.4);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(-22 * ratio, 0);
+    ctx.lineTo(0, -10 * ratio);
+    ctx.lineTo(26 * ratio, 0);
+    ctx.lineTo(0, 10 * ratio);
+    ctx.closePath();
+    ctx.fill();
+  } else if (arc.style === 'cross') {
     drawSingleRibbon(-0.35);
     drawSingleRibbon(0.45);
   } else {

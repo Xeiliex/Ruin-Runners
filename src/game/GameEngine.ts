@@ -6,6 +6,7 @@ import {
   RARITY_COLORS,
   generateEquipmentLoot,
 } from './data';
+import { GamepadPoller, loadBindings } from './controls';
 import {
   CAMERA_VIEW_W,
   Hd2dSceneRenderer,
@@ -35,8 +36,10 @@ import type {
   MaterialId,
   Particle,
   PlatformRect,
+  PlayerAction,
   PlayerEntity,
   ProjectileEntity,
+  RunDifficulty,
   SalvageOrb,
   SaveData,
   SlashArc,
@@ -95,10 +98,27 @@ export class GameEngine {
   private shakeTimer = 0;
   private shakeMag = 0;
   private hudEmitTimer = 0;
+  private stepSnowTimer = 0;
+  private enemySnowTimer = 0;
 
   private keys = new Set<string>();
+  private gamepad = new GamepadPoller();
+  private gpMoveX = 0;
+  private gpMoveZ = 0;
+  private gpJumpHeld = false;
   private jumpBuffer = 0;
   private attackBuffer = 0;
+  private heavyBuffer = 0;
+  private heavyIsAerialSpike = false;
+
+  // Bell-Step Perfect Dodge, Counter-Riposte & Style Rank System
+  private perfectDodgeWindow = 0;
+  private counterReadyTimer = 0;
+  private perfectDodgeFlash: { timer: number; duration: number } | null = null;
+  private styleScore = 0;
+  private recentMoveKeys: string[] = [];
+  private lastMoveName: string | null = null;
+  private lastMoveTimer = 0;
 
   // 3D Raycast Mouse Aiming State (gameplay plane + courtyard floor X/Z)
   private lastClientX = 640;
@@ -108,6 +128,14 @@ export class GameEngine {
   private mouseFloorX = 480;
   private mouseFloorZ = 0;
   private mouseAimActive = false;
+
+  // Dynamic Camera Zoom-Punch & Adaptive Audio Mode
+  private camPunch = 0;
+  private camPunchTarget = 0;
+  private camPunchTimer = 0;
+  private camPunchFocusX = 480;
+  private camPunchFocusZ = 0;
+  private currentMusicMode: 'explore' | 'combat' | 'boss' = 'explore';
 
   private heroStats: Record<HeroId, ComputedHeroStats>;
   private heroHp: Record<HeroId, number>;
@@ -176,6 +204,10 @@ export class GameEngine {
   private materialsFound: Partial<Record<MaterialId, number>> = {};
   private lootDrops: EquipmentItem[] = [];
   private relicRecovered: string | null = null;
+  private difficulty: RunDifficulty = 'normal';
+  private keysHeld = 0;
+  private secretsFound = 0;
+  private totalSecrets = 1;
 
   private zoneBanner: string | null = null;
   private zoneBannerTimer = 0;
@@ -188,10 +220,12 @@ export class GameEngine {
     mountEl: HTMLElement,
     stage: StageConfig,
     save: SaveData,
-    callbacks: EngineCallbacks
+    callbacks: EngineCallbacks,
+    difficulty: RunDifficulty = 'normal'
   ) {
     this.mountEl = mountEl;
     this.stage = stage;
+    this.difficulty = difficulty;
     this.worldLength = Math.round(stage.length * 1.24);
     this.save = save;
     this.callbacks = callbacks;
@@ -242,6 +276,7 @@ export class GameEngine {
       actionTimer: 0,
       actionDuration: 0,
       comboStep: 0,
+      airComboStep: 0,
       comboWindow: 0,
       invulnTimer: 0.4,
       dashCooldown: 0,
@@ -290,6 +325,8 @@ export class GameEngine {
   }
 
   public start() {
+    this.currentMusicMode = 'explore';
+    sound.setMusicMode('explore');
     this.lastTime = performance.now();
     const tick = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
@@ -320,6 +357,7 @@ export class GameEngine {
   public triggerAction(
     action:
       | 'attack'
+      | 'heavy'
       | 'skill'
       | 'aoe'
       | 'ult'
@@ -332,6 +370,7 @@ export class GameEngine {
   ) {
     if (this.paused || this.ended) return;
     if (action === 'attack') this.attackBuffer = 0.18;
+    else if (action === 'heavy') this.heavyBuffer = 0.2;
     else if (action === 'skill') this.trySkill();
     else if (action === 'aoe') this.tryCustomAoe();
     else if (action === 'ult') this.tryUltimate();
@@ -388,7 +427,11 @@ export class GameEngine {
       ) {
         this.player.facing = this.mouseWorldX >= this.player.x ? 1 : -1;
       }
-      this.attackBuffer = 0.18;
+      if (e.shiftKey) {
+        this.heavyBuffer = 0.2;
+      } else {
+        this.attackBuffer = 0.18;
+      }
     } else if (e.button === 1) {
       e.preventDefault();
       this.tryCustomAoe();
@@ -433,28 +476,38 @@ export class GameEngine {
 
     if (this.paused || this.ended) return;
 
+    const bind = loadBindings();
     if (!this.keys.has(code)) {
-      if (code === 'Space') {
+      if (code === bind.jump || code === 'Space') {
         this.jumpBuffer = 0.16;
       }
-      if (code === 'KeyJ' || code === 'KeyZ') {
+      if (code === bind.attack || code === 'KeyJ' || code === 'KeyZ') {
         this.attackBuffer = 0.18;
       }
-      if (code === 'KeyK' || code === 'KeyX') this.trySkill();
-      if (code === 'KeyU') this.tryCustomAoe();
-      if (code === 'KeyV' || code === 'KeyO') this.tryUltimate();
-      if (code === 'KeyR') this.tryRingArtificialBell();
-      if (code === 'KeyB') this.cycleEquippedBell();
-      if (code === 'KeyL' || code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyC') {
+      if (code === bind.heavy || code === 'KeyM' || code === 'KeyG') {
+        this.heavyBuffer = 0.2;
+      }
+      if (code === bind.skill || code === 'KeyK' || code === 'KeyX') this.trySkill();
+      if (code === bind.aoe || code === 'KeyU') this.tryCustomAoe();
+      if (code === bind.ult || code === 'KeyV' || code === 'KeyO') this.tryUltimate();
+      if (code === bind.bell || code === 'KeyR') this.tryRingArtificialBell();
+      if (code === bind.cycleBell || code === 'KeyB') this.cycleEquippedBell();
+      if (
+        code === bind.dash ||
+        code === 'KeyL' ||
+        code === 'ShiftLeft' ||
+        code === 'ShiftRight' ||
+        code === 'KeyC'
+      ) {
         this.tryDash();
       }
-      if (code === 'KeyQ') this.tryCycleLinkSwap();
+      if (code === bind.linkSwap || code === 'KeyQ') this.tryCycleLinkSwap();
       if (code === 'Digit1') this.tryLinkSwap('alina');
       if (code === 'Digit2') this.tryLinkSwap('sareth');
       if (code === 'Digit3') this.tryLinkSwap('garren');
       if (code === 'Digit4') this.tryLinkSwap('vespera');
-      if (code === 'KeyE' || code === 'KeyH') this.tryUseRation();
-      if (code === 'KeyF' || code === 'Enter') {
+      if (code === bind.heal || code === 'KeyE' || code === 'KeyH') this.tryUseRation();
+      if (code === bind.interact || code === 'KeyF' || code === 'Enter') {
         e.preventDefault();
         this.tryInteract();
       }
@@ -489,14 +542,52 @@ export class GameEngine {
   }
 
   private getMoveWish(): { wishX: number; wishZ: number } {
-    const moveLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
-    const moveRight = this.keys.has('KeyD') || this.keys.has('ArrowRight');
-    const moveIn = this.keys.has('KeyW') || this.keys.has('ArrowUp');
-    const moveOut = this.keys.has('KeyS') || this.keys.has('ArrowDown');
+    const bind = loadBindings();
+    const moveLeft = this.keys.has(bind.moveLeft) || this.keys.has('KeyA') || this.keys.has('ArrowLeft');
+    const moveRight = this.keys.has(bind.moveRight) || this.keys.has('KeyD') || this.keys.has('ArrowRight');
+    const moveIn = this.keys.has(bind.moveUp) || this.keys.has('KeyW') || this.keys.has('ArrowUp');
+    const moveOut = this.keys.has(bind.moveDown) || this.keys.has('KeyS') || this.keys.has('ArrowDown');
+    const kx = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
+    const kz = (moveOut ? 1 : 0) - (moveIn ? 1 : 0);
     return {
-      wishX: (moveRight ? 1 : 0) - (moveLeft ? 1 : 0),
-      wishZ: (moveOut ? 1 : 0) - (moveIn ? 1 : 0),
+      wishX: Math.abs(this.gpMoveX) > Math.abs(kx) ? this.gpMoveX : kx,
+      wishZ: Math.abs(this.gpMoveZ) > Math.abs(kz) ? this.gpMoveZ : kz,
     };
+  }
+
+  private pollGamepadInputs() {
+    const gp = this.gamepad.poll();
+    this.gpMoveX = gp.moveX;
+    this.gpMoveZ = gp.moveZ;
+    this.gpJumpHeld = gp.jumpHeld;
+
+    if (gp.justPressed.has('pause')) {
+      this.callbacks.onPauseToggle();
+      return;
+    }
+    if (this.paused || this.ended || !gp.connected) return;
+
+    // Right-stick twin-stick aiming for ranged heroes & AOEs
+    if (Math.hypot(gp.aimX, gp.aimY) > 0.25) {
+      this.mouseWorldX = this.player.x + gp.aimX * 260;
+      this.mouseWorldY = this.player.y - 48 + gp.aimY * 220;
+      this.mouseFloorX = this.player.x + gp.aimX * 240;
+      this.mouseFloorZ = Math.max(COURTYARD_Z_MIN, Math.min(COURTYARD_Z_MAX, this.player.z + gp.aimY * 140));
+      this.mouseAimActive = true;
+    }
+
+    if (gp.justPressed.has('jump')) this.jumpBuffer = 0.16;
+    if (gp.justPressed.has('interact')) this.tryInteract();
+    if (gp.justPressed.has('attack')) this.attackBuffer = 0.18;
+    if (gp.justPressed.has('heavy')) this.heavyBuffer = 0.2;
+    if (gp.justPressed.has('skill')) this.trySkill();
+    if (gp.justPressed.has('aoe')) this.tryCustomAoe();
+    if (gp.justPressed.has('ult')) this.tryUltimate();
+    if (gp.justPressed.has('dash')) this.tryDash();
+    if (gp.justPressed.has('bell')) this.tryRingArtificialBell();
+    if (gp.justPressed.has('cycleBell')) this.cycleEquippedBell();
+    if (gp.justPressed.has('linkSwap')) this.tryCycleLinkSwap();
+    if (gp.justPressed.has('heal')) this.tryUseRation();
   }
 
   private getRangedAim(): {
@@ -584,23 +675,90 @@ export class GameEngine {
     };
   }
 
-  private addUltCharge(amount: number) {
-    this.ultCharge = Math.min(100, this.ultCharge + amount);
+  private getStyleRank(): HudSnapshot['styleRank'] {
+    if (this.styleScore >= 175) return 'SS';
+    if (this.styleScore >= 120) return 'S';
+    if (this.styleScore >= 80) return 'A';
+    if (this.styleScore >= 50) return 'B';
+    if (this.styleScore >= 28) return 'C';
+    if (this.styleScore >= 12 || this.comboCount >= 2) return 'D';
+    return null;
   }
 
-  // ==================== EXPANDED 2.5D MULTI-WAVE RUIN & SKIRMISH BUILDER ====================
+  private recordMoveStyle(moveKey: string, label: string, basePoints: number) {
+    const lastIdx = this.recentMoveKeys.lastIndexOf(moveKey);
+    const freshMult =
+      lastIdx === -1
+        ? 1.35
+        : lastIdx === this.recentMoveKeys.length - 1
+          ? 0.6
+          : 0.9;
+    this.styleScore = Math.min(260, this.styleScore + basePoints * freshMult);
+    this.recentMoveKeys.push(moveKey);
+    if (this.recentMoveKeys.length > 4) this.recentMoveKeys.shift();
+    this.lastMoveName = label;
+    this.lastMoveTimer = 1.65;
+    this.comboTimer = Math.max(this.comboTimer, 3.4);
+  }
+
+  private getComboBranchHint(): string | null {
+    const p = this.player;
+    if (this.counterReadyTimer > 0) return 'BELL-STEP READY [J/M]';
+    if (!p.grounded) {
+      return p.airComboStep > 0 && p.airComboStep < 3 ? 'Air Juggle -> [M] Spike' : 'Air [M] Spike';
+    }
+    if (p.comboWindow <= 0) return null;
+    if (p.comboStep === 1) return 'J->M Guard Break';
+    if (p.comboStep === 2) return 'J->J->M Crowd Branch';
+    if (p.comboStep === 3) return 'J->J->J->M Execution';
+    return null;
+  }
+
+  private addUltCharge(amount: number) {
+    const rank = this.getStyleRank();
+    const styleMult = rank === 'SS' ? 1.3 : rank === 'S' ? 1.2 : rank === 'A' ? 1.1 : 1.0;
+    const diffMult = this.difficulty === 'ascendant' ? 1.25 : this.difficulty === 'veteran' ? 1.1 : 1.0;
+    this.ultCharge = Math.min(100, this.ultCharge + amount * styleMult * diffMult);
+  }
+
+  private getDifficultyMult(): { hp: number; atk: number; reward: number } {
+    if (this.difficulty === 'ascendant') return { hp: 1.65, atk: 1.45, reward: 2.0 };
+    if (this.difficulty === 'veteran') return { hp: 1.35, atk: 1.28, reward: 1.5 };
+    return { hp: 1.0, atk: 1.0, reward: 1.0 };
+  }
+
+  // ==================== EXPANDED 2.5D MULTI-TIER VERTICAL RUIN, SECRETS & BOSS RUSH BUILDER ====================
   private buildStageLayout() {
     const len = this.worldLength;
     const lvl = this.stage.recommendedLevel;
     const theme = this.stage.theme;
 
+    // 3-Tier Vertical Architecture: Ground (584) -> Tier 1 (462) -> Tier 2 (342) -> Tier 3 Sky-Balcony (228)
+    const xTier1A = 430;
+    const xTier2A = 670;
+    const xTier3A = Math.round(len * 0.28);
+    const xMidT1 = Math.round(len * 0.41);
+    const xMidT2 = Math.round(len * 0.49);
+    const xKeySky = Math.round(len * 0.56);
+    const xSanctumT1 = Math.round(len * 0.65);
+    const xVaultT2 = Math.round(len * 0.74);
+    const xVaultSky = Math.round(len * 0.81);
+
     this.platforms = [
-      { x: 450, y: 452, w: 230 },
-      { x: 850, y: 414, w: 230 },
-      { x: Math.round(len * 0.34), y: 448, w: 245 },
-      { x: Math.round(len * 0.49), y: 408, w: 235 },
-      { x: Math.round(len * 0.64), y: 446, w: 240 },
-      { x: Math.round(len * 0.78), y: 418, w: 220 },
+      // Opening Vertical Ascent (leads to hidden high-road ore & cache)
+      { x: xTier1A, y: 462, w: 220 },
+      { x: xTier2A, y: 342, w: 210 },
+      { x: xTier3A, y: 228, w: 230 },
+
+      // Mid-Stage Stacked Catwalks & Key-Keeper Sky Alcove
+      { x: xMidT1, y: 462, w: 230 },
+      { x: xMidT2, y: 342, w: 225 },
+      { x: xKeySky, y: 228, w: 220 },
+
+      // Sanctum Vertical Climb -> Secret Locked Vault Balcony
+      { x: xSanctumT1, y: 462, w: 225 },
+      { x: xVaultT2, y: 342, w: 215 },
+      { x: xVaultSky, y: 228, w: 240 },
     ];
 
     const z0 = Math.round(len * 0.19);
@@ -608,32 +766,39 @@ export class GameEngine {
     const z2 = Math.round(len * 0.63);
     const z3 = Math.round(len - CAMERA_VIEW_W * 0.85);
 
-    this.zones = [
-      { triggerX: z0, banner: 'OUTER RUIN VANGUARD', triggered: false, cleared: false },
-      {
-        triggerX: z1,
-        banner: 'COURTYARD AMBUSH',
-        triggered: false,
-        hasWave2: true,
-        wave2Spawned: false,
-        cleared: false,
-      },
-      {
-        triggerX: z2,
-        banner: 'SANCTUM ELITE GUARD',
-        triggered: false,
-        hasWave2: Boolean(this.stage.isContract || lvl >= 2),
-        wave2Spawned: false,
-        cleared: false,
-      },
-      {
-        triggerX: z3,
-        banner: `${this.stage.bossName.toUpperCase()}`,
-        triggered: false,
-        cleared: false,
-        isBossZone: true,
-      },
-    ];
+    this.zones = this.stage.isBossRush
+      ? [
+          { triggerX: z0, banner: 'BOSS RUSH I · VANGUARD CAPTAIN', triggered: false, cleared: false, isBossZone: true },
+          { triggerX: z1, banner: 'BOSS RUSH II · RELIQUARY WARDEN', triggered: false, cleared: false, isBossZone: true },
+          { triggerX: z2, banner: 'BOSS RUSH III · CHOIR INQUISITOR', triggered: false, cleared: false, isBossZone: true },
+          { triggerX: z3, banner: 'GAUNTLET SANCTUM CLEARED?', triggered: false, cleared: false, isBossZone: true },
+        ]
+      : [
+          { triggerX: z0, banner: 'OUTER RUIN VANGUARD', triggered: false, cleared: false },
+          {
+            triggerX: z1,
+            banner: 'COURTYARD AMBUSH',
+            triggered: false,
+            hasWave2: true,
+            wave2Spawned: false,
+            cleared: false,
+          },
+          {
+            triggerX: z2,
+            banner: 'SANCTUM ELITE GUARD',
+            triggered: false,
+            hasWave2: Boolean(this.stage.isContract || lvl >= 2),
+            wave2Spawned: false,
+            cleared: false,
+          },
+          {
+            triggerX: z3,
+            banner: `${this.stage.bossName.toUpperCase()}`,
+            triggered: false,
+            cleared: false,
+            isBossZone: true,
+          },
+        ];
 
     const propSpecs: Array<{
       kind: WorldProp['kind'];
@@ -643,26 +808,31 @@ export class GameEngine {
       label?: string;
     }> = [
       { kind: 'crate', x: 370, y: GROUND_Y, z: 75 },
-      { kind: 'chest', x: 565, y: 452, z: -58 },
-      { kind: 'ore', x: 760, y: GROUND_Y, z: -90 },
-      { kind: 'herb', x: 965, y: 414, z: -58 },
+      { kind: 'chest', x: xTier1A + 110, y: 462, z: -58 },
+      { kind: 'ore', x: xTier2A + 100, y: 342, z: -58 },
+      { kind: 'bellCache', x: xTier3A + 115, y: 228, z: -58, label: 'Sky-Ledge Bell Cache' },
       { kind: 'crate', x: Math.round(len * 0.31), y: GROUND_Y, z: 85 },
-      { kind: 'chest', x: Math.round(len * 0.37), y: 448, z: -58 },
+      { kind: 'herb', x: xMidT1 + 115, y: 462, z: -58 },
       { kind: 'campfire', x: Math.round(len * 0.46), y: GROUND_Y, z: -45 },
-      { kind: 'bellCache', x: Math.round(len * 0.52), y: 408, z: -58 },
+      // Side-Quest Key hidden on the high Sky-Balcony guarded by an Elite!
+      { kind: 'sideQuestKey', x: xKeySky + 110, y: 228, z: -58, label: 'Brass Vault Key' },
       {
         kind: this.stage.isContract ? 'chest' : 'relic',
-        x: Math.round(len * 0.67),
-        y: 446,
+        x: xSanctumT1 + 112,
+        y: 462,
         z: -58,
         label: this.stage.relicName,
       },
       { kind: 'ore', x: Math.round(len * 0.72), y: GROUND_Y, z: 90 },
-      { kind: 'chest', x: Math.round(len * 0.81), y: 418, z: -58 },
+      // Secret Locked Vault Door on Tier-3 Sky-Balcony (opens with the Brass Vault Key!)
+      { kind: 'secretDoor', x: xVaultSky + 120, y: 228, z: -64, label: 'Sealed Vault Gate' },
       { kind: 'crate', x: Math.round(len * 0.84), y: GROUND_Y, z: -80 },
     ];
 
     this.totalChests = 0;
+    this.totalSecrets = 1;
+    this.keysHeld = 0;
+    this.secretsFound = 0;
     for (const p of propSpecs) {
       if (p.kind === 'chest') this.totalChests += 1;
       this.props.push({
@@ -717,15 +887,33 @@ export class GameEngine {
       opts?: { onLedgeY?: number; isElite?: boolean; z?: number }
     ) => {
       const isFlyer = kind === 'wisp' || kind === 'wraith';
-      const y = isFlyer ? 415 : opts?.onLedgeY ?? GROUND_Y;
+      const y = opts?.onLedgeY ?? (isFlyer ? 415 : GROUND_Y);
       const z = opts?.onLedgeY
         ? -55
         : opts?.z ?? zLanes[spawnCounter++ % zLanes.length];
       this.spawnEnemy(kind, x, y, z, lvl, zoneIdx, false, Boolean(opts?.isElite));
     };
 
+    if (this.stage.isBossRush) {
+      // Boss Rush Mode: 3 consecutive Chapter Bosses + Elite Key-Keeper on the sky-balcony!
+      this.spawnEnemy('bossBrigand', z0 + 360, 0, 0, lvl, 0, true, false);
+      spawnAt(pick(2), xKeySky + 80, -1, { onLedgeY: 228, isElite: true });
+
+      this.spawnEnemy('bossWarden', z1 + 360, 1, 0, lvl + 1, 1, true, false);
+      spawnAt(pick(0), z1 + 210, 1, { z: -70 });
+
+      this.spawnEnemy('bossInquisitor', z2 + 360, 2, 0, lvl + 1, 2, true, false);
+      spawnAt(pick(1), z2 + 210, 2, { z: 75 });
+
+      this.spawnEnemy('bossBrute', len - 280, 3, 0, lvl + 1, 3, true, false);
+      spawnAt(pick(3), len - 520, 3, { z: -70 });
+      return;
+    }
+
     spawnAt(pick(0), 620, -1, { z: 25 });
-    spawnAt(pick(1), 890, -1, { onLedgeY: 414 });
+    spawnAt(pick(1), xTier2A + 95, -1, { onLedgeY: 342 });
+    // Sky-balcony Key-Keeper Elite guarding the Brass Vault Key!
+    spawnAt(pick(2), xKeySky + 60, -1, { onLedgeY: 228, isElite: true });
 
     spawnAt(pick(0), z0 + 230, 0);
     spawnAt(pick(2), z0 + 390, 0);
@@ -881,7 +1069,9 @@ export class GameEngine {
       goldValue = Math.round(goldValue * 1.7);
     }
 
-    const maxHp = Math.round(baseHp * (isBoss ? 1 : scale));
+    const diffMult = this.getDifficultyMult();
+    const maxHp = Math.round(baseHp * (isBoss ? 1 : scale) * diffMult.hp);
+    const maxPosture = isBoss ? 95 + stageLvl * 18 : isElite ? 52 + stageLvl * 10 : 0;
     this.enemies.push({
       id: this.nextEntityId++,
       kind,
@@ -901,11 +1091,11 @@ export class GameEngine {
       hp: maxHp,
       maxHp,
       atk: Math.round(
-        baseAtk * (isBoss ? 1 : (1 + (stageLvl - 1) * 0.22) * (isElite ? 1.2 : 1))
+        baseAtk * (isBoss ? 1 : (1 + (stageLvl - 1) * 0.22) * (isElite ? 1.2 : 1)) * diffMult.atk
       ),
-      xpValue: Math.round(xpValue * (isBoss ? 1 : 1 + (stageLvl - 1) * 0.22)),
-      goldValue: Math.round(goldValue * (isBoss ? 1 : 1 + (stageLvl - 1) * 0.18)),
-      echoCount: isBoss ? 9 : isElite ? 5 : 3,
+      xpValue: Math.round(xpValue * (isBoss ? 1 : 1 + (stageLvl - 1) * 0.22) * diffMult.reward),
+      goldValue: Math.round(goldValue * (isBoss ? 1 : 1 + (stageLvl - 1) * 0.18) * diffMult.reward),
+      echoCount: Math.round((isBoss ? 9 : isElite ? 5 : 3) * diffMult.reward),
       grounded: kind !== 'wisp' && kind !== 'wraith',
       state: 'idle',
       stateTimer: 0.35 + Math.random() * 0.45,
@@ -918,6 +1108,9 @@ export class GameEngine {
       phase: 1,
       zoneIndex,
       hasDealtHit: false,
+      posture: maxPosture > 0 ? maxPosture : undefined,
+      maxPosture: maxPosture > 0 ? maxPosture : undefined,
+      brokenTimer: 0,
     });
   }
 
@@ -946,21 +1139,15 @@ export class GameEngine {
     const skillMult = (1 + stats.skillPowerBonus / 100) * this.getActiveAtkMultiplier();
     sound.playAoeCast();
     this.addShake(9, 0.18);
+    this.recordMoveStyle(`aoe_${p.hero}`, profile.aoeName.toUpperCase(), 20);
 
     // Determine 3D courtyard center (ranged heroes place AOE at their aimed floor spot!)
     let zoneX = p.x + p.facing * 52;
     let zoneZ = p.z;
     if (p.hero === 'sareth' || p.hero === 'vespera') {
-      const aim = this.getRangedAim();
-      p.facing = aim.aimFacing;
-      if (this.mouseAimActive) {
-        const clampedDx = Math.max(-420, Math.min(420, this.mouseFloorX - p.x));
-        zoneX = Math.max(80, Math.min(this.worldLength - 80, p.x + clampedDx));
-        zoneZ = this.mouseFloorZ;
-      } else {
-        zoneX = Math.max(80, Math.min(this.worldLength - 80, aim.targetX));
-        zoneZ = aim.targetZ;
-      }
+      const floorSpot = this.getAimedFloorPoint();
+      zoneX = floorSpot.x;
+      zoneZ = floorSpot.z;
     } else if (p.hero === 'garren') {
       zoneX = p.x;
       zoneZ = p.z;
@@ -1100,6 +1287,18 @@ export class GameEngine {
       }
 
       z.tickTimer -= dt;
+      if (
+        z.y >= GROUND_Y - 40 &&
+        Math.floor(z.life * 6) !== Math.floor((z.life + dt) * 6)
+      ) {
+        this.renderer.carveSnow(
+          z.x,
+          z.z,
+          z.radius * 0.85,
+          0.42,
+          z.hero === 'alina' || z.hero === 'vespera'
+        );
+      }
       if (z.tickTimer <= 0) {
         z.tickTimer =
           z.hero === 'sareth' ? 0.36 : z.hero === 'vespera' ? 0.38 : 0.46;
@@ -1151,6 +1350,8 @@ export class GameEngine {
     p.invulnTimer = Math.max(p.invulnTimer, 1.4);
     this.hitstop = 0.08;
     this.addShake(15, 0.36);
+    this.triggerCameraPunch(0.92, 0.58);
+    sound.duckMusic(0.75);
     sound.playUltimate();
 
     this.ultFlash = {
@@ -1158,7 +1359,15 @@ export class GameEngine {
       timer: 0,
       duration: 0.45,
     };
+    this.recordMoveStyle(`ult_${p.hero}`, profile.ultName.toUpperCase(), 34);
     this.showBanner(`${profile.name.toUpperCase()} · ${profile.ultName.toUpperCase()}!`, 2.4);
+    this.renderer.carveSnow(
+      p.x,
+      p.z,
+      p.hero === 'alina' || p.hero === 'vespera' ? 210 : 185,
+      1.0,
+      p.hero === 'alina' || p.hero === 'vespera'
+    );
 
     if (p.hero === 'alina') {
       // DAWN-SPARK OVERDRIVE: 7-strike golden omni-slash across all foes + Solar Pillar detonation!
@@ -1384,7 +1593,10 @@ export class GameEngine {
     this.bellCooldown = this.bellCooldownMax;
     this.hitstop = 0.06;
     this.addShake(13, 0.28);
+    this.triggerCameraPunch(0.62, 0.4);
+    sound.duckMusic(0.65);
     sound.playBellTollAndShatter();
+    this.renderer.carveSnow(p.x, p.z, 195, 0.9, false);
 
     this.activeBellWave = {
       x: p.x,
@@ -1515,9 +1727,55 @@ export class GameEngine {
     this.emitHud();
   }
 
+  private triggerCameraPunch(
+    intensity: number,
+    duration: number,
+    focusX = this.player.x,
+    focusZ = this.player.z
+  ) {
+    if (intensity >= this.camPunchTarget || this.camPunchTimer <= 0) {
+      this.camPunchTarget = Math.max(0, Math.min(1, intensity));
+      this.camPunchTimer = duration;
+      this.camPunchFocusX = focusX;
+      this.camPunchFocusZ = focusZ;
+    }
+  }
+
+  private updateCameraPunch(dt: number) {
+    if (this.camPunchTimer > 0) {
+      this.camPunchTimer = Math.max(0, this.camPunchTimer - dt);
+      this.camPunch += (this.camPunchTarget - this.camPunch) * Math.min(1, dt * 18);
+    } else {
+      this.camPunchTarget = 0;
+      this.camPunch += (0 - this.camPunch) * Math.min(1, dt * 6.5);
+      if (this.camPunch < 0.005) this.camPunch = 0;
+    }
+  }
+
+  private updateAdaptiveMusic() {
+    let desired: 'explore' | 'combat' | 'boss' = 'explore';
+    const px = this.player.x;
+    for (const e of this.enemies) {
+      if (e.state === 'dead') continue;
+      if (e.isBoss && this.zones[e.zoneIndex]?.triggered) {
+        desired = 'boss';
+        break;
+      }
+      if ((e.zoneIndex < 0 || this.zones[e.zoneIndex]?.triggered) && Math.abs(e.x - px) < 760) {
+        desired = 'combat';
+      }
+    }
+    if (desired !== this.currentMusicMode) {
+      this.currentMusicMode = desired;
+      sound.setMusicMode(desired);
+    }
+  }
+
   // ==================== MAIN UPDATE LOOP ====================
   private update(dt: number) {
     this.worldTime += dt;
+    this.pollGamepadInputs();
+    this.updateCameraPunch(dt);
 
     if (this.hitstop > 0) {
       this.hitstop = Math.max(0, this.hitstop - dt);
@@ -1525,6 +1783,7 @@ export class GameEngine {
       return;
     }
 
+    this.updateAdaptiveMusic();
     this.updateShake(dt);
     if (this.zoneBannerTimer > 0) {
       this.zoneBannerTimer -= dt;
@@ -1539,6 +1798,22 @@ export class GameEngine {
     if (this.aoeCooldown > 0) this.aoeCooldown = Math.max(0, this.aoeCooldown - dt);
     if (this.bellCooldown > 0) this.bellCooldown = Math.max(0, this.bellCooldown - dt);
     if (this.bellCritBuffTimer > 0) this.bellCritBuffTimer = Math.max(0, this.bellCritBuffTimer - dt);
+    if (this.perfectDodgeWindow > 0) {
+      this.perfectDodgeWindow = Math.max(0, this.perfectDodgeWindow - dt);
+    }
+    if (this.counterReadyTimer > 0) {
+      this.counterReadyTimer = Math.max(0, this.counterReadyTimer - dt);
+    }
+    if (this.lastMoveTimer > 0) {
+      this.lastMoveTimer = Math.max(0, this.lastMoveTimer - dt);
+      if (this.lastMoveTimer <= 0) this.lastMoveName = null;
+    }
+    if (this.perfectDodgeFlash) {
+      this.perfectDodgeFlash.timer += dt;
+      if (this.perfectDodgeFlash.timer >= this.perfectDodgeFlash.duration) {
+        this.perfectDodgeFlash = null;
+      }
+    }
     if (this.bellAegisTimer > 0) {
       this.bellAegisTimer = Math.max(0, this.bellAegisTimer - dt);
       this.player.invulnTimer = Math.max(this.player.invulnTimer, 0.1);
@@ -1561,6 +1836,10 @@ export class GameEngine {
       if (this.comboTimer <= 0) {
         this.comboCount = 0;
         this.linkChain = 0;
+        this.styleScore = 0;
+        this.recentMoveKeys = [];
+        this.lastMoveName = null;
+        this.lastMoveTimer = 0;
       }
     }
 
@@ -1653,11 +1932,14 @@ export class GameEngine {
     if (p.comboWindow > 0) p.comboWindow = Math.max(0, p.comboWindow - dt);
     if (this.jumpBuffer > 0) this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
     if (this.attackBuffer > 0) this.attackBuffer = Math.max(0, this.attackBuffer - dt);
+    if (this.heavyBuffer > 0) this.heavyBuffer = Math.max(0, this.heavyBuffer - dt);
 
     if (p.grounded) {
       p.coyoteTimer = 0.12;
       p.jumpsRemaining = 2;
       p.airDashesRemaining = 1;
+      p.airComboStep = 0;
+      if (p.action !== 'heavyFinisher') this.heavyIsAerialSpike = false;
     } else if (p.coyoteTimer > 0) {
       p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
     }
@@ -1672,8 +1954,16 @@ export class GameEngine {
       p.action === 'attack3' ||
       p.action === 'airAttack';
 
+    const isHeavyAction =
+      p.action === 'heavy1' ||
+      p.action === 'heavy2' ||
+      p.action === 'heavyFinisher' ||
+      p.action === 'dashAttack' ||
+      p.action === 'counterStrike';
+
     const inBusyAction =
       isNormalSwing ||
+      isHeavyAction ||
       p.action === 'launcher' ||
       p.action === 'plunge' ||
       p.action === 'skill' ||
@@ -1705,6 +1995,9 @@ export class GameEngine {
       p.actionTimer = 0;
       this.jumpBuffer = 0;
       sound.playJump();
+      if (!isDoubleJump) {
+        this.renderer.carveSnow(p.x, p.z, 38, 0.72, false);
+      }
       this.spawnParticles(
         p.x,
         p.y - 6,
@@ -1721,22 +2014,62 @@ export class GameEngine {
     if (inBusyAction && p.action !== 'jump') {
       p.actionTimer += dt;
       if (p.action === 'dash') {
+        if (this.attackBuffer > 0 || this.heavyBuffer > 0) {
+          this.attackBuffer = 0;
+          this.heavyBuffer = 0;
+          if (this.counterReadyTimer > 0) {
+            this.startCounterStrike();
+          } else {
+            this.startDashAttack();
+          }
+          overridePhysicsVel = true;
+        } else {
+          overridePhysicsVel = true;
+          p.vx = p.dashDirX * 790;
+          p.vz = p.dashDirZ * 560;
+          p.vy = 0;
+          if (p.y >= GROUND_Y - 18) {
+            this.renderer.carveSnow(p.x, p.z, 34, 0.65, false);
+          }
+          if (Math.floor(p.actionTimer * 42) % 2 === 0) {
+            this.afterimages.push({
+              x: p.x,
+              y: p.y,
+              z: p.z,
+              facing: p.facing,
+              hero: p.hero,
+              action: p.action,
+              alpha: 0.72,
+              tint: stats.weaponAuraColor,
+            });
+          }
+        }
+      } else if (p.action === 'dashAttack') {
         overridePhysicsVel = true;
-        p.vx = p.dashDirX * 790;
-        p.vz = p.dashDirZ * 560;
-        p.vy = 0;
-        if (Math.floor(p.actionTimer * 42) % 2 === 0) {
+        p.vx *= 0.92;
+        p.vz *= 0.9;
+        if (Math.floor(p.actionTimer * 36) % 2 === 0) {
           this.afterimages.push({
             x: p.x,
             y: p.y,
             z: p.z,
             facing: p.facing,
             hero: p.hero,
-            action: p.action,
-            alpha: 0.72,
+            action: 'dashAttack',
+            alpha: 0.45,
             tint: stats.weaponAuraColor,
           });
         }
+      } else if (p.action === 'counterStrike') {
+        overridePhysicsVel = true;
+        p.vx *= 0.88;
+        p.vz *= 0.88;
+      } else if (p.hero === 'sareth' && p.action === 'heavy1' && p.actionTimer < 0.16) {
+        overridePhysicsVel = true;
+        p.vx *= 0.94;
+        p.vz = wishZ * speedZ * 0.55;
+      } else if (isHeavyAction) {
+        steerMult = 0.45;
       } else if (p.action === 'plunge') {
         overridePhysicsVel = true;
         p.vx = p.facing * 190;
@@ -1765,18 +2098,67 @@ export class GameEngine {
 
       if (
         (isNormalSwing ||
+          isHeavyAction ||
           p.action === 'launcher' ||
           p.action === 'plunge' ||
           p.action === 'linkEntry') &&
-        p.actionTimer >= 0.04 &&
-        p.actionTimer <= p.actionDuration * 0.82
+        p.actionTimer >= 0.03 &&
+        p.actionTimer <= p.actionDuration * 0.84
       ) {
-        const heavyBreak =
-          p.action === 'attack3' ||
-          p.action === 'launcher' ||
-          p.action === 'plunge' ||
-          p.action === 'linkEntry';
-        this.checkPlayerMeleeHit(1.0, heavyBreak, p.action === 'launcher');
+        // Grounded Sareth handles Heavy Branches through high-impact bow shots; aerial Spike/Riposte & melee props still check melee
+        const skipSarethGroundBranch =
+          p.hero === 'sareth' &&
+          (p.action === 'heavy1' ||
+            p.action === 'heavy2' ||
+            (p.action === 'heavyFinisher' && !this.heavyIsAerialSpike) ||
+            p.action === 'dashAttack');
+        if (!skipSarethGroundBranch) {
+          const heavyBreak =
+            p.action === 'attack3' ||
+            p.action === 'launcher' ||
+            p.action === 'plunge' ||
+            p.action === 'linkEntry' ||
+            p.action === 'heavy1' ||
+            p.action === 'heavyFinisher' ||
+            p.action === 'counterStrike' ||
+            (p.action === 'dashAttack' && p.hero === 'garren');
+          const heavyLaunch =
+            p.action === 'launcher' ||
+            p.action === 'counterStrike' ||
+            (p.action === 'heavy2' && p.hero === 'garren') ||
+            (p.action === 'heavyFinisher' && p.hero === 'garren' && !this.heavyIsAerialSpike);
+          const extraMult =
+            p.action === 'counterStrike'
+              ? 2.05
+              : p.action === 'heavyFinisher'
+                ? this.heavyIsAerialSpike
+                  ? 1.65
+                  : p.hero === 'garren'
+                    ? 2.15
+                    : 2.1
+                : p.action === 'heavy2'
+                  ? p.hero === 'garren'
+                    ? 1.7
+                    : 1.55
+                  : p.action === 'heavy1'
+                    ? p.hero === 'garren'
+                      ? 1.5
+                      : p.hero === 'alina'
+                        ? 1.45
+                        : 1.25
+                    : p.action === 'dashAttack'
+                      ? p.hero === 'garren'
+                        ? 1.45
+                        : p.hero === 'alina'
+                          ? 1.38
+                          : 1.22
+                      : 1.0;
+          const forceCrit =
+            p.action === 'counterStrike' ||
+            p.action === 'heavyFinisher';
+          const stunDur = p.action === 'heavy1' && p.hero === 'garren' ? 1.25 : 0;
+          this.checkPlayerMeleeHit(extraMult, heavyBreak, heavyLaunch, forceCrit, stunDur);
+        }
       }
       if (
         p.action === 'skill' &&
@@ -1789,12 +2171,32 @@ export class GameEngine {
 
       if (
         (p.action === 'attack1' || p.action === 'attack2' || p.action === 'attack3') &&
+        p.actionTimer >= p.actionDuration * 0.55 &&
+        this.heavyBuffer > 0
+      ) {
+        this.heavyBuffer = 0;
+        this.startHeavyAttack();
+      } else if (
+        (p.action === 'attack1' || p.action === 'attack2' || p.action === 'attack3') &&
         p.actionTimer >= p.actionDuration * 0.68 &&
         this.attackBuffer > 0
       ) {
         this.attackBuffer = 0;
         this.startAttack();
+      } else if (p.action === 'airAttack' && !p.grounded && p.actionTimer >= p.actionDuration * 0.55 && this.heavyBuffer > 0) {
+        this.heavyBuffer = 0;
+        this.startHeavyAttack();
+      } else if (
+        p.action === 'airAttack' &&
+        !p.grounded &&
+        p.actionTimer >= p.actionDuration * 0.62 &&
+        this.attackBuffer > 0 &&
+        p.airComboStep < 3
+      ) {
+        this.attackBuffer = 0;
+        this.startAttack();
       } else if (p.actionTimer >= p.actionDuration) {
+        if (p.action === 'heavyFinisher') this.heavyIsAerialSpike = false;
         p.action = p.grounded ? 'idle' : 'fall';
         p.actionTimer = 0;
       }
@@ -1806,12 +2208,20 @@ export class GameEngine {
         p.action = Math.abs(wishX) > 0.01 || Math.abs(wishZ) > 0.01 ? 'run' : 'idle';
       }
 
-      if (this.attackBuffer > 0) {
+      if (this.counterReadyTimer > 0 && (this.attackBuffer > 0 || this.heavyBuffer > 0)) {
+        this.attackBuffer = 0;
+        this.heavyBuffer = 0;
+        this.startCounterStrike();
+      } else if (this.heavyBuffer > 0) {
+        this.heavyBuffer = 0;
+        this.startHeavyAttack();
+      } else if (this.attackBuffer > 0) {
         this.attackBuffer = 0;
         this.startAttack();
       }
     }
 
+    const wasGrounded = p.grounded;
     const wasPlunging = p.action === 'plunge' && !p.grounded;
 
     // Step 3D Impulse-Momentum Physics Engine!
@@ -1840,7 +2250,7 @@ export class GameEngine {
         airDrag: 900,
         gravity: p.action === 'dash' ? 0 : GRAVITY,
         fallGravityMult: 1.24,
-        jumpHeld: this.keys.has('Space'),
+        jumpHeld: this.keys.has('Space') || this.gpJumpHeld,
         dropThrough,
         worldMinX: 48,
         worldMaxX: this.worldLength - 48,
@@ -1858,7 +2268,26 @@ export class GameEngine {
     p.vz = playerBody.vz;
     p.grounded = playerBody.grounded;
 
+    if (!wasGrounded && p.grounded && p.y >= GROUND_Y - 8 && !wasPlunging) {
+      this.renderer.carveSnow(p.x, p.z, 42, 0.7, false);
+    }
+
+    if (p.grounded && p.y >= GROUND_Y - 6 && Math.hypot(p.vx, p.vz) > 45 && p.action !== 'dash') {
+      this.stepSnowTimer -= dt;
+      if (this.stepSnowTimer <= 0) {
+        this.stepSnowTimer = 0.095;
+        this.renderer.carveSnow(
+          p.x - p.facing * 6,
+          p.z + (Math.random() - 0.5) * 8,
+          22,
+          0.42,
+          false
+        );
+      }
+    }
+
     if (wasPlunging && p.grounded) {
+      this.renderer.carveSnow(p.x, p.z, 96, 0.95, p.hero === 'alina' || p.hero === 'vespera');
       p.action = 'idle';
       p.actionTimer = 0;
       this.addShake(9, 0.16);
@@ -1897,11 +2326,35 @@ export class GameEngine {
     }
   }
 
+  private getAimedFloorPoint(): { x: number; z: number; aim: ReturnType<GameEngine['getRangedAim']> } {
+    const p = this.player;
+    const aim = this.getRangedAim();
+    p.facing = aim.aimFacing;
+    if (this.mouseAimActive) {
+      const clampedDx = Math.max(-420, Math.min(420, this.mouseFloorX - p.x));
+      return {
+        x: Math.max(80, Math.min(this.worldLength - 80, p.x + clampedDx)),
+        z: this.mouseFloorZ,
+        aim,
+      };
+    }
+    return {
+      x: Math.max(80, Math.min(this.worldLength - 80, aim.targetX)),
+      z: aim.targetZ,
+      aim,
+    };
+  }
+
   private getActiveAtkMultiplier(): number {
     return this.bellAegisTimer > 0 ? 1.35 : 1.0;
   }
 
   private startAttack() {
+    if (this.counterReadyTimer > 0) {
+      this.startCounterStrike();
+      return;
+    }
+
     const p = this.player;
     const stats = this.heroStats[p.hero];
     const atkBuff = this.getActiveAtkMultiplier();
@@ -1923,14 +2376,24 @@ export class GameEngine {
         p.actionDuration = 0.45;
         p.vy = 990;
         style = 'plunge';
+        this.recordMoveStyle('plunge', 'DIVING PLUNGE', 12);
+      } else if (p.airComboStep >= 2) {
+        this.startAerialSpike();
+        return;
       } else {
+        p.airComboStep += 1;
         p.action = 'airAttack';
         p.actionTimer = 0;
         p.actionDuration = 0.21;
-        p.vy = Math.min(p.vy, -220);
+        p.vy = Math.min(p.vy, -230);
+        this.recordMoveStyle(
+          `airJuggle${p.airComboStep}`,
+          `AERIAL JUGGLE ${p.airComboStep}`,
+          10
+        );
       }
     } else if (p.comboWindow > 0 && p.comboStep === 3) {
-      // 4th Combo Finisher: Sky-Splitting Launcher!
+      // 4th Light Finisher: Sky-Splitting Launcher!
       p.comboStep = 0;
       p.action = 'launcher';
       p.actionTimer = 0;
@@ -1940,6 +2403,7 @@ export class GameEngine {
       p.grounded = false;
       p.vx = p.facing * 165;
       style = 'launcher';
+      this.recordMoveStyle('launcher', 'SKY LAUNCHER', 14);
     } else {
       if (p.comboWindow > 0 && p.comboStep === 1) {
         p.comboStep = 2;
@@ -1956,11 +2420,25 @@ export class GameEngine {
         p.actionDuration = p.hero === 'garren' ? 0.24 : 0.18;
       }
       p.actionTimer = 0;
-      p.comboWindow = 0.56;
+      p.comboWindow = 0.58;
       p.vx += p.facing * (p.hero === 'sareth' ? 35 : p.comboStep === 3 ? 185 : 120);
+      this.recordMoveStyle(
+        `light${p.comboStep}`,
+        p.comboStep === 3 ? 'TRIPLE CLEAVE' : `STRIKE ${p.comboStep}`,
+        p.comboStep === 3 ? 12 : 7
+      );
     }
 
-    sound.playSlash(p.comboStep === 3 || p.action === 'launcher' || p.action === 'plunge');
+    sound.playHeroSwing(p.hero, p.comboStep === 3 || p.action === 'launcher' || p.action === 'plunge');
+    if (p.y >= GROUND_Y - 32) {
+      this.renderer.carveSnow(
+        p.x + p.facing * 42,
+        p.z,
+        p.comboStep === 3 ? 64 : 46,
+        p.comboStep === 3 ? 0.75 : 0.5,
+        p.hero === 'vespera'
+      );
+    }
 
     if (p.hero === 'sareth' && aimInfo) {
       const mult = (p.comboStep === 3 ? 1.42 : 1.06) * atkBuff;
@@ -2008,14 +2486,15 @@ export class GameEngine {
     if (p.hero !== 'sareth') {
       const arcCol = HERO_PROFILES[p.hero].accentColor;
       const weaponAura = stats.weaponAuraColor;
+      const flipArc = p.comboStep === 2 || (p.action === 'airAttack' && p.airComboStep === 2);
       this.slashArcs.push({
         x: p.x + p.facing * (p.comboStep === 3 ? 34 : 28),
         y: p.y - 52,
         z: p.z,
         radiusX: p.hero === 'garren' ? 88 : p.comboStep === 3 ? 80 : 68,
         radiusY: p.comboStep === 3 || p.action === 'launcher' ? 60 : 44,
-        startAngle: p.comboStep === 2 ? -1.15 : -1.25,
-        endAngle: p.comboStep === 2 ? 1.05 : 1.25,
+        startAngle: flipArc ? -1.15 : -1.25,
+        endAngle: flipArc ? 1.05 : 1.25,
         facing: p.facing,
         color: arcCol,
         glowColor: weaponAura,
@@ -2026,6 +2505,769 @@ export class GameEngine {
         style,
       });
     }
+  }
+
+  private startAerialSpike() {
+    const p = this.player;
+    const stats = this.heroStats[p.hero];
+    const atkBuff = this.getActiveAtkMultiplier();
+    p.hitIdsThisSwing.clear();
+    p.airComboStep = 3;
+    this.heavyIsAerialSpike = true;
+    p.action = 'heavyFinisher';
+    p.actionTimer = 0;
+    p.actionDuration = 0.27;
+    p.vy = -130;
+
+    sound.playHeavyBranch();
+    sound.playHeroSwing(p.hero, true);
+    this.addShake(7, 0.14);
+    this.triggerCameraPunch(0.38, 0.22);
+    this.recordMoveStyle('airSpike', 'AERIAL SPIKE FINISHER', 18);
+
+    const col = HERO_PROFILES[p.hero].accentColor;
+    this.slashArcs.push({
+      x: p.x + p.facing * 32,
+      y: p.y - 44,
+      z: p.z,
+      radiusX: 92,
+      radiusY: 64,
+      startAngle: -1.1,
+      endAngle: 1.4,
+      facing: p.facing,
+      color: col,
+      glowColor: stats.weaponAuraColor,
+      coreColor: '#ffffff',
+      life: 0.24,
+      maxLife: 0.24,
+      thickness: 16,
+      style: 'plunge',
+    });
+
+    if (p.hero === 'sareth' || p.hero === 'vespera') {
+      const aim = this.getRangedAim();
+      p.facing = aim.aimFacing;
+      const spd = p.hero === 'sareth' ? 960 : 760;
+      const ang = p.facing === 1 ? 0.42 : Math.PI - 0.42;
+      this.spawnProjectile({
+        fromPlayer: true,
+        x: aim.originX,
+        y: aim.originY,
+        z: aim.originZ,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        vz: aim.vzRatio * spd,
+        radius: 12,
+        damage: Math.round(stats.atk * 1.55 * atkBuff),
+        color: p.hero === 'sareth' ? '#4ade80' : '#f97316',
+        glowColor: p.hero === 'sareth' ? '#15803d' : '#dc2626',
+        life: 0.95,
+        maxLife: 0.95,
+        pierce: true,
+        kind: p.hero === 'sareth' ? 'arrow' : 'flame',
+        appliesBurn: p.hero === 'vespera',
+        appliesSlow: p.hero === 'sareth',
+      });
+    }
+  }
+
+  // Hero-Unique Heavy Branch Combos: M / G / Shift+Click (J->M, J->J->M, J->J->J->M)
+  private startHeavyAttack() {
+    if (this.counterReadyTimer > 0) {
+      this.startCounterStrike();
+      return;
+    }
+
+    const p = this.player;
+    if (!p.grounded) {
+      this.startAerialSpike();
+      return;
+    }
+
+    const stats = this.heroStats[p.hero];
+    const atkBuff = this.getActiveAtkMultiplier();
+    const branchStep = p.comboWindow > 0 ? p.comboStep : 0;
+    p.comboStep = 0;
+    p.comboWindow = 0;
+    p.hitIdsThisSwing.clear();
+    this.heavyIsAerialSpike = false;
+
+    const action: PlayerAction =
+      branchStep >= 3 ? 'heavyFinisher' : branchStep === 2 ? 'heavy2' : 'heavy1';
+    p.action = action;
+    p.actionTimer = 0;
+    p.actionDuration =
+      action === 'heavyFinisher' ? 0.34 : action === 'heavy2' ? 0.3 : 0.25;
+
+    sound.playHeavyBranch();
+    sound.playHeroSwing(p.hero, true);
+    this.addShake(action === 'heavyFinisher' ? 11 : 7, 0.16);
+    this.triggerCameraPunch(action === 'heavyFinisher' ? 0.48 : 0.24, 0.24);
+    if (p.y >= GROUND_Y - 32) {
+      this.renderer.carveSnow(
+        p.x + p.facing * 48,
+        p.z,
+        action === 'heavyFinisher' ? 86 : 64,
+        0.85,
+        p.hero === 'alina' || p.hero === 'vespera'
+      );
+    }
+    const accent = HERO_PROFILES[p.hero].accentColor;
+    const aura = stats.weaponAuraColor;
+
+    if (p.hero === 'alina') {
+      if (action === 'heavy1') {
+        p.vx += p.facing * 240;
+        this.recordMoveStyle('alinaH1', 'EMBER POMMEL REND', 16);
+        this.slashArcs.push({
+          x: p.x + p.facing * 38,
+          y: p.y - 48,
+          z: p.z,
+          radiusX: 94,
+          radiusY: 56,
+          startAngle: -1.25,
+          endAngle: 1.25,
+          facing: p.facing,
+          color: '#f97316',
+          glowColor: '#fbbf24',
+          coreColor: '#ffffff',
+          life: 0.24,
+          maxLife: 0.24,
+          thickness: 17,
+          style: 'cross',
+        });
+      } else if (action === 'heavy2') {
+        p.vx += p.facing * 120;
+        this.recordMoveStyle('alinaH2', 'CINDER CYCLONE', 20);
+        this.slashArcs.push({
+          x: p.x,
+          y: p.y - 46,
+          z: p.z,
+          radiusX: 128,
+          radiusY: 58,
+          startAngle: -Math.PI,
+          endAngle: Math.PI,
+          facing: p.facing,
+          color: '#fbbf24',
+          glowColor: '#ea580c',
+          coreColor: '#ffffff',
+          life: 0.28,
+          maxLife: 0.28,
+          thickness: 18,
+          style: 'spin',
+        });
+        this.spawnParticles(p.x, p.y - 42, '#f97316', 18, 'ember', p.z);
+      } else {
+        p.vx += p.facing * 260;
+        p.invulnTimer = Math.max(p.invulnTimer, 0.24);
+        this.recordMoveStyle('alinaH3', 'SUNBURST EXECUTION', 26);
+        this.slashArcs.push({
+          x: p.x + p.facing * 44,
+          y: p.y - 50,
+          z: p.z,
+          radiusX: 118,
+          radiusY: 74,
+          startAngle: -1.35,
+          endAngle: 1.35,
+          facing: p.facing,
+          color: '#fde047',
+          glowColor: '#f97316',
+          coreColor: '#ffffff',
+          life: 0.3,
+          maxLife: 0.3,
+          thickness: 22,
+          style: 'cross',
+        });
+        this.spawnProjectile({
+          fromPlayer: true,
+          x: p.x + p.facing * 36,
+          y: p.y - 48,
+          z: p.z,
+          vx: p.facing * 720,
+          vy: 0,
+          radius: 15,
+          damage: Math.round(stats.atk * 1.15 * atkBuff),
+          color: '#fde047',
+          glowColor: '#ea580c',
+          life: 0.65,
+          maxLife: 0.65,
+          pierce: true,
+          kind: 'flame',
+          appliesBurn: true,
+        });
+      }
+    } else if (p.hero === 'sareth') {
+      const aim = this.getRangedAim();
+      p.facing = aim.aimFacing;
+      if (action === 'heavy1') {
+        p.vx = -p.facing * 260;
+        p.vy = -190;
+        p.grounded = false;
+        this.recordMoveStyle('sarethH1', 'SNAP-VOLLEY FLIP', 16);
+        const spd = 920;
+        for (const off of [-0.14, 0, 0.14]) {
+          const ang = aim.angle + off;
+          this.spawnProjectile({
+            fromPlayer: true,
+            x: aim.originX,
+            y: aim.originY,
+            z: aim.originZ,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            vz: aim.vzRatio * spd,
+            radius: 9,
+            damage: Math.round(stats.atk * 0.96 * atkBuff),
+            color: '#4ade80',
+            glowColor: '#15803d',
+            life: 0.9,
+            maxLife: 0.9,
+            pierce: false,
+            kind: 'arrow',
+            appliesSlow: true,
+          });
+        }
+      } else if (action === 'heavy2') {
+        this.recordMoveStyle('sarethH2', 'PINNING GALE SHOT', 20);
+        const spd = 1040;
+        this.spawnProjectile({
+          fromPlayer: true,
+          x: aim.originX,
+          y: aim.originY,
+          z: aim.originZ,
+          vx: Math.cos(aim.angle) * spd,
+          vy: Math.sin(aim.angle) * spd,
+          vz: aim.vzRatio * spd,
+          radius: 14,
+          damage: Math.round(stats.atk * 1.75 * atkBuff),
+          color: '#2dd4bf',
+          glowColor: '#10b981',
+          life: 1.05,
+          maxLife: 1.05,
+          pierce: true,
+          kind: 'arrow',
+          appliesSlow: true,
+        });
+        this.spawnParticles(aim.originX, aim.originY, '#4ade80', 14, 'spark', aim.originZ);
+      } else {
+        this.recordMoveStyle('sarethH3', 'IRONBACK THORN-SPLIT', 26);
+        const spd = 980;
+        this.spawnProjectile({
+          fromPlayer: true,
+          x: aim.originX,
+          y: aim.originY,
+          z: aim.originZ,
+          vx: Math.cos(aim.angle) * spd,
+          vy: Math.sin(aim.angle) * spd,
+          vz: aim.vzRatio * spd,
+          radius: 13,
+          damage: Math.round(stats.atk * 1.7 * atkBuff),
+          color: '#bef264',
+          glowColor: '#16a34a',
+          life: 1.05,
+          maxLife: 1.05,
+          pierce: true,
+          kind: 'arrow',
+          appliesSlow: true,
+        });
+        for (const off of [-0.36, -0.18, 0.18, 0.36]) {
+          const ang = aim.angle + off;
+          this.spawnProjectile({
+            fromPlayer: true,
+            x: aim.originX,
+            y: aim.originY,
+            z: aim.originZ,
+            vx: Math.cos(ang) * 760,
+            vy: Math.sin(ang) * 760,
+            vz: aim.vzRatio * 760,
+            radius: 8,
+            damage: Math.round(stats.atk * 0.62 * atkBuff),
+            color: '#4ade80',
+            glowColor: '#0f766e',
+            life: 1.2,
+            maxLife: 1.2,
+            pierce: false,
+            kind: 'arrow',
+            appliesSlow: true,
+            homing: true,
+          });
+        }
+      }
+    } else if (p.hero === 'garren') {
+      if (action === 'heavy1') {
+        p.vx += p.facing * 260;
+        this.recordMoveStyle('garrenH1', 'SHIELD-BASH SLAM', 16);
+        this.slashArcs.push({
+          x: p.x + p.facing * 42,
+          y: p.y - 46,
+          z: p.z,
+          radiusX: 98,
+          radiusY: 54,
+          startAngle: -1.1,
+          endAngle: 1.15,
+          facing: p.facing,
+          color: '#93c5fd',
+          glowColor: '#3b82f6',
+          coreColor: '#ffffff',
+          life: 0.24,
+          maxLife: 0.24,
+          thickness: 18,
+          style: 'heavy',
+        });
+        this.particles.push({
+          x: p.x + p.facing * 44,
+          y: p.y - 36,
+          z: p.z,
+          vx: 0,
+          vy: 0,
+          size: 86,
+          color: '#93c5fd',
+          alpha: 0.9,
+          life: 0.24,
+          maxLife: 0.24,
+          gravity: 0,
+          kind: 'ring',
+        });
+      } else if (action === 'heavy2') {
+        p.vx += p.facing * 140;
+        p.invulnTimer = Math.max(p.invulnTimer, 0.3);
+        this.recordMoveStyle('garrenH2', 'VAELOR CLEAVE ARC', 20);
+        this.slashArcs.push({
+          x: p.x + p.facing * 28,
+          y: p.y - 48,
+          z: p.z,
+          radiusX: 132,
+          radiusY: 64,
+          startAngle: -Math.PI,
+          endAngle: Math.PI,
+          facing: p.facing,
+          color: '#bfdbfe',
+          glowColor: '#d9a441',
+          coreColor: '#ffffff',
+          life: 0.28,
+          maxLife: 0.28,
+          thickness: 20,
+          style: 'spin',
+        });
+      } else {
+        p.invulnTimer = Math.max(p.invulnTimer, 0.34);
+        this.recordMoveStyle('garrenH3', 'EARTHSHAKER SLAM', 26);
+        this.slashArcs.push({
+          x: p.x,
+          y: p.y - 34,
+          z: p.z,
+          radiusX: 150,
+          radiusY: 68,
+          startAngle: -Math.PI,
+          endAngle: Math.PI,
+          facing: p.facing,
+          color: '#fbbf24',
+          glowColor: '#60a5fa',
+          coreColor: '#ffffff',
+          life: 0.32,
+          maxLife: 0.32,
+          thickness: 22,
+          style: 'spin',
+        });
+        this.particles.push({
+          x: p.x,
+          y: p.y - 12,
+          z: p.z,
+          vx: 0,
+          vy: 0,
+          size: 165,
+          color: '#fbbf24',
+          alpha: 0.95,
+          life: 0.34,
+          maxLife: 0.34,
+          gravity: 0,
+          kind: 'ring',
+        });
+        this.spawnParticles(p.x, p.y - 14, '#93c5fd', 24, 'spark', p.z);
+      }
+    } else {
+      // Vespera Heavy Branches
+      const { x: spotX, z: spotZ, aim } = this.getAimedFloorPoint();
+      if (action === 'heavy1') {
+        p.vx += p.facing * 200;
+        this.recordMoveStyle('vesperaH1', 'SEAX BLINK-CUT', 16);
+        this.slashArcs.push({
+          x: p.x + p.facing * 36,
+          y: p.y - 48,
+          z: p.z,
+          radiusX: 88,
+          radiusY: 52,
+          startAngle: -1.25,
+          endAngle: 1.25,
+          facing: p.facing,
+          color: accent,
+          glowColor: aura,
+          coreColor: '#ffffff',
+          life: 0.22,
+          maxLife: 0.22,
+          thickness: 16,
+          style: 'cross',
+        });
+        for (const off of [-0.12, 0.12]) {
+          const ang = aim.angle + off;
+          this.spawnProjectile({
+            fromPlayer: true,
+            x: aim.originX,
+            y: aim.originY,
+            z: aim.originZ,
+            vx: Math.cos(ang) * 760,
+            vy: Math.sin(ang) * 760,
+            vz: aim.vzRatio * 760,
+            radius: 10,
+            damage: Math.round(stats.atk * 0.85 * atkBuff),
+            color: '#f43f5e',
+            glowColor: '#9333ea',
+            life: 0.9,
+            maxLife: 0.9,
+            pierce: false,
+            kind: 'flame',
+            appliesBurn: true,
+            homing: true,
+          });
+        }
+      } else if (action === 'heavy2') {
+        this.recordMoveStyle('vesperaH2', 'BRIMSTONE NOVA', 20);
+        this.particles.push({
+          x: spotX,
+          y: GROUND_Y - 16,
+          z: spotZ,
+          vx: 0,
+          vy: 0,
+          size: 145,
+          color: '#e11d48',
+          alpha: 0.95,
+          life: 0.34,
+          maxLife: 0.34,
+          gravity: 0,
+          kind: 'ring',
+        });
+        this.spawnParticles(spotX, GROUND_Y - 24, '#f97316', 26, 'ember', spotZ);
+        for (const e of this.enemies) {
+          if (e.state === 'dead') continue;
+          if (Math.hypot(e.x - spotX, (e.z - spotZ) * 1.2) <= 145) {
+            this.damageEnemy(e, stats.atk * 1.65 * atkBuff, e.x >= spotX ? 1 : -1, true, false);
+            if (!e.isBoss && e.hp > 0) {
+              e.vy = -480;
+              e.grounded = false;
+            }
+          }
+        }
+      } else {
+        this.recordMoveStyle('vesperaH3', 'SOULFIRE RUPTURE', 26);
+        this.spawnProjectile({
+          fromPlayer: true,
+          x: aim.originX,
+          y: aim.originY,
+          z: aim.originZ,
+          vx: Math.cos(aim.angle) * 820,
+          vy: Math.sin(aim.angle) * 820,
+          vz: aim.vzRatio * 820,
+          radius: 14,
+          damage: Math.round(stats.atk * 1.5 * atkBuff),
+          color: '#f0abfc',
+          glowColor: '#e11d48',
+          life: 0.95,
+          maxLife: 0.95,
+          pierce: true,
+          kind: 'flame',
+          appliesBurn: true,
+        });
+        // Detonate every burning foe nearby!
+        for (const e of this.enemies) {
+          if (e.state === 'dead' || e.burnTimer <= 0) continue;
+          if (
+            Math.hypot(e.x - p.x, (e.z - p.z) * 1.2) <= 290 ||
+            Math.hypot(e.x - spotX, (e.z - spotZ) * 1.2) <= 210
+          ) {
+            this.damageEnemy(e, stats.atk * 1.65 * atkBuff, e.x >= p.x ? 1 : -1, true, true, true);
+            this.spawnParticles(e.x, e.y - 46, '#f43f5e', 18, 'ember', e.z);
+            this.particles.push({
+              x: e.x,
+              y: e.y - 42,
+              z: e.z,
+              vx: 0,
+              vy: 0,
+              size: 92,
+              color: '#f0abfc',
+              alpha: 0.9,
+              life: 0.25,
+              maxLife: 0.25,
+              gravity: 0,
+              kind: 'ring',
+            });
+            this.spawnFloatingNumber(e.x, e.y - e.h - 24, 'SOUL RUPTURE!', '#f0abfc', true, e.z);
+          }
+        }
+      }
+    }
+  }
+
+  private startDashAttack() {
+    const p = this.player;
+    const stats = this.heroStats[p.hero];
+    const atkBuff = this.getActiveAtkMultiplier();
+    p.hitIdsThisSwing.clear();
+    p.action = 'dashAttack';
+    p.actionTimer = 0;
+    p.actionDuration = 0.24;
+    p.invulnTimer = Math.max(p.invulnTimer, 0.2);
+    p.vx = p.dashDirX * 520;
+    p.vz = p.dashDirZ * 340;
+    sound.playSlash(true);
+
+    const accent = HERO_PROFILES[p.hero].accentColor;
+    if (p.hero === 'sareth') {
+      const aim = this.getRangedAim();
+      p.facing = aim.aimFacing;
+      this.recordMoveStyle('dashSareth', 'SLIDE-SHOT TWIN VOLLEY', 14);
+      for (const off of [-0.08, 0.08]) {
+        const ang = aim.angle + off;
+        this.spawnProjectile({
+          fromPlayer: true,
+          x: aim.originX,
+          y: aim.originY,
+          z: aim.originZ,
+          vx: Math.cos(ang) * 920,
+          vy: Math.sin(ang) * 920,
+          vz: aim.vzRatio * 920,
+          radius: 9,
+          damage: Math.round(stats.atk * 0.95 * atkBuff),
+          color: '#86efac',
+          glowColor: '#16a34a',
+          life: 0.9,
+          maxLife: 0.9,
+          pierce: true,
+          kind: 'arrow',
+        });
+      }
+    } else if (p.hero === 'vespera') {
+      const aim = this.getRangedAim();
+      this.recordMoveStyle('dashVespera', 'SHADOW-FLICKER CUT', 14);
+      this.slashArcs.push({
+        x: p.x + p.facing * 32,
+        y: p.y - 48,
+        z: p.z,
+        radiusX: 78,
+        radiusY: 48,
+        startAngle: -1.1,
+        endAngle: 1.1,
+        facing: p.facing,
+        color: accent,
+        glowColor: '#ea580c',
+        coreColor: '#ffffff',
+        life: 0.2,
+        maxLife: 0.2,
+        thickness: 14,
+        style: 'crescent',
+      });
+      for (const off of [-0.09, 0.09]) {
+        const ang = aim.angle + off;
+        this.spawnProjectile({
+          fromPlayer: true,
+          x: aim.originX,
+          y: aim.originY,
+          z: aim.originZ,
+          vx: Math.cos(ang) * 740,
+          vy: Math.sin(ang) * 740,
+          vz: aim.vzRatio * 740,
+          radius: 10,
+          damage: Math.round(stats.atk * 0.8 * atkBuff),
+          color: '#fbbf24',
+          glowColor: '#dc2626',
+          life: 0.85,
+          maxLife: 0.85,
+          pierce: false,
+          kind: 'flame',
+          appliesBurn: true,
+        });
+      }
+    } else {
+      this.recordMoveStyle(
+        `dash_${p.hero}`,
+        p.hero === 'garren' ? 'VANGUARD RAM' : 'FLASH LUNGE',
+        14
+      );
+      this.slashArcs.push({
+        x: p.x + p.facing * 36,
+        y: p.y - 48,
+        z: p.z,
+        radiusX: 96,
+        radiusY: 50,
+        startAngle: -1.1,
+        endAngle: 1.1,
+        facing: p.facing,
+        color: accent,
+        glowColor: stats.weaponAuraColor,
+        coreColor: '#ffffff',
+        life: 0.22,
+        maxLife: 0.22,
+        thickness: 16,
+        style: p.hero === 'garren' ? 'heavy' : 'crescent',
+      });
+    }
+  }
+
+  private startCounterStrike() {
+    const p = this.player;
+    const stats = this.heroStats[p.hero];
+    const atkBuff = this.getActiveAtkMultiplier();
+    this.counterReadyTimer = 0;
+    p.hitIdsThisSwing.clear();
+    p.action = 'counterStrike';
+    p.actionTimer = 0;
+    p.actionDuration = 0.28;
+    p.invulnTimer = Math.max(p.invulnTimer, 0.42);
+    this.heavyIsAerialSpike = false;
+
+    // Snap & lunge toward nearest live foe in courtyard
+    let target: EnemyEntity | null = null;
+    let bestD = 320;
+    for (const e of this.enemies) {
+      if (e.state === 'dead') continue;
+      const d = Math.hypot(e.x - p.x, (e.z - p.z) * 1.2);
+      if (d < bestD) {
+        bestD = d;
+        target = e;
+      }
+    }
+    if (target) {
+      p.facing = target.x >= p.x ? 1 : -1;
+      p.vx = p.facing * 520;
+      p.vz = Math.max(-280, Math.min(280, (target.z - p.z) * 5));
+    } else {
+      p.vx = p.facing * 440;
+    }
+
+    sound.playCounterRiposte();
+    this.addShake(11, 0.2);
+    this.hitstop = 0.04;
+    this.triggerCameraPunch(0.55, 0.28);
+    this.recordMoveStyle('counterRiposte', 'BELL-STEP RIPOSTE!', 30);
+    if (p.y >= GROUND_Y - 32) {
+      this.renderer.carveSnow(
+        p.x + p.facing * 44,
+        p.z,
+        82,
+        0.82,
+        p.hero === 'alina' || p.hero === 'vespera'
+      );
+    }
+
+    this.slashArcs.push({
+      x: p.x + p.facing * 42,
+      y: p.y - 50,
+      z: p.z,
+      radiusX: 118,
+      radiusY: 70,
+      startAngle: -1.35,
+      endAngle: 1.35,
+      facing: p.facing,
+      color: '#38bdf8',
+      glowColor: '#fde047',
+      coreColor: '#ffffff',
+      life: 0.3,
+      maxLife: 0.3,
+      thickness: 20,
+      style: 'counter',
+    });
+    this.particles.push({
+      x: p.x + p.facing * 32,
+      y: p.y - 46,
+      z: p.z,
+      vx: 0,
+      vy: 0,
+      size: 115,
+      color: '#38bdf8',
+      alpha: 0.95,
+      life: 0.28,
+      maxLife: 0.28,
+      gravity: 0,
+      kind: 'ring',
+    });
+
+    if (p.hero === 'sareth' || p.hero === 'vespera') {
+      const aim = this.getRangedAim();
+      for (const off of [-0.14, 0, 0.14]) {
+        const ang = aim.angle + off;
+        const spd = p.hero === 'sareth' ? 980 : 800;
+        this.spawnProjectile({
+          fromPlayer: true,
+          x: aim.originX,
+          y: aim.originY,
+          z: aim.originZ,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          vz: aim.vzRatio * spd,
+          radius: 11,
+          damage: Math.round(stats.atk * 1.45 * atkBuff),
+          color: '#38bdf8',
+          glowColor: '#fbbf24',
+          life: 0.95,
+          maxLife: 0.95,
+          pierce: true,
+          kind: p.hero === 'sareth' ? 'arrow' : 'flame',
+          appliesBurn: p.hero === 'vespera',
+          appliesSlow: true,
+          forceCrit: true,
+        });
+      }
+    }
+  }
+
+  private triggerBellStepSuccess() {
+    const p = this.player;
+    this.perfectDodgeWindow = 0;
+    this.counterReadyTimer = 1.65;
+    this.perfectDodgeFlash = { timer: 0, duration: 0.34 };
+    this.hitstop = 0.075;
+    p.invulnTimer = Math.max(p.invulnTimer, 0.55);
+
+    const stats = this.heroStats[p.hero];
+    this.heroMp[p.hero] = Math.min(stats.maxMp, this.heroMp[p.hero] + 18);
+    this.recordMoveStyle('bellStep', 'BELL-STEP DODGE!', 26);
+    this.addUltCharge(14);
+
+    // Chrono-slow nearest threatening foe
+    for (const e of this.enemies) {
+      if (e.state === 'dead') continue;
+      if (Math.hypot(e.x - p.x, (e.z - p.z) * 1.2) <= 260) {
+        e.slowTimer = Math.max(e.slowTimer, 2.4);
+      }
+    }
+
+    sound.playPerfectDodge();
+    this.addShake(6, 0.14);
+    this.particles.push({
+      x: p.x,
+      y: p.y - 46,
+      z: p.z,
+      vx: 0,
+      vy: 0,
+      size: 110,
+      color: '#38bdf8',
+      alpha: 0.95,
+      life: 0.3,
+      maxLife: 0.3,
+      gravity: 0,
+      kind: 'ring',
+    });
+    this.spawnParticles(p.x, p.y - 44, '#fde047', 16, 'spark', p.z);
+    this.spawnFloatingNumber(p.x, p.y - 108, 'BELL-STEP!', '#38bdf8', true, p.z);
+    this.afterimages.push({
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      facing: p.facing,
+      hero: p.hero,
+      action: 'dash',
+      alpha: 0.95,
+      tint: '#38bdf8',
+    });
+    this.emitHud();
   }
 
   private trySkill() {
@@ -2053,6 +3295,7 @@ export class GameEngine {
     const skillMult = (1 + stats.skillPowerBonus / 100) * this.getActiveAtkMultiplier();
     sound.playSkill();
     this.addShake(8, 0.15);
+    this.recordMoveStyle(`skill_${p.hero}`, HERO_PROFILES[p.hero].skillName.toUpperCase(), 14);
 
     if (p.hero === 'alina') {
       this.spawnParticles(p.x + p.facing * 36, p.y - 46, '#f97316', 20, 'ember', p.z);
@@ -2200,8 +3443,24 @@ export class GameEngine {
     p.actionDuration = 0.17;
     p.dashCooldown = 0.36;
     p.invulnTimer = Math.max(p.invulnTimer, 0.26);
+    this.perfectDodgeWindow = 0.19;
     sound.playDash();
+    if (p.grounded && p.y >= GROUND_Y - 12) {
+      this.renderer.carveSnow(p.x, p.z, 40, 0.75, false);
+    }
     this.spawnParticles(p.x, p.y - 16, '#e5d5bc', 10, 'dust', p.z);
+
+    // Proactive Bell-Step if dodging right inside an enemy's imminent windup telegraph!
+    const threatened = this.enemies.some(
+      (e) =>
+        e.state === 'windup' &&
+        e.stateTimer <= 0.22 &&
+        Math.abs(e.x - p.x) <= 165 &&
+        Math.abs(e.z - p.z) <= 72
+    );
+    if (threatened) {
+      this.triggerBellStepSuccess();
+    }
   }
 
   private tryCycleLinkSwap() {
@@ -2258,6 +3517,11 @@ export class GameEngine {
 
     sound.playLinkSwap();
     this.addShake(isLinkArtsChain ? 9 : 6, 0.14);
+    this.recordMoveStyle(
+      'linkSwap',
+      isLinkArtsChain ? `LINK ARTS ×${this.linkChain}` : `LINK: ${HERO_PROFILES[targetHero].name.toUpperCase()}`,
+      16
+    );
     const col = HERO_PROFILES[targetHero].accentColor;
 
     this.slashArcs.push({
@@ -2336,8 +3600,20 @@ export class GameEngine {
         (prop.kind === 'chest' ||
           prop.kind === 'relic' ||
           prop.kind === 'herb' ||
-          prop.kind === 'bellCache')
+          prop.kind === 'bellCache' ||
+          prop.kind === 'sideQuestKey')
       ) {
+        this.openProp(prop);
+        return;
+      }
+      if (!prop.opened && prop.kind === 'secretDoor') {
+        if (this.keysHeld <= 0) {
+          sound.playShieldClang();
+          this.showToast('Sealed Vault Locked! Climb the Sky-Balconies for the Brass Vault Key.', 2.6);
+          return;
+        }
+        this.keysHeld -= 1;
+        this.secretsFound += 1;
         this.openProp(prop);
         return;
       }
@@ -2360,13 +3636,36 @@ export class GameEngine {
     }
   }
 
-  private checkPlayerMeleeHit(extraMult = 1.0, breaksShield = false, launches = false) {
+  private checkPlayerMeleeHit(
+    extraMult = 1.0,
+    breaksShield = false,
+    launches = false,
+    forceCrit = false,
+    stunDuration = 0
+  ) {
     const p = this.player;
     const stats = this.heroStats[p.hero];
-    const reach =
-      p.hero === 'garren' ? 126 : p.action === 'skill' || p.action === 'linkEntry' ? 134 : 106;
-    const depthReach = p.action === 'skill' || p.action === 'linkEntry' ? 88 : 68;
-    const hitX = p.x + p.facing * (reach * 0.52);
+    const centered360 =
+      (p.action === 'heavy2' && p.hero === 'alina') ||
+      (p.action === 'heavyFinisher' && p.hero === 'garren' && !this.heavyIsAerialSpike);
+    const reach = centered360
+      ? p.hero === 'garren'
+        ? 175
+        : 145
+      : p.hero === 'garren' && p.action === 'heavy2'
+        ? 155
+        : p.action === 'counterStrike'
+          ? 148
+          : p.hero === 'garren'
+            ? 126
+            : p.action === 'skill' || p.action === 'linkEntry' || p.action === 'heavyFinisher'
+              ? 138
+              : 108;
+    const depthReach =
+      centered360 || p.action === 'heavy2' || p.action === 'skill' || p.action === 'linkEntry'
+        ? 98
+        : 72;
+    const hitX = centered360 ? p.x : p.x + p.facing * (reach * 0.52);
     const hitY = p.y - 48;
 
     const footRank = this.save.skills.footwork || 0;
@@ -2383,22 +3682,53 @@ export class GameEngine {
     for (const e of this.enemies) {
       if (e.state === 'dead' || p.hitIdsThisSwing.has(e.id)) continue;
       if (
-        Math.abs(e.x - hitX) <= reach * 0.62 + e.w * 0.45 &&
-        Math.abs(e.y - 44 - hitY) <= 78 &&
+        Math.abs(e.x - hitX) <= reach * (centered360 ? 0.96 : 0.62) + e.w * 0.45 &&
+        Math.abs(e.y - 44 - hitY) <= 84 &&
         Math.abs(e.z - p.z) <= depthReach
       ) {
         p.hitIdsThisSwing.add(e.id);
         const raw = stats.atk * extraMult * comboMult * aerialMult * this.getActiveAtkMultiplier();
+        const shouldBurn =
+          (p.action === 'skill' && p.hero === 'alina') ||
+          (p.hero === 'alina' &&
+            (p.action === 'heavy1' || p.action === 'heavy2' || p.action === 'heavyFinisher')) ||
+          p.hero === 'vespera';
         this.damageEnemy(
           e,
           raw,
-          p.facing,
-          p.action === 'skill' && p.hero === 'alina',
-          breaksShield
+          centered360 ? (e.x >= p.x ? 1 : -1) : p.facing,
+          shouldBurn,
+          breaksShield,
+          forceCrit
         );
-        if (launches && !e.isBoss && e.hp > 0 && !e.shielded) {
+        if (stunDuration > 0 && !e.isBoss && e.hp > 0) {
+          e.stunTimer = Math.max(e.stunTimer || 0, stunDuration);
+        }
+        if (this.heavyIsAerialSpike && p.action === 'heavyFinisher' && !e.isBoss && e.hp > 0) {
+          e.vy = 760;
+          e.grounded = false;
+          this.particles.push({
+            x: e.x,
+            y: e.y - 24,
+            z: e.z,
+            vx: 0,
+            vy: 0,
+            size: 76,
+            color: '#fbbf24',
+            alpha: 0.9,
+            life: 0.22,
+            maxLife: 0.22,
+            gravity: 0,
+            kind: 'ring',
+          });
+        } else if (launches && !e.isBoss && e.hp > 0 && !e.shielded) {
           e.vy = -610;
           e.grounded = false;
+        } else if (!p.grounded && p.action === 'airAttack' && !e.isBoss && e.hp > 0 && !e.shielded) {
+          // Sustain 3-hit aerial juggle height on both enemy & hero!
+          e.vy = Math.min(e.vy, -320);
+          e.grounded = false;
+          p.vy = Math.min(p.vy, -195);
         }
       }
     }
@@ -2463,19 +3793,56 @@ export class GameEngine {
       }
     }
 
+    const isStaggered = Boolean(e.brokenTimer && e.brokenTimer > 0);
     const stats = this.heroStats[this.player.hero];
     const effectiveCrit = stats.critChance + (this.bellCritBuffTimer > 0 ? 25 : 0);
-    const isCrit = forceCrit || Math.random() * 100 < effectiveCrit;
+    const isCrit = isStaggered || forceCrit || Math.random() * 100 < effectiveCrit;
     const variance = 0.9 + Math.random() * 0.2;
-    const dmg = Math.max(1, Math.round(baseDmg * variance * (isCrit ? 1.65 : 1)));
+    const dmg = Math.max(
+      1,
+      Math.round(baseDmg * variance * (isCrit ? 1.65 : 1) * (isStaggered ? 1.45 : 1))
+    );
 
     e.hp = Math.max(0, e.hp - dmg);
     e.hitFlash = 0.12;
     if (applyBurn) e.burnTimer = Math.max(e.burnTimer, 3.4);
 
+    // Posture / Stagger Break & Gold Counter Windup Interrupt Mechanics
+    if (e.maxPosture && e.maxPosture > 0 && !isStaggered && e.hp > 0) {
+      let postureDmg = Math.max(6, Math.round(dmg * (breaksShield ? 0.55 : 0.24)));
+      if (e.state === 'windup' && e.telegraphKind === 'gold' && breaksShield) {
+        e.state = 'hurt';
+        e.stateTimer = 0.45;
+        e.telegraphKind = undefined;
+        postureDmg += 42;
+        sound.playShieldBreak();
+        this.hitstop = Math.max(this.hitstop, 0.06);
+        this.triggerCameraPunch(0.52, 0.26, e.x, e.z);
+        this.recordMoveStyle('goldInterrupt', 'COUNTER INTERRUPT!', 38);
+        this.spawnFloatingNumber(e.x, e.y - e.h - 26, 'COUNTER INTERRUPT!', '#fde047', true, e.z);
+        this.spawnParticles(e.x, e.y - 46, '#fde047', 16, 'spark', e.z);
+      }
+      e.posture = Math.max(0, (e.posture ?? e.maxPosture) - postureDmg);
+      if (e.posture <= 0) {
+        e.posture = 0;
+        e.brokenTimer = e.isBoss ? 3.4 : 2.6;
+        e.state = 'hurt';
+        e.stateTimer = e.brokenTimer;
+        e.telegraphKind = undefined;
+        sound.playShieldBreak();
+        this.addShake(11, 0.22);
+        this.triggerCameraPunch(e.isBoss ? 0.78 : 0.48, 0.36, e.x, e.z);
+        this.spawnParticles(e.x, e.y - 44, '#fbbf24', 22, 'ring', e.z);
+        this.spawnFloatingNumber(e.x, e.y - e.h - 32, 'STAGGER BREAK!', '#fbbf24', true, e.z);
+        if (e.isBoss) {
+          this.showBanner(`${e.name} · POSTURE BROKEN!`, 1.7);
+        }
+      }
+    }
+
     if (!e.isBoss && e.hp > 0) {
       e.state = 'hurt';
-      e.stateTimer = e.isElite ? 0.14 : 0.22;
+      e.stateTimer = e.brokenTimer && e.brokenTimer > 0 ? e.brokenTimer : e.isElite ? 0.14 : 0.22;
       e.vx = dir * (e.isElite ? 160 : 230);
       if (e.grounded) {
         e.vy = -135;
@@ -2495,7 +3862,7 @@ export class GameEngine {
     this.hitstop = isCrit ? 0.035 : 0.018;
     this.addShake(isCrit ? 7 : 3.5, 0.1);
 
-    sound.playHit(isCrit);
+    sound.playHeroHit(this.player.hero, isCrit);
     this.spawnParticles(e.x, e.y - 44, isCrit ? '#fbbf24' : '#f8fafc', isCrit ? 14 : 8, 'spark', e.z);
     this.spawnFloatingNumber(
       e.x + (Math.random() - 0.5) * 26,
@@ -2644,6 +4011,38 @@ export class GameEngine {
       this.spawnFloatingNumber(prop.x, prop.y - 54, `+1 ${bDef.name}`, bDef.accentColor, true, pz);
       this.showToast(`Salvaged [${bDef.name}]! Press [R] to ring & shatter.`, 2.8);
       this.spawnParticles(prop.x, prop.y - 34, bDef.accentColor, 22, 'spark', pz);
+    } else if (prop.kind === 'sideQuestKey') {
+      this.keysHeld += 1;
+      sound.playStamp();
+      this.showBanner('KEY FOUND · BRASS VAULT KEY', 2.4);
+      this.showToast('Carry this key to the Sealed Vault Gate on the upper right balcony!', 3.2);
+      this.spawnFloatingNumber(prop.x, prop.y - 46, '+1 VAULT KEY', '#fbbf24', true, pz);
+      this.spawnParticles(prop.x, prop.y - 30, '#fde047', 22, 'spark', pz);
+    } else if (prop.kind === 'secretDoor') {
+      sound.playStageClear();
+      const gold = Math.round((120 + this.stage.recommendedLevel * 28) * this.getDifficultyMult().reward);
+      this.stageGold += gold;
+      this.showBanner('SECRET VAULT UNLOCKED!', 2.6);
+      this.spawnParticles(prop.x, prop.y - 38, '#5eead4', 30, 'spark', pz);
+      this.spawnFloatingNumber(prop.x, prop.y - 54, `+${gold} Silver!`, '#fbbf24', true, pz);
+      const relicLoot = generateEquipmentLoot(this.stage.recommendedLevel + 1, 'Epic');
+      this.spawnGroundLoot(prop.x - 24, prop.y - 24, pz, relicLoot);
+      const mat = 'ancientBronze' as MaterialId;
+      this.materialsFound[mat] = (this.materialsFound[mat] || 0) + 2;
+      for (let i = 0; i < 8; i++) {
+        this.orbs.push({
+          id: this.nextEntityId++,
+          x: prop.x,
+          y: prop.y - 36,
+          z: pz,
+          vx: (Math.random() - 0.5) * 320,
+          vy: -260 - Math.random() * 180,
+          vz: (Math.random() - 0.5) * 140,
+          age: 0,
+          value: 2,
+          hue: 'silver',
+        });
+      }
     } else if (prop.kind === 'relic') {
       this.relicRecovered = this.stage.relicId;
       this.stageGold += 65;
@@ -2712,6 +4111,9 @@ export class GameEngine {
 
   private updateEnemies(dt: number) {
     const p = this.player;
+    this.enemySnowTimer -= dt;
+    const carveEnemyFoot = this.enemySnowTimer <= 0;
+    if (carveEnemyFoot) this.enemySnowTimer = 0.14;
     for (const e of this.enemies) {
       if (e.state === 'dead') continue;
 
@@ -2764,102 +4166,137 @@ export class GameEngine {
                 : 132;
       const speed = baseSpeed * timeScale;
 
-      e.stateTimer -= effDt;
-
-      if (e.state === 'hurt') {
-        e.vx *= 0.88;
-        e.vz *= 0.88;
-        if (e.stateTimer <= 0) e.state = 'chase';
-      } else if (e.state === 'windup') {
-        e.vx *= 0.8;
-        e.vz *= 0.8;
-        if (e.stateTimer <= 0) {
-          e.state = 'attack';
-          e.stateTimer = 0.26;
-          e.hasDealtHit = false;
-          this.executeEnemyAttack(e);
-          e.attackPattern += 1;
-        }
-      } else if (e.state === 'attack') {
-        e.vx *= 0.9;
-        e.vz *= 0.9;
-        const isRangedOnly =
-          e.kind === 'wisp' ||
-          e.kind === 'wraith' ||
-          e.kind === 'crossbowman' ||
-          e.kind === 'collegiumAcolyte';
-        const reach = e.isBoss ? 102 : e.kind === 'fenLeech' ? 80 : 72;
-        if (
-          !e.hasDealtHit &&
-          !isRangedOnly &&
-          Math.abs(p.x - e.x) <= reach &&
-          Math.abs(p.y - e.y) <= 80 &&
-          Math.abs(p.z - e.z) <= 64
-        ) {
-          e.hasDealtHit = true;
-          this.damagePlayer(e.atk, e.facing);
-        }
-        if (e.stateTimer <= 0) {
+      if (e.brokenTimer && e.brokenTimer > 0) {
+        e.brokenTimer = Math.max(0, e.brokenTimer - dt);
+        e.state = 'hurt';
+        e.stateTimer = e.brokenTimer;
+        e.telegraphKind = undefined;
+        e.vx *= 0.82;
+        e.vz *= 0.82;
+        if (e.brokenTimer <= 0 && e.maxPosture) {
+          e.posture = e.maxPosture;
           e.state = 'recover';
-          e.stateTimer = e.isBoss ? (e.phase >= 2 ? 0.52 : 0.74) : 0.62;
+          e.stateTimer = 0.35;
         }
-      } else if (e.state === 'recover') {
-        e.vx *= 0.85;
-        e.vz *= 0.85;
-        if (e.stateTimer <= 0) e.state = 'chase';
       } else {
-        if (dist < 720 || e.zoneIndex >= 0) {
-          e.facing = dx >= 0 ? 1 : -1;
-          const isLongRanged =
-            e.kind === 'crossbowman' ||
-            e.kind === 'collegiumAcolyte' ||
+        e.stateTimer -= effDt;
+
+        if (e.state === 'hurt') {
+          e.vx *= 0.88;
+          e.vz *= 0.88;
+          if (e.stateTimer <= 0) e.state = 'chase';
+        } else if (e.state === 'windup') {
+          e.vx *= 0.8;
+          e.vz *= 0.8;
+          if (e.stateTimer <= 0) {
+            e.state = 'attack';
+            e.stateTimer = 0.26;
+            e.hasDealtHit = false;
+            this.executeEnemyAttack(e);
+            e.attackPattern += 1;
+          }
+        } else if (e.state === 'attack') {
+          e.vx *= 0.9;
+          e.vz *= 0.9;
+          const isRangedOnly =
             e.kind === 'wisp' ||
-            e.kind === 'wraith';
-          const attackDist =
-            e.kind === 'crossbowman'
-              ? 460
-              : e.kind === 'collegiumAcolyte' || e.kind === 'wisp' || e.kind === 'wraith'
-                ? 390
-                : e.kind === 'bellCultist'
-                  ? 230
-                  : e.kind === 'fenLeech'
-                    ? 155
-                    : e.isBoss
-                      ? 148
-                      : 96;
+            e.kind === 'wraith' ||
+            e.kind === 'crossbowman' ||
+            e.kind === 'collegiumAcolyte';
+          const reach = e.isBoss ? 102 : e.kind === 'fenLeech' ? 80 : 72;
+          if (
+            !e.hasDealtHit &&
+            !isRangedOnly &&
+            Math.abs(p.x - e.x) <= reach &&
+            Math.abs(p.y - e.y) <= 80 &&
+            Math.abs(p.z - e.z) <= 64
+          ) {
+            e.hasDealtHit = true;
+            this.damagePlayer(e.atk, e.facing, e.telegraphKind === 'crimson');
+          }
+          if (e.stateTimer <= 0) {
+            e.state = 'recover';
+            e.telegraphKind = undefined;
+            e.stateTimer = e.isBoss ? (e.phase >= 2 ? 0.52 : 0.74) : 0.62;
+          }
+        } else if (e.state === 'recover') {
+          e.vx *= 0.85;
+          e.vz *= 0.85;
+          if (e.stateTimer <= 0) e.state = 'chase';
+        } else {
+          if (dist < 720 || e.zoneIndex >= 0) {
+            e.facing = dx >= 0 ? 1 : -1;
+            const isLongRanged =
+              e.kind === 'crossbowman' ||
+              e.kind === 'collegiumAcolyte' ||
+              e.kind === 'wisp' ||
+              e.kind === 'wraith';
+            const attackDist =
+              e.kind === 'crossbowman'
+                ? 460
+                : e.kind === 'collegiumAcolyte' || e.kind === 'wisp' || e.kind === 'wraith'
+                  ? 390
+                  : e.kind === 'bellCultist'
+                    ? 230
+                    : e.kind === 'fenLeech'
+                      ? 155
+                      : e.isBoss
+                        ? 148
+                        : 96;
 
-          // Steer smoothly in Z depth to align with or flank the hero!
-          const desiredZ = isLongRanged ? e.z : p.z;
-          const zDiff = desiredZ - e.z;
-          e.vz = Math.abs(zDiff) > 14 ? Math.sign(zDiff) * speed * 0.68 : 0;
+            // Fair 2.5D plane alignment: ALL non-boss enemies (including ranged!) steer onto the player's Z-lane before firing!
+            const desiredZ = p.z;
+            const zDiff = desiredZ - e.z;
+            e.vz =
+              Math.abs(zDiff) > 16
+                ? Math.sign(zDiff) * speed * (isLongRanged ? 0.78 : 0.68)
+                : 0;
 
-          if (isLongRanged && dist < 135 && e.grounded) {
-            e.vx = -e.facing * speed * 0.75;
-            if (e.stateTimer <= -0.35) {
+            const startWindup = (baseWindup: number) => {
+              const isCrimson =
+                e.kind === 'bellCultist' ||
+                (e.kind === 'bossInquisitor' && e.attackPattern % 3 === 2) ||
+                (e.isBoss && e.phase >= 2 && e.attackPattern % 2 === 1) ||
+                (Boolean(e.isElite) &&
+                  (e.kind === 'automaton' || e.kind === 'shieldbearer') &&
+                  e.attackPattern % 2 === 1);
+              e.telegraphKind = isCrimson ? 'crimson' : 'gold';
+              e.aimLockX = p.x;
+              e.aimLockY = p.y - 48;
+              e.aimLockZ = isLongRanged ? e.z : p.z;
               e.state = 'windup';
-              e.stateTimer = 0.52;
+              e.stateTimer = isCrimson
+                ? e.isBoss && e.phase >= 2
+                  ? 0.58
+                  : 0.74
+                : baseWindup;
               e.vx = 0;
               e.vz = 0;
+            };
+
+            if (isLongRanged && dist < 135 && e.grounded) {
+              e.vx = -e.facing * speed * 0.75;
+              if (e.stateTimer <= -0.35 && depthDist <= 54) {
+                startWindup(0.62);
+              }
+            } else if (dist <= attackDist && (e.isBoss ? depthDist <= 78 : depthDist <= 54)) {
+              startWindup(
+                e.kind === 'crossbowman'
+                  ? 0.72
+                  : e.isBoss
+                    ? e.phase >= 2
+                      ? 0.44
+                      : 0.58
+                    : 0.5
+              );
+            } else {
+              e.state = 'chase';
+              e.vx = dist > attackDist * 0.8 ? e.facing * speed : 0;
             }
-          } else if (dist <= attackDist && (isLongRanged || depthDist <= 58)) {
-            e.state = 'windup';
-            e.stateTimer =
-              e.kind === 'crossbowman' || e.kind === 'bellCultist'
-                ? 0.62
-                : e.isBoss
-                  ? e.phase >= 2
-                    ? 0.4
-                    : 0.54
-                  : 0.46;
+          } else {
             e.vx = 0;
             e.vz = 0;
-          } else {
-            e.state = 'chase';
-            e.vx = dist > attackDist * 0.8 ? e.facing * speed : 0;
           }
-        } else {
-          e.vx = 0;
-          e.vz = 0;
         }
       }
 
@@ -2898,16 +4335,23 @@ export class GameEngine {
       }
 
       e.x = Math.max(48, Math.min(this.worldLength - 48, e.x));
+      if (carveEnemyFoot && e.grounded && e.y >= GROUND_Y - 10 && Math.hypot(e.vx, e.vz) > 35) {
+        this.renderer.carveSnow(e.x, e.z, e.isBoss ? 44 : 24, e.isBoss ? 0.65 : 0.4, false);
+      }
     }
   }
 
   private executeEnemyAttack(e: EnemyEntity) {
     const p = this.player;
-    const horiz = Math.max(60, Math.abs(p.x - e.x));
-    const vzAim = ((p.z - e.z) / horiz);
+    const targetX = e.aimLockX ?? p.x;
+    const targetY = e.aimLockY ?? p.y - 48;
+    const targetZ = e.aimLockZ ?? p.z;
+    const horiz = Math.max(60, Math.abs(targetX - e.x));
+    const vzAim = Math.max(-0.34, Math.min(0.34, (targetZ - e.z) / horiz));
+    const unblockable = e.telegraphKind === 'crimson';
 
     if (e.kind === 'wisp') {
-      const ang = Math.atan2(p.y - 48 - (e.y - 42), p.x - e.x);
+      const ang = Math.atan2(targetY - (e.y - 42), targetX - e.x);
       this.spawnProjectile({
         fromPlayer: false,
         x: e.x,
@@ -2915,7 +4359,7 @@ export class GameEngine {
         z: e.z,
         vx: Math.cos(ang) * 395,
         vy: Math.sin(ang) * 395,
-        vz: vzAim * 395,
+        vz: 0,
         radius: 10,
         damage: e.atk,
         color: '#5eead4',
@@ -2924,9 +4368,10 @@ export class GameEngine {
         maxLife: 2.2,
         pierce: false,
         kind: 'orb',
+        unblockable,
       });
     } else if (e.kind === 'wraith') {
-      const baseAng = Math.atan2(p.y - 48 - (e.y - 46), p.x - e.x);
+      const baseAng = Math.atan2(targetY - (e.y - 46), targetX - e.x);
       for (const off of [-0.14, 0.14]) {
         this.spawnProjectile({
           fromPlayer: false,
@@ -2935,7 +4380,7 @@ export class GameEngine {
           z: e.z,
           vx: Math.cos(baseAng + off) * 420,
           vy: Math.sin(baseAng + off) * 420,
-          vz: vzAim * 420,
+          vz: 0,
           radius: 10,
           damage: e.atk,
           color: '#c084fc',
@@ -2944,19 +4389,20 @@ export class GameEngine {
           maxLife: 2.1,
           pierce: false,
           kind: 'orb',
+          unblockable,
         });
       }
     } else if (e.kind === 'crossbowman') {
       sound.playSwing(false);
-      const ang = Math.atan2(p.y - 50 - (e.y - 46), p.x - e.x);
+      const ang = Math.atan2(targetY - (e.y - 46), targetX - e.x);
       this.spawnProjectile({
         fromPlayer: false,
         x: e.x + e.facing * 24,
         y: e.y - 46,
         z: e.z,
-        vx: Math.cos(ang) * 620,
-        vy: Math.sin(ang) * 620,
-        vz: vzAim * 620,
+        vx: Math.cos(ang) * 610,
+        vy: Math.sin(ang) * 610,
+        vz: 0,
         radius: 7,
         damage: e.atk,
         color: '#fca5a5',
@@ -2965,6 +4411,7 @@ export class GameEngine {
         maxLife: 1.8,
         pierce: false,
         kind: 'bolt',
+        unblockable,
       });
     } else if (e.kind === 'collegiumAcolyte') {
       for (const pitch of [-0.18, 0.06]) {
@@ -2976,7 +4423,7 @@ export class GameEngine {
           z: e.z,
           vx: Math.cos(ang) * 430,
           vy: Math.sin(ang) * 430,
-          vz: vzAim * 430,
+          vz: 0,
           radius: 11,
           damage: e.atk,
           color: '#fb923c',
@@ -2985,6 +4432,7 @@ export class GameEngine {
           maxLife: 2.0,
           pierce: false,
           kind: 'flame',
+          unblockable,
         });
       }
     } else if (e.kind === 'bellCultist') {
@@ -2996,7 +4444,7 @@ export class GameEngine {
         vx: 0,
         vy: 0,
         size: 98,
-        color: '#38bdf8',
+        color: unblockable ? '#ef4444' : '#38bdf8',
         alpha: 0.9,
         life: 0.32,
         maxLife: 0.32,
@@ -3004,7 +4452,7 @@ export class GameEngine {
         kind: 'bellWave',
       });
       if (Math.hypot(p.x - e.x, (p.z - e.z) * 1.2) <= 185 && Math.abs(p.y - e.y) <= 96) {
-        this.damagePlayer(e.atk, e.facing);
+        this.damagePlayer(e.atk, e.facing, unblockable);
         e.hasDealtHit = true;
       }
       for (const dir of [-1, 1]) {
@@ -3015,7 +4463,7 @@ export class GameEngine {
           z: e.z,
           vx: dir * 370,
           vy: 0,
-          vz: vzAim * 220,
+          vz: 0,
           radius: 10,
           damage: Math.round(e.atk * 0.85),
           color: '#38bdf8',
@@ -3024,6 +4472,7 @@ export class GameEngine {
           maxLife: 1.5,
           pierce: false,
           kind: 'orb',
+          unblockable: false,
         });
       }
     } else if (e.kind === 'fenLeech') {
@@ -3047,7 +4496,7 @@ export class GameEngine {
             z: e.z,
             vx: Math.cos(ang) * 460,
             vy: Math.sin(ang) * 460,
-            vz: vzAim * 460,
+            vz: vzAim * 280,
             radius: 11,
             damage: e.atk,
             color: '#e879f9',
@@ -3056,6 +4505,7 @@ export class GameEngine {
             maxLife: 2.0,
             pierce: false,
             kind: 'orb',
+            unblockable,
           });
         }
       } else {
@@ -3066,7 +4516,7 @@ export class GameEngine {
           vx: 0,
           vy: 0,
           size: 130,
-          color: '#e879f9',
+          color: unblockable ? '#ef4444' : '#e879f9',
           alpha: 0.95,
           life: 0.36,
           maxLife: 0.36,
@@ -3074,7 +4524,7 @@ export class GameEngine {
           kind: 'bellWave',
         });
         if (Math.hypot(p.x - e.x, (p.z - e.z) * 1.2) <= 215 && Math.abs(p.y - e.y) <= 105) {
-          this.damagePlayer(Math.round(e.atk * 1.15), e.facing);
+          this.damagePlayer(Math.round(e.atk * 1.15), e.facing, unblockable);
           e.hasDealtHit = true;
         }
       }
@@ -3088,15 +4538,16 @@ export class GameEngine {
           z: e.z,
           vx: e.facing * (410 + k * 55),
           vy: (k - 0.5) * 45,
-          vz: vzAim * 360,
+          vz: vzAim * 220,
           radius: 11,
           damage: e.atk,
-          color: '#f97316',
+          color: unblockable ? '#ef4444' : '#f97316',
           glowColor: '#991b1b',
           life: 1.9,
           maxLife: 1.9,
           pierce: false,
           kind: 'flame',
+          unblockable,
         });
       }
     } else {
@@ -3105,18 +4556,31 @@ export class GameEngine {
     }
   }
 
-  private damagePlayer(rawAtk: number, knockDir: 1 | -1) {
+  private damagePlayer(rawAtk: number, knockDir: 1 | -1, unblockable = false) {
     const p = this.player;
+    if (this.perfectDodgeWindow > 0) {
+      this.triggerBellStepSuccess();
+      return;
+    }
     if (p.invulnTimer > 0 || this.bellAegisTimer > 0) return;
 
-    const inBastion = this.isInsideGarrenBastion();
+    const inBastion = !unblockable && this.isInsideGarrenBastion();
     const stats = this.heroStats[p.hero];
-    const effDef = stats.def * (inBastion ? 1.45 : 1.0);
-    const dmg = Math.max(3, Math.round((rawAtk - effDef * 0.45) * (inBastion ? 0.72 : 1)));
+    const effDef = unblockable ? stats.def * 0.5 : stats.def * (inBastion ? 1.45 : 1.0);
+    const dmg = Math.max(
+      3,
+      Math.round(
+        (rawAtk - effDef * 0.45) * (unblockable ? 1.12 : inBastion ? 0.72 : 1)
+      )
+    );
     this.heroHp[p.hero] = Math.max(0, this.heroHp[p.hero] - dmg);
     this.damageTaken += dmg;
     this.comboCount = 0;
     this.comboTimer = 0;
+    this.styleScore = 0;
+    this.recentMoveKeys = [];
+    this.lastMoveName = null;
+    this.lastMoveTimer = 0;
     p.invulnTimer = 0.75;
 
     // Garren's Bastion grants Super-Armor poise (no hurt stun/knockback while inside!)
@@ -3232,12 +4696,16 @@ export class GameEngine {
             Math.abs((proj.z ?? 0) - e.z) <= 68
           ) {
             proj.hitIds.add(e.id);
+            if (proj.appliesSlow && e.hp > 0) {
+              e.slowTimer = Math.max(e.slowTimer, 2.6);
+            }
             this.damageEnemy(
               e,
               proj.damage,
               proj.vx >= 0 ? 1 : -1,
               Boolean(proj.appliesBurn),
-              proj.kind === 'echoBell' || (proj.pierce && proj.kind === 'flame')
+              proj.kind === 'echoBell' || (proj.pierce && proj.kind === 'flame'),
+              Boolean(proj.forceCrit)
             );
             if (!proj.pierce) {
               proj.life = 0;
@@ -3246,12 +4714,57 @@ export class GameEngine {
           }
         }
       } else {
+        // Bell-Deflect: Active melee swings reflect incoming enemy projectiles back as blue crits!
+        const swingingMelee =
+          (p.action === 'attack1' ||
+            p.action === 'attack2' ||
+            p.action === 'attack3' ||
+            p.action === 'heavy1' ||
+            p.action === 'airAttack' ||
+            p.action === 'dashAttack' ||
+            p.action === 'counterStrike' ||
+            p.action === 'skill') &&
+          p.actionTimer <= p.actionDuration * 0.85 &&
+          (p.hero === 'alina' ||
+            p.hero === 'garren' ||
+            p.action === 'dashAttack' ||
+            p.action === 'counterStrike');
+
+        if (
+          swingingMelee &&
+          Math.abs(proj.x - (p.x + p.facing * 40)) <= 64 + proj.radius &&
+          Math.abs(proj.y - (p.y - 48)) <= 56 + proj.radius &&
+          Math.abs((proj.z ?? 0) - p.z) <= 64
+        ) {
+          proj.fromPlayer = true;
+          proj.vx = (proj.vx >= 0 ? -1 : 1) * Math.max(640, Math.abs(proj.vx) * 1.35);
+          proj.vy *= -0.4;
+          proj.vz = 0;
+          proj.life = 1.4;
+          proj.damage = Math.max(
+            proj.damage * 2,
+            Math.round(this.heroStats[p.hero].atk * 1.55)
+          );
+          proj.color = '#38bdf8';
+          proj.glowColor = '#fbbf24';
+          proj.forceCrit = true;
+          proj.unblockable = false;
+          proj.hitIds.clear();
+          sound.playLinkSwap();
+          this.hitstop = Math.max(this.hitstop, 0.045);
+          this.addUltCharge(8);
+          this.recordMoveStyle('bellDeflect', 'BELL-DEFLECT!', 32);
+          this.spawnParticles(proj.x, proj.y, '#38bdf8', 12, 'spark', proj.z);
+          this.spawnFloatingNumber(proj.x, proj.y - 26, 'DEFLECT!', '#7dd3fc', true, proj.z);
+          continue;
+        }
+
         if (
           Math.abs(proj.x - p.x) <= 30 + proj.radius &&
           Math.abs(proj.y - (p.y - 46)) <= 46 &&
           Math.abs((proj.z ?? 0) - p.z) <= 46
         ) {
-          this.damagePlayer(proj.damage, proj.vx >= 0 ? 1 : -1);
+          this.damagePlayer(proj.damage, proj.vx >= 0 ? 1 : -1, Boolean(proj.unblockable));
           proj.life = 0;
         }
       }
@@ -3360,6 +4873,13 @@ export class GameEngine {
         }
       } else if (!prop.opened && prop.kind === 'relic') {
         this.openProp(prop);
+      } else if (!prop.opened && prop.kind === 'sideQuestKey') {
+        this.openProp(prop);
+      } else if (!prop.opened && prop.kind === 'secretDoor') {
+        this.interactPrompt =
+          this.keysHeld > 0
+            ? 'Press [F] to Unlock Sealed Secret Vault! (Consumes 1 Brass Key)'
+            : 'Locked Secret Vault — Find the Brass Vault Key on the Sky-Balconies!';
       } else if (!prop.opened && prop.kind === 'bellCache') {
         this.interactPrompt = 'Attack or Press [F] to Crack Lead-Lined Artificial Bell Coffer';
       } else if (!prop.opened && prop.kind === 'chest') {
@@ -3560,6 +5080,10 @@ export class GameEngine {
         Math.max(0, Math.min(100, (((this.player.z || 0) + 142) / 284) * 100))
       ),
       inBalconyZone: (this.player.z || 0) <= 24,
+      styleRank: this.getStyleRank(),
+      lastMoveName: this.lastMoveTimer > 0 ? this.lastMoveName : null,
+      counterReady: this.counterReadyTimer > 0,
+      comboBranchHint: this.getComboBranchHint(),
       zoneBanner: this.zoneBanner,
       goIndicator: this.goIndicatorTimer > 0,
       boss: activeBoss
@@ -3569,6 +5093,10 @@ export class GameEngine {
             hp: activeBoss.hp,
             maxHp: activeBoss.maxHp,
             phase: activeBoss.phase,
+            posture: activeBoss.posture ?? 0,
+            maxPosture: activeBoss.maxPosture ?? 0,
+            brokenTimer: activeBoss.brokenTimer ?? 0,
+            telegraphKind: activeBoss.state === 'windup' ? activeBoss.telegraphKind : undefined,
           }
         : null,
       interactPrompt: this.interactPrompt,
@@ -3578,6 +5106,9 @@ export class GameEngine {
       unspentStatPoints: this.save.statPoints,
       unspentSkillPoints: this.save.skillPoints,
       recentToast: this.recentToast,
+      keysHeld: this.keysHeld,
+      secretsFound: this.secretsFound,
+      totalSecrets: this.totalSecrets,
     });
   }
 
@@ -3620,6 +5151,13 @@ export class GameEngine {
         }
       : null;
 
+    const perfectDodgeFlash = this.perfectDodgeFlash
+      ? {
+          alpha:
+            Math.max(0, 1 - this.perfectDodgeFlash.timer / this.perfectDodgeFlash.duration) * 0.42,
+        }
+      : null;
+
     const auraColor =
       this.bellAegisTimer > 0
         ? '#fbbf24'
@@ -3644,10 +5182,14 @@ export class GameEngine {
       aoeZones: this.aoeZones,
       ultimateStrikes: this.ultimateStrikes,
       ultFlash,
+      perfectDodgeFlash,
       floatingNumbers: this.floatingNumbers,
       afterimages: this.afterimages,
       aimOverlay,
       bellShockwave,
+      cameraZoomPunch: this.camPunch,
+      cameraFocusX: this.camPunchFocusX,
+      cameraFocusZ: this.camPunchFocusZ,
     });
   }
 }

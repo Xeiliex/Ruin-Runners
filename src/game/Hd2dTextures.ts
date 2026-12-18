@@ -3,9 +3,10 @@ import {
   getBellSpriteCanvas,
   getEnemySpriteCanvas,
   getHeroSpriteCanvas,
+  getNpcSpriteCanvas,
   type HeroFrameKey,
 } from './PixelArtSprites';
-import type { ArtificialBellId, EnemyKind, HeroId, StageTheme } from './types';
+import type { ArtificialBellId, CampNpcKind, EnemyKind, HeroId, StageTheme } from './types';
 
 // ==================== HIGH-RES PROCEDURAL PBR ENVIRONMENT TEXTURES ====================
 export interface ThemeTextureSet {
@@ -16,6 +17,24 @@ export interface ThemeTextureSet {
   groundMap: THREE.CanvasTexture;
   runeMap: THREE.CanvasTexture;
   baseRingMap: THREE.CanvasTexture;
+}
+
+export interface BuildingTextureSet {
+  plasterMap: THREE.CanvasTexture;
+  plasterBump: THREE.CanvasTexture;
+  brickMap: THREE.CanvasTexture;
+  brickBump: THREE.CanvasTexture;
+  woodPlankMap: THREE.CanvasTexture;
+  woodPlankBump: THREE.CanvasTexture;
+  roofShingleMap: THREE.CanvasTexture;
+  roofShingleBump: THREE.CanvasTexture;
+  stoneWallMap: THREE.CanvasTexture;
+  stoneWallBump: THREE.CanvasTexture;
+}
+
+function hash01(seed: number): number {
+  const s = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+  return s - Math.floor(s);
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -49,7 +68,18 @@ export function createThemeTextureSet(
   maxAnisotropy: number
 ): ThemeTextureSet {
   const pal =
-    theme === 'tollhouse'
+    theme === 'camp'
+      ? {
+          stone: '#736858',
+          stoneHi: '#948671',
+          stoneDark: '#574e42',
+          moss: '#4c8038',
+          mossHi: '#6ca84e',
+          mortar: '#261f18',
+          grass: '#3d7330',
+          rune: '#fbbf24',
+        }
+      : theme === 'tollhouse'
       ? {
           stone: '#6b6255',
           stoneHi: '#8c806c',
@@ -265,24 +295,39 @@ export function createThemeTextureSet(
   const masonryMap = configurePbrMap(new THREE.CanvasTexture(mCol), true, 2, 2, maxAnisotropy);
   const masonryBump = configurePbrMap(new THREE.CanvasTexture(mBump), false, 2, 2, maxAnisotropy);
 
-  // 3. Lush Surrounding Meadow / Forest Floor
+  // 3. Organic Lush Meadow / Forest Floor (deterministic hash avoids periodic striping stripes)
   const [gCol, gCtx] = makeCanvas(256, 256);
   gCtx.fillStyle = pal.grass;
   gCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 520; i++) {
-    const gx = (i * 53) % 256;
-    const gy = (i * 97) % 256;
+  // Soft organic moss & soil patches wrapped cleanly across tile seams
+  for (let i = 0; i < 95; i++) {
+    const px = hash01(i * 3.17) * 256;
+    const py = hash01(i * 5.91 + 11) * 256;
+    const rad = 10 + hash01(i * 7.13 + 3) * 18;
+    gCtx.fillStyle = i % 2 === 0 ? 'rgba(18, 34, 14, 0.14)' : 'rgba(165, 224, 108, 0.1)';
+    for (const ox of [-256, 0, 256]) {
+      for (const oy of [-256, 0, 256]) {
+        gCtx.beginPath();
+        gCtx.arc(px + ox, py + oy, rad, 0, Math.PI * 2);
+        gCtx.fill();
+      }
+    }
+  }
+  // Natural blade flecks & clover highlights
+  for (let i = 0; i < 420; i++) {
+    const gx = Math.floor(hash01(i * 1.73 + 29) * 254);
+    const gy = Math.floor(hash01(i * 2.41 + 57) * 254);
     gCtx.fillStyle =
-      i % 4 === 0
+      i % 5 === 0
         ? pal.mossHi
         : i % 3 === 0
           ? pal.moss
-          : i % 3 === 1
-            ? 'rgba(180,235,120,0.18)'
-            : 'rgba(15,28,12,0.24)';
-    gCtx.fillRect(gx, gy, 5, 5);
+          : i % 2 === 0
+            ? 'rgba(175, 232, 114, 0.14)'
+            : 'rgba(14, 26, 10, 0.18)';
+    gCtx.fillRect(gx, gy, 3 + (i % 3), 2 + (i % 2));
   }
-  const groundMap = configurePbrMap(new THREE.CanvasTexture(gCol), true, 24, 14, maxAnisotropy);
+  const groundMap = configurePbrMap(new THREE.CanvasTexture(gCol), true, 18, 12, maxAnisotropy);
 
   // 4. Brasswright Harmonic Courtyard Rune Circle (Emissive Texture)
   const [rCan, rCtx] = makeCanvas(256, 256);
@@ -356,11 +401,284 @@ export function createThemeTextureSet(
   return { cobbleMap, cobbleBump, masonryMap, masonryBump, groundMap, runeMap, baseRingMap };
 }
 
+/**
+ * Hand-crafted procedural PBR material sets for Wayside Salvage Camp cottages & shops:
+ * Tudor plaster + oak framing, kiln-fired brick, weathered timber planks, overlapping shingles, and dressed ashlar stone.
+ */
+export function createBuildingTextureSet(maxAnisotropy: number): BuildingTextureSet {
+  const aniso = Math.min(8, Math.max(1, maxAnisotropy));
+
+  // 1. Tudor Wattle-and-Daub Plaster with Dark Oak Half-Timber Framing (256x256)
+  const [pCol, pCtx] = makeCanvas(256, 256);
+  const [pBump, pBCtx] = makeCanvas(256, 256);
+  pCtx.fillStyle = '#c9baa0';
+  pCtx.fillRect(0, 0, 256, 256);
+  pBCtx.fillStyle = '#848484';
+  pBCtx.fillRect(0, 0, 256, 256);
+
+  // Subtle stucco mottling wrapped cleanly across seams
+  for (let i = 0; i < 160; i++) {
+    const px = hash01(i * 2.13 + 7) * 256;
+    const py = hash01(i * 4.71 + 19) * 256;
+    const r = 8 + hash01(i * 6.37) * 18;
+    const dark = i % 2 === 0;
+    pCtx.fillStyle = dark ? 'rgba(130, 112, 86, 0.14)' : 'rgba(246, 236, 216, 0.16)';
+    pBCtx.fillStyle = dark ? 'rgba(92, 92, 92, 0.25)' : 'rgba(176, 176, 176, 0.22)';
+    for (const ox of [-256, 0, 256]) {
+      for (const oy of [-256, 0, 256]) {
+        pCtx.beginPath();
+        pCtx.arc(px + ox, py + oy, r, 0, Math.PI * 2);
+        pCtx.fill();
+        pBCtx.beginPath();
+        pBCtx.arc(px + ox, py + oy, r, 0, Math.PI * 2);
+        pBCtx.fill();
+      }
+    }
+  }
+  // Fine mineral lime speckles
+  for (let i = 0; i < 550; i++) {
+    const sx = Math.floor(hash01(i * 1.43 + 101) * 254);
+    const sy = Math.floor(hash01(i * 3.11 + 211) * 254);
+    pCtx.fillStyle = i % 3 === 0 ? 'rgba(90, 74, 54, 0.18)' : 'rgba(252, 244, 228, 0.2)';
+    pCtx.fillRect(sx, sy, 2 + (i % 3), 2);
+  }
+  // Dark oak half-timber border & mid-rail beams
+  const drawOakBeam = (x: number, y: number, w: number, h: number) => {
+    pCtx.fillStyle = '#472f1e';
+    pCtx.fillRect(x, y, w, h);
+    pCtx.fillStyle = 'rgba(255, 224, 180, 0.12)';
+    pCtx.fillRect(x, y, w, Math.min(3, h));
+    pCtx.fillStyle = 'rgba(20, 12, 6, 0.35)';
+    pCtx.fillRect(x, y + h - Math.min(3, h), w, Math.min(3, h));
+    pBCtx.fillStyle = '#e0e0e0';
+    pBCtx.fillRect(x, y, w, h);
+  };
+  drawOakBeam(0, 0, 256, 16);
+  drawOakBeam(0, 120, 256, 14);
+  drawOakBeam(0, 242, 256, 14);
+  drawOakBeam(0, 0, 14, 256);
+  drawOakBeam(121, 0, 14, 256);
+  drawOakBeam(242, 0, 14, 256);
+
+  // Diagonal Tudor corner braces
+  pCtx.save();
+  pCtx.strokeStyle = '#472f1e';
+  pCtx.lineWidth = 10;
+  pBCtx.save();
+  pBCtx.strokeStyle = '#dcdcdc';
+  pBCtx.lineWidth = 10;
+  for (const [x1, y1, x2, y2] of [
+    [12, 118, 66, 14],
+    [244, 118, 190, 14],
+  ]) {
+    pCtx.beginPath();
+    pCtx.moveTo(x1, y1);
+    pCtx.lineTo(x2, y2);
+    pCtx.stroke();
+    pBCtx.beginPath();
+    pBCtx.moveTo(x1, y1);
+    pBCtx.lineTo(x2, y2);
+    pBCtx.stroke();
+  }
+  pCtx.restore();
+  pBCtx.restore();
+
+  const plasterMap = configurePbrMap(new THREE.CanvasTexture(pCol), true, 1, 1, aniso);
+  const plasterBump = configurePbrMap(new THREE.CanvasTexture(pBump), false, 1, 1, aniso);
+
+  // 2. Kiln-Fired Terracotta & Soot Brick Masonry (256x256)
+  const [bCol, bCtx] = makeCanvas(256, 256);
+  const [bBump, bBCtx] = makeCanvas(256, 256);
+  bCtx.fillStyle = '#3b2820';
+  bCtx.fillRect(0, 0, 256, 256);
+  bBCtx.fillStyle = '#242424';
+  bBCtx.fillRect(0, 0, 256, 256);
+
+  const brickPalette = ['#7d3724', '#8f432b', '#6b2e1e', '#994e32', '#733422'];
+  const rows = 8;
+  const cols = 4;
+  const bh = 256 / rows;
+  const bw = 256 / cols;
+  for (let r = 0; r < rows; r++) {
+    const offset = (r % 2) * (bw * 0.5);
+    for (let c = -1; c <= cols; c++) {
+      const seed = r * 31 + c * 17 + 5;
+      const x = c * bw + offset + 2;
+      const y = r * bh + 2;
+      const w = bw - 4;
+      const h = bh - 4;
+      const shade = brickPalette[Math.floor(hash01(seed) * brickPalette.length)];
+      bCtx.fillStyle = shade;
+      bCtx.fillRect(x, y, w, h);
+      bCtx.fillStyle = 'rgba(255, 224, 190, 0.14)';
+      bCtx.fillRect(x, y, w, 3);
+      bCtx.fillStyle = 'rgba(20, 8, 4, 0.28)';
+      bCtx.fillRect(x, y + h - 3, w, 3);
+      // Subtle kiln scorch speckling
+      for (let s = 0; s < 5; s++) {
+        const sx = x + hash01(seed + s * 3.7) * (w - 4);
+        const sy = y + hash01(seed + s * 7.1) * (h - 4);
+        bCtx.fillStyle = s % 2 === 0 ? 'rgba(32, 16, 10, 0.24)' : 'rgba(235, 168, 120, 0.12)';
+        bCtx.fillRect(sx, sy, 4, 2);
+      }
+      bBCtx.fillStyle = '#cfcfcf';
+      bBCtx.fillRect(x, y, w, h);
+      bBCtx.fillStyle = '#ededed';
+      bBCtx.fillRect(x + 2, y + 2, w - 4, h - 5);
+    }
+  }
+  const brickMap = configurePbrMap(new THREE.CanvasTexture(bCol), true, 1.5, 1.5, aniso);
+  const brickBump = configurePbrMap(new THREE.CanvasTexture(bBump), false, 1.5, 1.5, aniso);
+
+  // 3. Weathered Oak Plank Timber (256x256 — used for floors, wainscot, beams & shutters)
+  const [wCol, wCtx] = makeCanvas(256, 256);
+  const [wBump, wBCtx] = makeCanvas(256, 256);
+  wCtx.fillStyle = '#4c3220';
+  wCtx.fillRect(0, 0, 256, 256);
+  wBCtx.fillStyle = '#282828';
+  wBCtx.fillRect(0, 0, 256, 256);
+
+  const plankTones = ['#94663f', '#845935', '#9e6f46', '#7b5130'];
+  const plankRows = 6;
+  const ph = 256 / plankRows;
+  for (let p = 0; p < plankRows; p++) {
+    const py = p * ph;
+    const tone = plankTones[Math.floor(hash01(p * 19 + 3) * plankTones.length)];
+    wCtx.fillStyle = tone;
+    wCtx.fillRect(0, py + 2, 256, ph - 3);
+    wCtx.fillStyle = 'rgba(255, 224, 184, 0.1)';
+    wCtx.fillRect(0, py + 2, 256, 3);
+    wBCtx.fillStyle = '#c8c8c8';
+    wBCtx.fillRect(0, py + 2, 256, ph - 3);
+
+    // Fine longitudinal wood grain lines
+    for (let g = 0; g < 18; g++) {
+      const gy = py + 5 + hash01(p * 41 + g * 5.3) * (ph - 10);
+      const gx = hash01(p * 23 + g * 9.7) * 200;
+      const gw = 35 + hash01(p * 13 + g * 3.1) * 90;
+      wCtx.fillStyle = g % 2 === 0 ? 'rgba(42, 22, 10, 0.2)' : 'rgba(225, 178, 130, 0.12)';
+      wCtx.fillRect(gx % 256, gy, gw, 2);
+      wCtx.fillRect((gx % 256) - 256, gy, gw, 2);
+    }
+
+    // Staggered plank butt joints & forged nail heads
+    const jointX = Math.floor(hash01(p * 29 + 11) * 190 + 30);
+    wCtx.fillStyle = '#2d1c10';
+    wCtx.fillRect(jointX, py + 2, 3, ph - 3);
+    wBCtx.fillStyle = '#303030';
+    wBCtx.fillRect(jointX, py + 2, 3, ph - 3);
+    for (const nx of [jointX - 8, jointX + 8]) {
+      wCtx.fillStyle = '#241914';
+      wCtx.fillRect(nx, py + 8, 3, 3);
+      wCtx.fillRect(nx, py + ph - 10, 3, 3);
+    }
+  }
+  const woodPlankMap = configurePbrMap(new THREE.CanvasTexture(wCol), true, 1.5, 1.5, aniso);
+  const woodPlankBump = configurePbrMap(new THREE.CanvasTexture(wBump), false, 1.5, 1.5, aniso);
+
+  // 4. Overlapping Scalloped Roof Shingles (256x256 — neutral value so slate/cedar tints read cleanly)
+  const [rCol, rCtx] = makeCanvas(256, 256);
+  const [rBump, rBCtx] = makeCanvas(256, 256);
+  rCtx.fillStyle = '#5a5a5a';
+  rCtx.fillRect(0, 0, 256, 256);
+  rBCtx.fillStyle = '#3a3a3a';
+  rBCtx.fillRect(0, 0, 256, 256);
+
+  const shingleRows = 8;
+  const shingleCols = 8;
+  const sh = 256 / shingleRows;
+  const sw = 256 / shingleCols;
+  for (let row = 0; row < shingleRows; row++) {
+    const xShift = (row % 2) * (sw * 0.5);
+    const yTop = row * sh;
+    for (let col = -1; col <= shingleCols; col++) {
+      const seed = row * 47 + col * 19 + 8;
+      const sx = col * sw + xShift + 1;
+      const val = Math.floor(136 + (hash01(seed) - 0.5) * 34);
+      rCtx.fillStyle = `rgb(${val}, ${val}, ${val})`;
+      rCtx.beginPath();
+      rCtx.moveTo(sx, yTop);
+      rCtx.lineTo(sx + sw - 2, yTop);
+      rCtx.lineTo(sx + sw - 2, yTop + sh - 5);
+      rCtx.quadraticCurveTo(sx + (sw - 2) * 0.5, yTop + sh + 3, sx, yTop + sh - 5);
+      rCtx.closePath();
+      rCtx.fill();
+
+      // Overlap shadow lip & highlight edge
+      rCtx.strokeStyle = 'rgba(12, 12, 14, 0.48)';
+      rCtx.lineWidth = 2.5;
+      rCtx.stroke();
+      rCtx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+      rCtx.fillRect(sx + 3, yTop + 2, sw - 8, 2);
+
+      // Matching bump height gradient from top (tucked under) to bottom lip (raised)
+      const bg = rBCtx.createLinearGradient(0, yTop, 0, yTop + sh);
+      bg.addColorStop(0, '#787878');
+      bg.addColorStop(0.82, '#ebebeb');
+      bg.addColorStop(1, '#262626');
+      rBCtx.fillStyle = bg;
+      rBCtx.fillRect(sx, yTop, sw - 2, sh);
+    }
+  }
+  const roofShingleMap = configurePbrMap(new THREE.CanvasTexture(rCol), true, 2, 1.4, aniso);
+  const roofShingleBump = configurePbrMap(new THREE.CanvasTexture(rBump), false, 2, 1.4, aniso);
+
+  // 5. Dressed Warm Ashlar Building Stonework (256x256 — for Bram's Salvage Smithy & Chimneys)
+  const [sCol, sCtx] = makeCanvas(256, 256);
+  const [sBump, sBCtx] = makeCanvas(256, 256);
+  sCtx.fillStyle = '#3b332b';
+  sCtx.fillRect(0, 0, 256, 256);
+  sBCtx.fillStyle = '#202020';
+  sBCtx.fillRect(0, 0, 256, 256);
+
+  const ashlarPalette = ['#8c7f6d', '#9e907b', '#7a6f5f', '#a69882', '#827665'];
+  const sRows = 6;
+  const sCols = 4;
+  const sH = 256 / sRows;
+  const sW = 256 / sCols;
+  for (let r = 0; r < sRows; r++) {
+    const off = (r % 2) * (sW * 0.5);
+    for (let c = -1; c <= sCols; c++) {
+      const seed = r * 53 + c * 23 + 17;
+      const x = c * sW + off + 2;
+      const y = r * sH + 2;
+      const w = sW - 4;
+      const h = sH - 4;
+      sCtx.fillStyle = ashlarPalette[Math.floor(hash01(seed) * ashlarPalette.length)];
+      sCtx.fillRect(x, y, w, h);
+      sCtx.fillStyle = 'rgba(255, 248, 230, 0.16)';
+      sCtx.fillRect(x, y, w, 3);
+      sCtx.fillStyle = 'rgba(24, 18, 12, 0.25)';
+      sCtx.fillRect(x, y + h - 3, w, 3);
+      sBCtx.fillStyle = '#d4d4d4';
+      sBCtx.fillRect(x, y, w, h);
+      sBCtx.fillStyle = '#f0f0f0';
+      sBCtx.fillRect(x + 3, y + 3, w - 6, h - 6);
+    }
+  }
+  const stoneWallMap = configurePbrMap(new THREE.CanvasTexture(sCol), true, 1.4, 1.4, aniso);
+  const stoneWallBump = configurePbrMap(new THREE.CanvasTexture(sBump), false, 1.4, 1.4, aniso);
+
+  return {
+    plasterMap,
+    plasterBump,
+    brickMap,
+    brickBump,
+    woodPlankMap,
+    woodPlankBump,
+    roofShingleMap,
+    roofShingleBump,
+    stoneWallMap,
+    stoneWallBump,
+  };
+}
+
 // ==================== CRISP HD-2D PIXEL SPRITE TEXTURE CACHE ====================
-const SPRITE_BAKE_REV = 'v5_hd2d_3q_depth';
+const SPRITE_BAKE_REV = 'v6_hd2d_combos_bosses';
 const heroTexCache = new Map<string, THREE.CanvasTexture>();
 const enemyTexCache = new Map<string, THREE.CanvasTexture>();
 const bellTexCache = new Map<string, THREE.CanvasTexture>();
+const npcTexCache = new Map<string, THREE.CanvasTexture>();
 
 function makeCrispSpriteTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
@@ -412,5 +730,66 @@ export function getBellSpriteTexture(
     tex = makeCrispSpriteTexture(getBellSpriteCanvas(bellId, cracked));
     bellTexCache.set(key, tex);
   }
+  return tex;
+}
+
+export function getNpcSpriteTexture(kind: CampNpcKind, frameIdx: number): THREE.CanvasTexture {
+  const f = frameIdx % 2;
+  const key = `${SPRITE_BAKE_REV}_npc_${kind}_${f}`;
+  let tex = npcTexCache.get(key);
+  if (!tex) {
+    tex = makeCrispSpriteTexture(getNpcSpriteCanvas(kind, f));
+    npcTexCache.set(key, tex);
+  }
+  return tex;
+}
+
+/**
+ * Generates a horizontally seamless 512x128 drifting valley/ruin fog ribbon texture
+ * that tiles smoothly along U for multi-layer depth parallax.
+ */
+export function createFogRibbonTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 128);
+  ctx.clearRect(0, 0, 512, 128);
+
+  // Overlapping soft horizontal cloud puffs wrapped across x = 0 and x = 512 for seamless tiling
+  const puffs = [
+    { x: 64, y: 74, rx: 110, ry: 42, a: 0.42 },
+    { x: 185, y: 60, rx: 130, ry: 48, a: 0.36 },
+    { x: 320, y: 78, rx: 120, ry: 44, a: 0.44 },
+    { x: 440, y: 64, rx: 115, ry: 46, a: 0.38 },
+  ];
+  for (const pf of puffs) {
+    for (const wrapX of [pf.x, pf.x - 512, pf.x + 512]) {
+      ctx.save();
+      ctx.translate(wrapX, pf.y);
+      ctx.scale(1, pf.ry / pf.rx);
+      const g = ctx.createRadialGradient(0, 0, 4, 0, 0, pf.rx);
+      g.addColorStop(0, `rgba(255, 255, 255, ${pf.a})`);
+      g.addColorStop(0.55, `rgba(255, 255, 255, ${pf.a * 0.45})`);
+      g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, pf.rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Soft vertical edge feathering so top and bottom edges never show seams
+  ctx.globalCompositeOperation = 'destination-in';
+  const vMask = ctx.createLinearGradient(0, 0, 0, 128);
+  vMask.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  vMask.addColorStop(0.28, 'rgba(255, 255, 255, 1)');
+  vMask.addColorStop(0.75, 'rgba(255, 255, 255, 0.85)');
+  vMask.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = vMask;
+  ctx.fillRect(0, 0, 512, 128);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
   return tex;
 }

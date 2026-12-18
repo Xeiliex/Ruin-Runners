@@ -162,7 +162,54 @@ export interface ForgeTier {
   auraColor: string;
 }
 
+export type ResonanceSocketId =
+  | 'cinderEdge'
+  | 'stillchimeCore'
+  | 'vaelorWard'
+  | 'echoSiphon'
+  | 'stormFletch'
+  | 'sovereignSeal';
+
+export interface ResonanceSocketDef {
+  id: ResonanceSocketId;
+  name: string;
+  subtitle: string;
+  accentColor: string;
+  echoCost: number;
+  goldCost: number;
+  materials: Partial<Record<MaterialId, number>>;
+  effectSummary: string;
+  bonuses: {
+    atk?: number;
+    critChance?: number;
+    maxHp?: number;
+    def?: number;
+    skillPowerBonus?: number;
+    lifesteal?: number;
+    linkBonus?: number;
+  };
+}
+
+export interface MoveListEntry {
+  id: string;
+  name: string;
+  input: string;
+  category: 'Core Combo' | 'Heavy Branch' | 'Aerial & Dodge' | 'Counter & Bell';
+  hero?: HeroId;
+  summary: string;
+}
+
+export interface BestiaryEntry {
+  kind: EnemyKind;
+  name: string;
+  category: 'Ruin Foe' | 'Ranged' | 'Heavy / Shield' | 'Boss';
+  region: string;
+  threatNote: string;
+  counterTip: string;
+}
+
 export type StageTheme =
+  | 'camp'
   | 'tollhouse'
   | 'granary'
   | 'watchtower'
@@ -170,7 +217,26 @@ export type StageTheme =
   | 'kiln'
   | 'caveApproach';
 
+export type WeatherKind = 'breeze' | 'rain' | 'snow' | 'mist' | 'embers';
+
+export type CampNpcKind = 'smith' | 'brasswright' | 'cook' | 'quartermaster';
+
+export interface CampNpcEntity {
+  id: string;
+  name: string;
+  role: string;
+  kind: CampNpcKind | HeroId;
+  isHero?: boolean;
+  x: number;
+  y: number;
+  z: number;
+  facing: 1 | -1;
+  stationTab?: 'chapters' | 'bells' | 'outpost' | 'party' | 'forge' | 'hearth' | 'codex';
+  promptLabel?: string;
+}
+
 export type StageRank = 'S' | 'A' | 'B' | 'C';
+export type RunDifficulty = 'normal' | 'veteran' | 'ascendant';
 
 export interface StageConfig {
   id: string;
@@ -192,6 +258,7 @@ export interface StageConfig {
   relicName: string;
   isFinalApproach?: boolean;
   isContract?: boolean;
+  isBossRush?: boolean;
   unlockStageReq?: number;
 }
 
@@ -222,6 +289,7 @@ export interface SaveData {
   clearedStages: string[];
   allocatedAttributes: Record<HeroId, HeroAttributes>;
   weaponTiers: Record<HeroId, number>;
+  weaponSockets: Record<HeroId, ResonanceSocketId | null>;
   skills: Record<string, number>;
   equipped: Record<HeroId, Record<GearSlot, string | null>>;
   inventory: EquipmentItem[];
@@ -287,6 +355,10 @@ export interface HudSnapshot {
   stageProgress: number;
   playerDepthPct: number;
   inBalconyZone: boolean;
+  styleRank: 'D' | 'C' | 'B' | 'A' | 'S' | 'SS' | null;
+  lastMoveName: string | null;
+  counterReady: boolean;
+  comboBranchHint: string | null;
   zoneBanner: string | null;
   goIndicator: boolean;
   boss: {
@@ -295,6 +367,10 @@ export interface HudSnapshot {
     hp: number;
     maxHp: number;
     phase: number;
+    posture: number;
+    maxPosture: number;
+    brokenTimer: number;
+    telegraphKind?: 'gold' | 'crimson';
   } | null;
   interactPrompt: string | null;
   level: number;
@@ -303,6 +379,9 @@ export interface HudSnapshot {
   unspentStatPoints: number;
   unspentSkillPoints: number;
   recentToast: string | null;
+  keysHeld?: number;
+  secretsFound?: number;
+  totalSecrets?: number;
 }
 
 // High-Detail 64x64+ HD-2D Simulation Enemy Roster
@@ -340,6 +419,11 @@ export type PlayerAction =
   | 'attack1'
   | 'attack2'
   | 'attack3'
+  | 'heavy1'
+  | 'heavy2'
+  | 'heavyFinisher'
+  | 'dashAttack'
+  | 'counterStrike'
   | 'launcher'
   | 'airAttack'
   | 'plunge'
@@ -368,6 +452,7 @@ export interface PlayerEntity {
   actionTimer: number;
   actionDuration: number;
   comboStep: number;
+  airComboStep: number;
   comboWindow: number;
   invulnTimer: number;
   dashCooldown: number;
@@ -411,6 +496,13 @@ export interface EnemyEntity {
   phase: number;
   zoneIndex: number;
   hasDealtHit: boolean;
+  posture?: number;
+  maxPosture?: number;
+  brokenTimer?: number;
+  telegraphKind?: 'gold' | 'crimson';
+  aimLockX?: number;
+  aimLockY?: number;
+  aimLockZ?: number;
 }
 
 export interface HeroAoeZone {
@@ -462,6 +554,8 @@ export interface ProjectileEntity {
   appliesBurn?: boolean;
   appliesSlow?: boolean;
   homing?: boolean;
+  forceCrit?: boolean;
+  unblockable?: boolean;
 }
 
 export interface SalvageOrb {
@@ -492,7 +586,24 @@ export interface GroundLootDrop {
 
 export interface WorldProp {
   id: number;
-  kind: 'chest' | 'ore' | 'crate' | 'herb' | 'campfire' | 'portal' | 'relic' | 'caveMouth' | 'bellCache';
+  kind:
+    | 'chest'
+    | 'ore'
+    | 'crate'
+    | 'herb'
+    | 'campfire'
+    | 'portal'
+    | 'relic'
+    | 'caveMouth'
+    | 'bellCache'
+    | 'forgeStation'
+    | 'bellKiln'
+    | 'campHearth'
+    | 'outpostBoard'
+    | 'trainingDummy'
+    | 'trailGate'
+    | 'sideQuestKey'
+    | 'secretDoor';
   x: number;
   y: number;
   z?: number;
@@ -501,6 +612,7 @@ export interface WorldProp {
   opened: boolean;
   glowPhase: number;
   hitFlash: number;
+  wobbleTimer?: number;
   label?: string;
 }
 
@@ -537,7 +649,7 @@ export interface SlashArc {
   life: number;
   maxLife: number;
   thickness: number;
-  style?: 'crescent' | 'heavy' | 'launcher' | 'plunge' | 'cross';
+  style?: 'crescent' | 'heavy' | 'launcher' | 'plunge' | 'cross' | 'spin' | 'counter';
 }
 
 export interface FloatingNumber {

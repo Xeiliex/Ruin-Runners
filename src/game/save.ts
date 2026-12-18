@@ -1,4 +1,4 @@
-import { FORGE_TIERS, HERO_PROFILES, getOutpostLevel } from './data';
+import { FORGE_TIERS, HERO_PROFILES, RESONANCE_SOCKETS, getOutpostLevel } from './data';
 import type {
   ArtificialBellId,
   ComputedHeroStats,
@@ -10,6 +10,41 @@ import type {
 } from './types';
 
 const SAVE_KEY = 'tactics_bell_prologue_save_v3';
+const SLOT_KEY = 'tactics_bell_active_slot_v1';
+
+export type SaveSlotIndex = 1 | 2 | 3;
+
+export interface SaveSlotSummary {
+  slot: SaveSlotIndex;
+  exists: boolean;
+  level: number;
+  gold: number;
+  relics: number;
+  stamps: number;
+  highestCombo: number;
+}
+
+function slotStorageKey(slot: SaveSlotIndex): string {
+  return slot === 1 ? SAVE_KEY : `${SAVE_KEY}_slot${slot}`;
+}
+
+export function getActiveSlot(): SaveSlotIndex {
+  try {
+    const raw = Number(localStorage.getItem(SLOT_KEY));
+    if (raw === 1 || raw === 2 || raw === 3) return raw;
+  } catch {
+    // Ignore
+  }
+  return 1;
+}
+
+export function setActiveSlot(slot: SaveSlotIndex): void {
+  try {
+    localStorage.setItem(SLOT_KEY, String(slot));
+  } catch {
+    // Ignore
+  }
+}
 
 export function xpForNextLevel(level: number): number {
   return Math.round(80 + level * level * 30);
@@ -108,6 +143,12 @@ export function createInitialSave(): SaveData {
       garren: 1,
       vespera: 1,
     },
+    weaponSockets: {
+      alina: null,
+      sareth: null,
+      garren: null,
+      vespera: null,
+    },
     skills: {},
     equipped: {
       alina: { weapon: null, armor: null, ring: null, charm: salvageCharm.id },
@@ -133,9 +174,9 @@ export function createInitialSave(): SaveData {
   };
 }
 
-export function loadSave(): SaveData | null {
+export function loadSave(slot: SaveSlotIndex = getActiveSlot()): SaveData | null {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
+    const raw = localStorage.getItem(slotStorageKey(slot));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SaveData>;
     if (
@@ -172,25 +213,89 @@ export function loadSave(): SaveData | null {
       outpostStamps: stamps,
       completedCommissions: parsed.completedCommissions ?? [],
       clearedStages: parsed.clearedStages ?? Object.keys(parsed.bestRanks ?? {}),
+      weaponSockets: {
+        ...base.weaponSockets,
+        ...(parsed.weaponSockets ?? {}),
+      },
     };
   } catch {
     return null;
   }
 }
 
-export function persistSave(data: SaveData): void {
+export function persistSave(data: SaveData, slot: SaveSlotIndex = getActiveSlot()): void {
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    localStorage.setItem(slotStorageKey(slot), JSON.stringify(data));
   } catch {
     // Ignore
   }
 }
 
-export function clearSave(): void {
+export function clearSave(slot: SaveSlotIndex = getActiveSlot()): void {
   try {
-    localStorage.removeItem(SAVE_KEY);
+    localStorage.removeItem(slotStorageKey(slot));
   } catch {
     // Ignore
+  }
+}
+
+export function listSaveSlots(): SaveSlotSummary[] {
+  return ([1, 2, 3] as SaveSlotIndex[]).map((slot) => {
+    const data = loadSave(slot);
+    if (!data) {
+      return { slot, exists: false, level: 0, gold: 0, relics: 0, stamps: 0, highestCombo: 0 };
+    }
+    return {
+      slot,
+      exists: true,
+      level: data.level,
+      gold: data.gold,
+      relics: data.relicsFound.length,
+      stamps: data.outpostStamps || 0,
+      highestCombo: data.highestCombo || 0,
+    };
+  });
+}
+
+export function exportSaveJson(data: SaveData): string {
+  return JSON.stringify(data, null, 2);
+}
+
+export function importSaveJson(raw: string): SaveData | null {
+  try {
+    const parsed = JSON.parse(raw) as Partial<SaveData>;
+    if (
+      !parsed ||
+      (parsed.version !== 3 && parsed.version !== 4) ||
+      !parsed.equipped?.alina ||
+      !parsed.allocatedAttributes?.alina
+    ) {
+      return null;
+    }
+    const base = createInitialSave();
+    const rawBells: Partial<Record<ArtificialBellId, number>> =
+      parsed.artificialBells ?? defaultArtificialBells();
+    const stamps = parsed.outpostStamps ?? 0;
+    const outpost = getOutpostLevel(stamps);
+    return {
+      ...base,
+      ...parsed,
+      version: 4,
+      maxRations: Math.max(parsed.maxRations ?? 5, 5 + outpost.maxRationsBonus),
+      artificialBells: {
+        stillchime: rawBells.stillchime ?? 0,
+        sunderToller: rawBells.sunderToller ?? 0,
+        tideknell: rawBells.tideknell ?? 0,
+        hollowChime: rawBells.hollowChime ?? 0,
+        curfewBell: rawBells.curfewBell ?? 0,
+      },
+      weaponSockets: {
+        ...base.weaponSockets,
+        ...(parsed.weaponSockets ?? {}),
+      },
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -268,6 +373,9 @@ export function computeHeroStats(save: SaveData, heroId: HeroId): ComputedHeroSt
     gearLink += item.stats.linkBonus ?? 0;
   }
 
+  const socketId = save.weaponSockets?.[heroId] ?? null;
+  const socketBon = socketId ? RESONANCE_SOCKETS[socketId]?.bonuses : undefined;
+
   const maxHp = Math.round(
     base.baseHp +
       attributes.vitality * 10 +
@@ -275,7 +383,8 @@ export function computeHeroStats(save: SaveData, heroId: HeroId): ComputedHeroSt
       bastionRank * 20 +
       outpost.maxHpBonus +
       save.permanentBonuses.maxHp +
-      gearHp
+      gearHp +
+      (socketBon?.maxHp ?? 0)
   );
 
   const maxMp = Math.round(base.baseMp + attributes.resonance * 3.5 + lvlBonus * 4);
@@ -287,20 +396,36 @@ export function computeHeroStats(save: SaveData, heroId: HeroId): ComputedHeroSt
         ? attributes.resonance * 1.45 + attributes.strength * 0.75
         : attributes.strength * 1.75 + attributes.agility * 0.45;
 
-  const atk = Math.round(base.baseAtk + primaryAttrAtk + forge.atkBonus + outpost.atkBonus + gearAtk);
-  const def = Math.round(base.baseDef + attributes.vitality * 0.75 + gearDef);
+  const atk = Math.round(
+    base.baseAtk +
+      primaryAttrAtk +
+      forge.atkBonus +
+      outpost.atkBonus +
+      gearAtk +
+      (socketBon?.atk ?? 0)
+  );
+  const def = Math.round(base.baseDef + attributes.vitality * 0.75 + gearDef + (socketBon?.def ?? 0));
   const critChance = Math.min(
     80,
-    Math.round(base.baseCrit + attributes.agility * 0.9 + forge.critBonus + discRank * 2 + gearCrit)
+    Math.round(
+      base.baseCrit +
+        attributes.agility * 0.9 +
+        forge.critBonus +
+        discRank * 2 +
+        gearCrit +
+        (socketBon?.critChance ?? 0)
+    )
   );
   const moveSpeed = Math.min(
     460,
     Math.round(base.moveSpeed + (attributes.agility - base.baseAttributes.agility) * 3.2)
   );
   const xpBonus = salvageRank * 15 + gearXp;
-  const lifesteal = Math.min(24, leechRank * 2 + gearLifesteal);
-  const linkBonus = linkRank * 24 + Math.round(attributes.resonance * 1.5) + gearLink;
-  const skillPowerBonus = emberRank * 12 + Math.round(attributes.resonance * 2.2);
+  const lifesteal = Math.min(28, leechRank * 2 + gearLifesteal + (socketBon?.lifesteal ?? 0));
+  const linkBonus =
+    linkRank * 24 + Math.round(attributes.resonance * 1.5) + gearLink + (socketBon?.linkBonus ?? 0);
+  const skillPowerBonus =
+    emberRank * 12 + Math.round(attributes.resonance * 2.2) + (socketBon?.skillPowerBonus ?? 0);
   const bellPowerBonus =
     bellRank * 22 +
     Math.round(attributes.resonance * 2.5) +

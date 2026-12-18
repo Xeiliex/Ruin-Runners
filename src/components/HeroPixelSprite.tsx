@@ -27,8 +27,9 @@ export function HeroPixelSprite({
   // Strict integer pixel multiplier (1x = 80x72px for compact cards, 2x = 160x144px for large previews)
   // so imageRendering: 'pixelated' NEVER unevenly doubles every 6th pixel column!
   const intMult = scale >= 3 ? 2 : 1;
-  const displayW = HERO_SPRITE_W * intMult;
-  const displayH = HERO_SPRITE_H * intMult;
+  // Hero canvas is 2x hi-bit (192x176), so display at 96x88 or 192x176 cleanly without ballooning UI cards!
+  const displayW = Math.round((HERO_SPRITE_W / 2) * intMult);
+  const displayH = Math.round((HERO_SPRITE_H / 2) * intMult);
 
   useEffect(() => {
     const canvas = canvasRef.current;

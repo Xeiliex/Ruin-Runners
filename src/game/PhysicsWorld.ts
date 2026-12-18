@@ -35,6 +35,8 @@ export interface CharacterMoveParams {
   dropThrough: boolean;
   worldMinX: number;
   worldMaxX: number;
+  minZ?: number;
+  maxZ?: number;
 }
 
 /**
@@ -103,9 +105,11 @@ export class PhysicsWorld {
     body.y += body.vy * dt;
     body.z += body.vz * dt;
 
-    // Clamp to walkable 3D courtyard bounds
+    // Clamp to walkable 3D courtyard bounds (or walk-in shop interiors when minZ/maxZ are extended)
+    const minZ = params.minZ ?? COURTYARD_Z_MIN;
+    const maxZ = params.maxZ ?? COURTYARD_Z_MAX;
     body.x = Math.max(params.worldMinX, Math.min(params.worldMaxX, body.x));
-    body.z = Math.max(COURTYARD_Z_MIN, Math.min(COURTYARD_Z_MAX, body.z));
+    body.z = Math.max(minZ, Math.min(maxZ, body.z));
 
     // Resolve 3D elevated stone balcony landings (only when within the balcony's Z depth band!)
     body.grounded = false;

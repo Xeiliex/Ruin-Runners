@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { RotateCcw, Settings2, Volume2, VolumeX } from 'lucide-react';
 import { HERO_ORDER, HERO_PROFILES } from '../game/data';
 import type { SaveData } from '../game/types';
 import { HeroPixelSprite } from './HeroPixelSprite';
@@ -9,6 +9,7 @@ interface TitleScreenProps {
   existingSave: SaveData | null;
   muted: boolean;
   onToggleMute: () => void;
+  onOpenControls: (tab?: 'controls' | 'saves') => void;
   onStartOrContinue: () => void;
   onQuickPlayStage1: () => void;
   onResetSave: () => void;
@@ -18,6 +19,7 @@ export function TitleScreen({
   existingSave,
   muted,
   onToggleMute,
+  onOpenControls,
   onStartOrContinue,
   onQuickPlayStage1,
   onResetSave,
@@ -25,7 +27,7 @@ export function TitleScreen({
   const [confirmReset, setConfirmReset] = useState(false);
 
   return (
-    <div className="relative min-h-screen w-full overflow-hidden bg-[#100d0b] text-[#f5efe6] flex flex-col justify-between">
+    <div className="relative h-dvh w-screen overflow-y-auto bg-[#100d0b] text-[#f5efe6] flex flex-col justify-between">
       {/* 16-bit twilight ruin sky gradient & subtle pixel scan grid */}
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_#2b202f_0%,_#151112_48%,_#0d0a08_100%)]" />
       <div
@@ -37,7 +39,7 @@ export function TitleScreen({
       />
 
       {/* Top minimal bar */}
-      <header className="relative z-10 flex items-center justify-between px-8 py-6 max-w-7xl w-full mx-auto">
+      <header className="relative z-10 flex items-center justify-between px-5 py-3.5 sm:px-8 sm:py-4 max-w-7xl w-full mx-auto">
         <span className="font-display text-lg tracking-wide text-[#e5d5bc] whitespace-nowrap shrink-0">
           Tactics Bell · Prologue&apos;s Prologue
         </span>
@@ -53,6 +55,14 @@ export function TitleScreen({
           )}
           <button
             type="button"
+            onClick={() => onOpenControls('saves')}
+            className="flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#e5d5bc] bg-[#1e1814]/85 border border-[#45392e] rounded-md hover:border-[#d9a441] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Settings2 className="w-4 h-4 text-[#d9a441]" />
+            <span>Controls &amp; Saves</span>
+          </button>
+          <button
+            type="button"
             onClick={onToggleMute}
             aria-label={muted ? 'Unmute audio' : 'Mute audio'}
             className="flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#e5d5bc] bg-[#1e1814]/85 border border-[#45392e] rounded-md hover:border-[#d9a441] transition-colors whitespace-nowrap shrink-0"
@@ -64,7 +74,7 @@ export function TitleScreen({
       </header>
 
       {/* Center Hero Layout */}
-      <main className="relative z-10 max-w-7xl w-full mx-auto px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+      <main className="relative z-10 max-w-7xl w-full mx-auto px-5 py-3 sm:px-8 sm:py-4 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
         <div className="lg:col-span-6 space-y-5">
           <div className="flex flex-wrap items-center gap-2 text-xs tracking-wider text-[#d9a441] font-medium">
             <span>HD-2D / 2.5D Action RPG</span>
@@ -201,7 +211,7 @@ export function TitleScreen({
         </div>
       </main>
 
-      <footer className="relative z-10 px-8 py-4 max-w-7xl w-full mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-[#9c8e7c]">
+      <footer className="relative z-10 px-5 py-2.5 sm:px-8 sm:py-3 max-w-7xl w-full mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-[#9c8e7c]">
         <span>Set in Aressia · Ends Outside the Hillside Cave Before the Stillbell</span>
         <span>HD-2D Pixel Sprites &amp; 2.5D Lighting · Live XP Leveling · Loot &amp; Gear Progression</span>
       </footer>

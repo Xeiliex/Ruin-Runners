@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { CombatHud } from './components/CombatHud';
+import { ControlsModal } from './components/ControlsModal';
 import { PartyGearPanel } from './components/PartyGearPanel';
 import {
   PauseModal,
@@ -20,6 +21,7 @@ import type {
   HeroId,
   HudSnapshot,
   MaterialId,
+  RunDifficulty,
   SaveData,
   StageConfig,
   StageRank,
@@ -33,10 +35,12 @@ export default function App() {
   const [save, setSave] = useState<SaveData>(() => loadSave() ?? createInitialSave());
   const [screen, setScreen] = useState<GameScreen>('TITLE');
   const [activeStage, setActiveStage] = useState<StageConfig>(STAGES[0]);
+  const [difficulty, setDifficulty] = useState<RunDifficulty>('normal');
   const [runId, setRunId] = useState(0);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [lastSummary, setLastSummary] = useState<StageRunSummary | null>(null);
   const [gearDrawerOpen, setGearDrawerOpen] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState<'controls' | 'saves' | null>(null);
   const [muted, setMuted] = useState<boolean>(() => sound.isMuted());
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -59,6 +63,25 @@ export default function App() {
     setMuted(nextMuted);
   }, []);
 
+  useEffect(() => {
+    if (screen === 'TITLE') sound.setMusicMode('title');
+    else if (screen === 'TOWN') sound.setMusicMode('camp');
+    else if (
+      screen === 'PAUSED' ||
+      screen === 'GAME_OVER' ||
+      screen === 'STAGE_CLEAR' ||
+      screen === 'PROLOGUE_FINALE'
+    ) {
+      sound.setMusicMode('explore');
+    }
+  }, [screen]);
+
+  useEffect(() => {
+    return () => {
+      sound.setMusicMode('silent');
+    };
+  }, []);
+
   const handleStartOrContinue = useCallback(() => {
     if (!savedRecord) {
       persistSave(save);
@@ -68,11 +91,12 @@ export default function App() {
   }, [savedRecord, save]);
 
   const handleStartStage = useCallback(
-    (stage: StageConfig) => {
+    (stage: StageConfig, diff?: RunDifficulty) => {
       if (!savedRecord) {
         persistSave(save);
         setSavedRecord(save);
       }
+      if (diff) setDifficulty(diff);
       setActiveStage(stage);
       setLastSummary(null);
       setGearDrawerOpen(false);
@@ -267,7 +291,8 @@ export default function App() {
           return prev;
         });
       },
-    });
+    },
+    difficulty);
 
     engineRef.current = engine;
     engine.start();
@@ -277,7 +302,7 @@ export default function App() {
       engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isExpeditionView, activeStage.id, runId]);
+  }, [isExpeditionView, activeStage.id, difficulty, runId]);
 
   useEffect(() => {
     if (engineRef.current) {
@@ -289,6 +314,7 @@ export default function App() {
     (
       action:
         | 'attack'
+        | 'heavy'
         | 'skill'
         | 'aoe'
         | 'ult'
@@ -310,14 +336,28 @@ export default function App() {
 
   if (screen === 'TITLE') {
     return (
-      <TitleScreen
-        existingSave={savedRecord}
-        muted={muted}
-        onToggleMute={handleToggleMute}
-        onStartOrContinue={handleStartOrContinue}
-        onQuickPlayStage1={() => handleStartStage(STAGES[0])}
-        onResetSave={handleResetSave}
-      />
+      <>
+        <TitleScreen
+          existingSave={savedRecord}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onOpenControls={(tab = 'controls') => setControlsOpen(tab)}
+          onStartOrContinue={handleStartOrContinue}
+          onQuickPlayStage1={() => handleStartStage(STAGES[0])}
+          onResetSave={handleResetSave}
+        />
+        {controlsOpen && (
+          <ControlsModal
+            currentSave={save}
+            initialTab={controlsOpen}
+            onSwitchSave={(next, _slot, existed) => {
+              commitSave(next);
+              if (!existed) setSavedRecord(null);
+            }}
+            onClose={() => setControlsOpen(null)}
+          />
+        )}
+      </>
     );
   }
 
@@ -326,6 +366,8 @@ export default function App() {
       <TownHub
         save={save}
         muted={muted}
+        difficulty={difficulty}
+        onChangeDifficulty={setDifficulty}
         onToggleMute={handleToggleMute}
         onUpdateSave={(next) => commitSave(next)}
         onStartStage={handleStartStage}
@@ -335,8 +377,8 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen w-full bg-[#0c0907] flex items-center justify-center p-0 sm:p-3">
-      <div className="relative w-full max-w-[1440px] aspect-video bg-[#120e0b] sm:rounded-lg overflow-hidden border border-[#3a3027] shadow-2xl">
+    <div className="relative w-screen h-dvh overflow-hidden bg-[#0c0907] select-none">
+      <div className="relative w-full h-full bg-[#120e0b] overflow-hidden">
         <div
           ref={viewportRef}
           className="relative w-full h-full cursor-crosshair select-none"
@@ -357,8 +399,8 @@ export default function App() {
 
         {/* Mid-Stage Character Attributes & Loot Equipment Modal (Press I) */}
         {gearDrawerOpen && (
-          <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0c0907]/90 p-4 overflow-y-auto">
-            <div className="w-full max-w-5xl bg-[#16120f] border border-[#524336] rounded-lg p-5 sm:p-6 space-y-4 shadow-2xl my-auto">
+          <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0c0907]/90 p-3 sm:p-4 overflow-hidden">
+            <div className="w-full max-w-5xl max-h-[88dvh] overflow-y-auto bg-[#16120f] border border-[#524336] rounded-lg p-5 sm:p-6 space-y-4 shadow-2xl">
               <div className="flex items-center justify-between border-b border-[#342a21] pb-3.5">
                 <div>
                   <div className="text-xs text-[#d9a441]">Field Progression · Live Stat Sync</div>
@@ -394,8 +436,18 @@ export default function App() {
               setScreen('PLAYING');
               setGearDrawerOpen(true);
             }}
+            onOpenControls={() => setControlsOpen('controls')}
             onRestart={() => handleStartStage(activeStage)}
             onRetreatToTown={() => setScreen('TOWN')}
+          />
+        )}
+
+        {controlsOpen && (
+          <ControlsModal
+            currentSave={save}
+            initialTab={controlsOpen}
+            onSwitchSave={(next) => commitSave(next)}
+            onClose={() => setControlsOpen(null)}
           />
         )}
 

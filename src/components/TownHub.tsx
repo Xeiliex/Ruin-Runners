@@ -1,22 +1,37 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Award,
   Bell,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  CloudRain,
+  Compass,
+  Flame,
   Hammer,
   Map,
   Shield,
+  Snowflake,
+  Sparkles,
   Swords,
   UtensilsCrossed,
   Volume2,
   VolumeX,
+  Wind,
+  X,
 } from 'lucide-react';
+import {
+  CampEngine,
+  type CampHudSync,
+  type CampPromptState,
+  type CampTab,
+} from '../game/CampEngine';
 import {
   ARTIFICIAL_BELLS,
   ARTIFICIAL_BELL_ORDER,
   ASSETS,
+  BESTIARY_ENTRIES,
   CONTRACT_STAGES,
   FORGE_TIERS,
   HERO_ORDER,
@@ -24,8 +39,11 @@ import {
   LORE_CODEX,
   MATERIAL_META,
   MEAL_RECIPES,
+  MOVE_LIST_ENTRIES,
   OUTPOST_COMMISSIONS,
   OUTPOST_LEVELS,
+  RESONANCE_SOCKETS,
+  RESONANCE_SOCKET_ORDER,
   SKILL_TREE,
   STAGES,
   getOutpostLevel,
@@ -37,26 +55,37 @@ import type {
   HeroId,
   MaterialId,
   OutpostCommission,
+  ResonanceSocketId,
+  RunDifficulty,
   SaveData,
   StageConfig,
   StageTheme,
+  WeatherKind,
 } from '../game/types';
+import { CampShopLayout } from './CampShopLayout';
+import { DialogueModal } from './DialogueModal';
 import { ArtificialBellSprite, HeroPixelSprite } from './HeroPixelSprite';
 import { HeroPortrait } from './HeroPortrait';
 import { PartyGearPanel } from './PartyGearPanel';
 
-type TownTab = 'chapters' | 'bells' | 'outpost' | 'party' | 'forge' | 'hearth' | 'codex';
+type TownTab = CampTab;
 
 interface TownHubProps {
   save: SaveData;
   muted: boolean;
+  difficulty: RunDifficulty;
+  onChangeDifficulty: (d: RunDifficulty) => void;
   onToggleMute: () => void;
   onUpdateSave: (next: SaveData) => void;
-  onStartStage: (stage: StageConfig) => void;
+  onStartStage: (stage: StageConfig, diff?: RunDifficulty) => void;
   onBackToTitle: () => void;
 }
 
 const THEME_GRADIENTS: Record<StageTheme, { bg: string; accent: string }> = {
+  camp: {
+    bg: 'linear-gradient(135deg, #1b2234 0%, #3b2d22 55%, #6e4526 100%)',
+    accent: '#fbbf24',
+  },
   tollhouse: {
     bg: 'linear-gradient(135deg, #2d1e2f 0%, #6b3b3d 55%, #a8643e 100%)',
     accent: '#fbbf24',
@@ -83,23 +112,126 @@ const THEME_GRADIENTS: Record<StageTheme, { bg: string; accent: string }> = {
   },
 };
 
+const EXCHANGE_OFFERS: Array<{ mat: MaterialId; echoes: number; silver: number }> = [
+  { mat: 'silverveinIron', echoes: 6, silver: 25 },
+  { mat: 'saltLinen', echoes: 5, silver: 20 },
+  { mat: 'relicScrap', echoes: 10, silver: 45 },
+  { mat: 'ancientBronze', echoes: 14, silver: 70 },
+];
+
 export function TownHub({
   save,
   muted,
+  difficulty,
+  onChangeDifficulty,
   onToggleMute,
   onUpdateSave,
   onStartStage,
   onBackToTitle,
 }: TownHubProps) {
   const [tab, setTab] = useState<TownTab>('chapters');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [talkingHero, setTalkingHero] = useState<HeroId | null>(null);
+  const [partyInitialHero, setPartyInitialHero] = useState<HeroId>('alina');
+  const [directoryOpen, setDirectoryOpen] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [shopDialogue, setShopDialogue] = useState<string | null>(null);
+
+  // Selected items inside each JRPG shop counter
+  const [forgeSubTab, setForgeSubTab] = useState<'temper' | 'sockets'>('temper');
+  const [selectedForgeHero, setSelectedForgeHero] = useState<HeroId>('alina');
+  const [selectedSocketId, setSelectedSocketId] = useState<ResonanceSocketId>(
+    RESONANCE_SOCKET_ORDER[0]
+  );
+  const [selectedBellId, setSelectedBellId] = useState<ArtificialBellId>(save.equippedBell);
+  const [selectedMealId, setSelectedMealId] = useState<string>(MEAL_RECIPES[0].id);
+  const [outpostSubTab, setOutpostSubTab] = useState<'errands' | 'exchange'>('errands');
+  const [selectedCommissionId, setSelectedCommissionId] = useState<string>(OUTPOST_COMMISSIONS[0].id);
+  const [selectedExchangeMat, setSelectedExchangeMat] = useState<MaterialId>('silverveinIron');
+  const [chaptersSubTab, setChaptersSubTab] = useState<'ruins' | 'skirmishes'>('ruins');
+  const [codexSubTab, setCodexSubTab] = useState<'skills' | 'moves' | 'bestiary' | 'ledger'>('skills');
+
+  const [prompt, setPrompt] = useState<CampPromptState | null>(null);
+  const [hudSync, setHudSync] = useState<CampHudSync>({
+    activeHero: 'alina',
+    comboCount: 0,
+    comboTimer: 0,
+    lastMoveName: null,
+    weather: 'snow',
+  });
+
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const campRef = useRef<CampEngine | null>(null);
+  const saveRef = useRef(save);
+  saveRef.current = save;
+
+  const openStationModal = (target: TownTab) => {
+    setDirectoryOpen(false);
+    setShopDialogue(null);
+    setFeedback(null);
+    setTab(target);
+    setModalOpen(true);
+  };
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const engine = new CampEngine(el, saveRef.current, {
+      onOpenStation: (stationTab) => {
+        setDirectoryOpen(false);
+        setTalkingHero(null);
+        setShopDialogue(null);
+        setFeedback(null);
+        setTab(stationTab);
+        setModalOpen(true);
+      },
+      onTalkCompanion: (heroId) => {
+        setDirectoryOpen(false);
+        setModalOpen(false);
+        setTalkingHero(heroId);
+      },
+      onPromptChange: (nextPrompt) => {
+        setPrompt(nextPrompt);
+      },
+      onHudSync: (sync) => {
+        setHudSync(sync);
+      },
+    });
+    campRef.current = engine;
+    engine.start();
+    return () => {
+      engine.destroy();
+      campRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    campRef.current?.updateSave(save);
+  }, [save]);
+
+  useEffect(() => {
+    campRef.current?.setPaused(modalOpen || talkingHero !== null);
+  }, [modalOpen, talkingHero]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        if (talkingHero !== null) setTalkingHero(null);
+        else if (modalOpen) setModalOpen(false);
+        else if (directoryOpen) setDirectoryOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen, directoryOpen, talkingHero]);
 
   const outpost = getOutpostLevel(save.outpostStamps || 0);
   const nextOutpost = OUTPOST_LEVELS.find((o) => o.level === outpost.level + 1) || null;
   const curioDiscount = outpost.level >= 3 ? 0.85 : 1.0;
 
-  const notify = (msg: string) => {
+  const notify = (msg: string, dialogueMsg?: string) => {
     setFeedback(msg);
+    if (dialogueMsg) setShopDialogue(dialogueMsg);
     setTimeout(() => {
       setFeedback((prev) => (prev === msg ? null : prev));
     }, 3200);
@@ -124,17 +256,26 @@ export function TownHub({
       ...save,
       equippedBell: bellId,
     });
-    notify(`Equipped ${ARTIFICIAL_BELLS[bellId].name} to your tactical belt [R].`);
+    notify(
+      `Equipped ${ARTIFICIAL_BELLS[bellId].name} to your tactical belt [R].`,
+      `Slotted your ${ARTIFICIAL_BELLS[bellId].name} cleanly! Tap [R] in the ruins whenever you need a law broken.`
+    );
   };
 
   const handleCraftBell = (bellId: ArtificialBellId) => {
     const def = ARTIFICIAL_BELLS[bellId];
     if (outpost.level < def.unlockOutpostLevel) {
-      notify(`Requires Outpost Lv.${def.unlockOutpostLevel} (earn Stamps in Guild Errands).`);
+      notify(
+        `Requires Outpost Lv.${def.unlockOutpostLevel}.`,
+        `My kiln drafts run too cold for a ${def.name} yet. Stamp Outpost Lv.${def.unlockOutpostLevel} first.`
+      );
       return;
     }
     if (save.gold < def.craftGold || !hasMaterials(def.materials)) {
-      notify('Insufficient Silver or bronze/salvage alloys for this casting.');
+      notify(
+        'Insufficient Silver or alloys for this casting.',
+        'We’re short on Old-Age Bronze or Silver coin. Salvage a few more coffers along the Border Trail.'
+      );
       return;
     }
     sound.playForge();
@@ -149,7 +290,8 @@ export function TownHub({
       equippedBell: (save.artificialBells[save.equippedBell] || 0) <= 0 ? bellId : save.equippedBell,
     });
     notify(
-      `Cast 1× ${def.name}! Remember: mortal bronze shatters permanently after a single toll.`
+      `Cast 1× ${def.name}! Remember: mortal bronze shatters on single use.`,
+      `Warm out of the brine mold! That ${def.name} rings true—just don’t expect it to survive a second toll.`
     );
   };
 
@@ -158,7 +300,10 @@ export function TownHub({
     const price = Math.round(def.buyGold * curioDiscount);
     if (outpost.level < def.unlockOutpostLevel) return;
     if (save.gold < price) {
-      notify('Not enough Silver for Old Fenn’s smuggled casting.');
+      notify(
+        'Not enough Silver for a ready-cast bell.',
+        `Even with my foundry margin, I can’t part with a ${def.name} for less than ${price} Silver.`
+      );
       return;
     }
     sound.playChest();
@@ -171,7 +316,10 @@ export function TownHub({
       },
       equippedBell: (save.artificialBells[save.equippedBell] || 0) <= 0 ? bellId : save.equippedBell,
     });
-    notify(`Purchased 1× ${def.name} from Old Fenn’s Curio Stall.`);
+    notify(
+      `Purchased 1× ${def.name} (${price}S).`,
+      `Sold! Wrapped tight in oiled salt-linen so it won’t hum before battle.`
+    );
   };
 
   const getCommissionProgress = (comm: OutpostCommission): { cur: number; ready: boolean } => {
@@ -239,16 +387,23 @@ export function TownHub({
 
     if (upgradedOutpost.level > outpost.level) {
       notify(
-        `STAMP CARD UPGRADE! Outpost reached Lv.${upgradedOutpost.level}: ${upgradedOutpost.name}!`
+        `STAMP CARD UPGRADE! Outpost reached Lv.${upgradedOutpost.level}: ${upgradedOutpost.name}!`,
+        `Wax seal pressed! Welcome to Lv.${upgradedOutpost.level}, ${upgradedOutpost.name}—every merchant in camp hears the bell!`
       );
     } else {
-      notify(`Commission Stamped! +${comm.stampsGranted} Stamp · +${comm.rewardGold} Silver.`);
+      notify(
+        `Commission Stamped! +${comm.stampsGranted} Stamp · +${comm.rewardGold}S.`,
+        `Clean work, Ruin-Runner! Here’s your wax stamp and Silver as promised.`
+      );
     }
   };
 
   const handleExchangeMaterial = (matId: MaterialId, echoCost: number, silverCost: number) => {
     if (save.salvageEchoes < echoCost || save.gold < silverCost) {
-      notify('Not enough Salvage Echoes or Silver for this trade.');
+      notify(
+        'Not enough Salvage Echoes or Silver for this trade.',
+        'Bring back more blue Salvage Echoes from fallen foes and I’ll open the locked crates.'
+      );
       return;
     }
     sound.playChest();
@@ -261,7 +416,10 @@ export function TownHub({
         [matId]: (save.materials[matId] || 0) + 1,
       },
     });
-    notify(`Traded for +1 ${MATERIAL_META[matId].name} at Old Fenn’s Exchange.`);
+    notify(
+      `Traded for +1 ${MATERIAL_META[matId].name}.`,
+      `Pleasure doing salvage business! One bundle of ${MATERIAL_META[matId].name}, weighed fair.`
+    );
   };
 
   const handleForgeWeapon = (heroId: HeroId) => {
@@ -269,7 +427,10 @@ export function TownHub({
     const nextForge = FORGE_TIERS.find((f) => f.tier === currentTier + 1);
     if (!nextForge) return;
     if (save.gold < nextForge.goldCost || !hasMaterials(nextForge.materials)) {
-      notify('Insufficient Silver or salvage materials.');
+      notify(
+        'Insufficient Silver or salvage materials.',
+        `I need good iron and coin before I’ll risk warping ${HERO_PROFILES[heroId].name}’s blade on the anvil.`
+      );
       return;
     }
     sound.playForge();
@@ -283,7 +444,46 @@ export function TownHub({
       },
     });
     notify(
-      `${HERO_PROFILES[heroId].name}'s ${HERO_PROFILES[heroId].weaponName} tempered to ${nextForge.titleSuffix} (Tier ${nextForge.tier}).`
+      `${HERO_PROFILES[heroId].name}’s ${HERO_PROFILES[heroId].weaponName} tempered to ${nextForge.titleSuffix} (Tier ${nextForge.tier}).`,
+      `Hear that quench-hiss? ${HERO_PROFILES[heroId].name}’s ${HERO_PROFILES[heroId].weaponName} bites deeper at Tier ${nextForge.tier}!`
+    );
+  };
+
+  const handleSocketWeapon = (heroId: HeroId, socketId: ResonanceSocketId) => {
+    const def = RESONANCE_SOCKETS[socketId];
+    if (!def) return;
+    if ((save.weaponSockets?.[heroId] ?? null) === socketId) {
+      notify(
+        `${HERO_PROFILES[heroId].name} already has ${def.name} inlaid.`,
+        `That crystal’s already seated tight in ${HERO_PROFILES[heroId].name}’s weapon.`
+      );
+      return;
+    }
+    if (
+      save.salvageEchoes < def.echoCost ||
+      save.gold < def.goldCost ||
+      !hasMaterials(def.materials)
+    ) {
+      notify(
+        'Insufficient Salvage Echoes, Silver, or materials.',
+        'Resonance inlays drink raw Salvage Echoes alongside good iron. Harvest more Echoes in the ruins!'
+      );
+      return;
+    }
+    sound.playForge();
+    onUpdateSave({
+      ...save,
+      salvageEchoes: save.salvageEchoes - def.echoCost,
+      gold: save.gold - def.goldCost,
+      materials: spendMaterials(save.materials, def.materials),
+      weaponSockets: {
+        ...(save.weaponSockets ?? { alina: null, sareth: null, garren: null, vespera: null }),
+        [heroId]: socketId,
+      },
+    });
+    notify(
+      `Inlaid ${def.name} into ${HERO_PROFILES[heroId].name}’s ${HERO_PROFILES[heroId].weaponName}!`,
+      `Fine crystalline ring! That ${def.name} hums cleanly through ${HERO_PROFILES[heroId].name}’s blade now.`
     );
   };
 
@@ -291,7 +491,10 @@ export function TownHub({
     const recipe = MEAL_RECIPES.find((r) => r.id === recipeId);
     if (!recipe) return;
     if (save.gold < recipe.goldCost || !hasMaterials(recipe.materials)) {
-      notify('Insufficient Silver or provisions for this meal.');
+      notify(
+        'Insufficient Silver or provisions for this meal.',
+        'Check your satchel—we’ll need Salt-Linen spices and a coin or two before the broth hits a boil.'
+      );
       return;
     }
     sound.playCook();
@@ -312,7 +515,10 @@ export function TownHub({
         resonance: save.permanentBonuses.resonance + (recipe.permanentBonus.resonance || 0),
       },
     });
-    notify(`Prepared ${recipe.name}! Permanent attributes boosted & Rations restocked.`);
+    notify(
+      `Prepared ${recipe.name}! Rations & Stats increased.`,
+      `Eat up while it’s steaming! Nothing steadies a sword-arm like ${recipe.name} by a warm fire.`
+    );
   };
 
   const handleUpgradeSkill = (skillId: string) => {
@@ -340,1105 +546,1777 @@ export function TownHub({
   const claimableCommissions = OUTPOST_COMMISSIONS.filter(
     (c) => !(save.completedCommissions || []).includes(c.id) && getCommissionProgress(c).ready
   ).length;
+  const totalCampBadges = claimableCommissions + save.statPoints + save.skillPoints;
 
-  const navItems: Array<{ id: TownTab; label: string; icon: typeof Map; badge?: number }> = [
-    { id: 'chapters', label: 'Expeditions (9)', icon: Map },
-    { id: 'bells', label: `Artificial Bells (${totalBellsOwned})`, icon: Bell },
-    { id: 'outpost', label: 'Outpost & Stamps', icon: Award, badge: claimableCommissions },
-    { id: 'party', label: 'Stats & Loot', icon: Shield, badge: save.statPoints },
-    { id: 'forge', label: 'Salvage Forge', icon: Hammer },
-    { id: 'hearth', label: 'Camp Hearth', icon: UtensilsCrossed },
-    { id: 'codex', label: 'Skills & Ledger', icon: BookOpen, badge: save.skillPoints },
+  const directoryItems: Array<{
+    id: TownTab;
+    label: string;
+    subtitle: string;
+    icon: typeof Map;
+    badge?: number;
+  }> = [
+    { id: 'forge', label: "Bram's Salvage Smithy", subtitle: 'Temper crew weapons', icon: Hammer },
+    {
+      id: 'bells',
+      label: "Tala's Bell Foundry",
+      subtitle: `Cast & equip bells (${totalBellsOwned})`,
+      icon: Bell,
+    },
+    { id: 'hearth', label: "Mara's Hearth-Kettle", subtitle: 'Cook rations & buffs', icon: UtensilsCrossed },
+    {
+      id: 'outpost',
+      label: "Fenn's Charter Hall",
+      subtitle: 'Errands & Echo trades',
+      icon: Award,
+      badge: claimableCommissions,
+    },
+    {
+      id: 'party',
+      label: 'Crew Stats & Gear',
+      subtitle: 'Attributes & loot',
+      icon: Shield,
+      badge: save.statPoints,
+    },
+    {
+      id: 'codex',
+      label: 'Skills & Codex',
+      subtitle: 'Skill tree & salvage notes',
+      icon: BookOpen,
+      badge: save.skillPoints,
+    },
+    { id: 'chapters', label: 'Ruin Trail Gate', subtitle: '6 Ruins & 3 Contracts', icon: Map },
   ];
 
-  return (
-    <div className="relative min-h-screen w-full bg-[#110e0c] text-[#f5efe6] flex flex-col">
-      <div className="fixed inset-0 z-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,_#261d17_0%,_#120f0d_55%,_#0b0907_100%)]" />
+  const weatherOptions: Array<{ id: WeatherKind; label: string; icon: typeof Wind }> = [
+    { id: 'breeze', label: 'Breeze', icon: Wind },
+    { id: 'snow', label: 'Snow', icon: Snowflake },
+    { id: 'rain', label: 'Rain', icon: CloudRain },
+  ];
 
-      {/* Top Navigation Header */}
-      <header className="relative z-10 border-b border-[#3a3027] bg-[#16120f]/92 backdrop-blur-sm">
-        <div className="max-w-7xl mx-auto px-5 py-3.5 flex items-center justify-between gap-4">
+  // Computed selected records for JRPG shop counters
+  const selectedForgeProfile = HERO_PROFILES[selectedForgeHero];
+  const selectedForgeTier = save.weaponTiers[selectedForgeHero] || 1;
+  const selectedForgeCur = FORGE_TIERS[selectedForgeTier - 1];
+  const selectedForgeNext = FORGE_TIERS.find((f) => f.tier === selectedForgeTier + 1);
+  const canForgeSelected =
+    Boolean(selectedForgeNext) &&
+    save.gold >= (selectedForgeNext?.goldCost ?? 0) &&
+    hasMaterials(selectedForgeNext?.materials ?? {});
+  const selectedSocketDef = RESONANCE_SOCKETS[selectedSocketId];
+  const currentHeroSocket = save.weaponSockets?.[selectedForgeHero] ?? null;
+  const canSocketSelected =
+    currentHeroSocket !== selectedSocketId &&
+    save.salvageEchoes >= selectedSocketDef.echoCost &&
+    save.gold >= selectedSocketDef.goldCost &&
+    hasMaterials(selectedSocketDef.materials);
+
+  const selectedBellDef = ARTIFICIAL_BELLS[selectedBellId];
+  const selectedBellOwned = save.artificialBells[selectedBellId] || 0;
+  const selectedBellEquipped = save.equippedBell === selectedBellId;
+  const selectedBellUnlocked = outpost.level >= selectedBellDef.unlockOutpostLevel;
+  const selectedBellCanCraft =
+    selectedBellUnlocked &&
+    save.gold >= selectedBellDef.craftGold &&
+    hasMaterials(selectedBellDef.materials);
+  const selectedBellBuyPrice = Math.round(selectedBellDef.buyGold * curioDiscount);
+  const selectedBellCanBuy = selectedBellUnlocked && save.gold >= selectedBellBuyPrice;
+
+  const selectedMeal = MEAL_RECIPES.find((r) => r.id === selectedMealId) ?? MEAL_RECIPES[0];
+  const canCookSelected =
+    save.gold >= selectedMeal.goldCost && hasMaterials(selectedMeal.materials);
+
+  const selectedCommission =
+    OUTPOST_COMMISSIONS.find((c) => c.id === selectedCommissionId) ?? OUTPOST_COMMISSIONS[0];
+  const selectedCommDone = (save.completedCommissions || []).includes(selectedCommission.id);
+  const selectedCommProg = getCommissionProgress(selectedCommission);
+
+  const selectedExchange =
+    EXCHANGE_OFFERS.find((o) => o.mat === selectedExchangeMat) ?? EXCHANGE_OFFERS[0];
+  const selectedExchangeMeta = MATERIAL_META[selectedExchange.mat];
+  const canExchangeSelected =
+    save.salvageEchoes >= selectedExchange.echoes && save.gold >= selectedExchange.silver;
+
+  return (
+    <div className="relative w-screen h-dvh overflow-hidden bg-[#0c0907] text-[#f5efe6] select-none">
+      {/* Live Playable 2.5D Salvage Camp Stage with 3D Buildings, Trees, Fog & Weather */}
+      <div ref={viewportRef} className="absolute inset-0 w-full h-full cursor-crosshair" />
+
+      {/* Crisp Uncluttered Top Bar */}
+      <header className="pointer-events-none absolute top-0 left-0 right-0 z-20 p-2.5 sm:p-3.5 flex items-start justify-between gap-2">
+        {/* Top-Left Compact Outpost Pill */}
+        <div className="pointer-events-auto flex items-center gap-2.5 bg-[#14100d]/88 backdrop-blur-md border border-[#3d3228] rounded-lg px-3 py-1.5 shadow-xl">
           <button
             type="button"
             onClick={onBackToTitle}
-            className="flex items-center gap-2 font-display text-base sm:text-lg font-bold text-[#f5efe6] hover:text-[#d9a441] transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 font-display text-sm font-bold text-[#f5efe6] hover:text-[#d9a441] transition-colors whitespace-nowrap"
           >
-            <ArrowLeft className="w-4 h-4 text-[#b8aa97]" />
+            <ArrowLeft className="w-3.5 h-3.5 text-[#b8aa97]" />
             <span>{outpost.name}</span>
-            <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-[#2c2218] text-[#fbbf24] border border-[#5c472c]">
-              Lv.{outpost.level}
-            </span>
           </button>
+          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[#2c2218] text-[#fbbf24] border border-[#5c472c]">
+            Lv.{outpost.level}
+          </span>
+          <div className="hidden sm:flex items-center gap-2 text-[11px] font-mono tabular-nums text-[#d6cab8] border-l border-[#342a21] pl-2.5">
+            <span className="text-[#fbbf24] font-semibold">{save.gold}S</span>
+            <span className="text-[#5c4d3e]">·</span>
+            <span className="text-[#6ee7b7]">Rations {save.rations}/{save.maxRations}</span>
+          </div>
+        </div>
 
-          <nav className="flex items-center gap-1 overflow-x-auto">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = tab === item.id;
+        {/* Top-Right Compact Controls: Weather Switch, Camp Directory Dropdown & Audio */}
+        <div className="pointer-events-auto relative flex items-center gap-1.5">
+          <div className="flex items-center gap-0.5 bg-[#14100d]/88 backdrop-blur-md border border-[#3d3228] rounded-lg p-1 shadow-xl">
+            {weatherOptions.map((w) => {
+              const WIcon = w.icon;
+              const active = hudSync.weather === w.id;
               return (
                 <button
-                  key={item.id}
+                  key={w.id}
                   type="button"
-                  onClick={() => setTab(item.id)}
-                  className={`flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  title={`Weather: ${w.label}`}
+                  onClick={() => campRef.current?.setWeather(w.id)}
+                  className={`flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded transition-colors ${
                     active
-                      ? 'bg-[#2c241d] text-[#f5efe6] border border-[#5c4a38]'
-                      : 'text-[#bfb29f] hover:text-[#f5efe6] hover:bg-[#221c17]'
+                      ? 'bg-[#28221c] text-[#bae6fd] border border-[#38bdf8]/60'
+                      : 'text-[#a89b88] hover:text-[#f5efe6]'
                   }`}
                 >
-                  <Icon className="w-4 h-4 text-[#d9a441]" />
-                  <span>{item.label}</span>
-                  {item.badge && item.badge > 0 ? (
-                    <span className="font-mono text-xs font-semibold text-[#fbbf24] tabular-nums">
-                      ({item.badge})
-                    </span>
-                  ) : null}
+                  <WIcon className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">{w.label}</span>
                 </button>
               );
             })}
-          </nav>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setDirectoryOpen((v) => !v)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border shadow-xl backdrop-blur-md transition-colors whitespace-nowrap ${
+              directoryOpen
+                ? 'bg-[#2e2419] border-[#d9a441] text-[#fef3c7]'
+                : 'bg-[#14100d]/88 border-[#3d3228] text-[#f5efe6] hover:border-[#6e573b]'
+            }`}
+          >
+            <Compass className="w-3.5 h-3.5 text-[#d9a441]" />
+            <span>Camp Directory</span>
+            {totalCampBadges > 0 && (
+              <span className="px-1.5 py-0.2 text-[10px] font-mono font-bold rounded-full bg-[#d9a441] text-[#140f0b]">
+                {totalCampBadges}
+              </span>
+            )}
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${directoryOpen ? 'rotate-180' : ''}`} />
+          </button>
 
           <button
             type="button"
             onClick={onToggleMute}
             aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-            className="p-2 text-[#d6cab8] hover:text-[#d9a441] border border-[#3a3027] rounded-md transition-colors shrink-0"
+            className="p-2 text-[#d6cab8] hover:text-[#d9a441] bg-[#14100d]/88 backdrop-blur-md border border-[#3d3228] rounded-lg shadow-xl transition-colors"
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
+
+          {/* Clean Dropdown Menu Replacing Old Multi-Tab Header Bar */}
+          {directoryOpen && (
+            <div className="absolute right-0 top-11 w-72 bg-[#16120e]/96 backdrop-blur-md border border-[#4f4032] rounded-xl p-1.5 shadow-2xl z-30 space-y-0.5">
+              {directoryItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      campRef.current?.focusStation(item.id);
+                      openStationModal(item.id);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-left hover:bg-[#261f18] transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Icon className="w-4 h-4 text-[#d9a441] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#faf4ea] truncate">
+                          {item.label}
+                        </div>
+                        <div className="text-[10px] text-[#9e9180] truncate">{item.subtitle}</div>
+                      </div>
+                    </div>
+                    {item.badge && item.badge > 0 ? (
+                      <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded bg-[#d9a441] text-[#140f0b] shrink-0">
+                        {item.badge}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </header>
 
-      {/* Party & Outpost Resource Strip */}
-      <div className="relative z-10 border-b border-[#2e261f] bg-[#1a1511]/90">
-        <div className="max-w-7xl mx-auto px-5 py-2.5 flex flex-wrap items-center justify-between gap-4 text-xs font-mono tabular-nums">
-          <div className="flex flex-wrap items-center gap-3 text-[#e5d5bc]">
-            <span>
-              Party Lv. <strong className="text-[#fbbf24]">{save.level}</strong>
-            </span>
-            <span className="text-[#5c4d3e]">·</span>
-            <span>
-              EXP {save.xp}/{xpNeeded}
-            </span>
-            <span className="text-[#5c4d3e]">·</span>
-            <span>
-              Silver <strong className="text-[#fbbf24]">{save.gold}S</strong>
-            </span>
-            <span className="text-[#5c4d3e]">·</span>
-            <span>
-              Echoes <strong className="text-[#5eead4]">{save.salvageEchoes}</strong>
-            </span>
-            <span className="text-[#5c4d3e]">·</span>
-            <span>
-              Stamps <strong className="text-[#f59e0b]">{save.outpostStamps}</strong>
-            </span>
-            <span className="text-[#5c4d3e]">·</span>
-            <span>
-              Rations <strong className="text-[#6ee7b7]">{save.rations}/{save.maxRations}</strong>
-            </span>
+      {/* Bottom Camp Dock: Portrait Party Switcher, Proximity Prompt & Subtle Control Whisper */}
+      <footer className="pointer-events-none absolute bottom-0 left-0 right-0 z-20 p-2.5 sm:p-3.5 flex flex-col items-center gap-2">
+        {hudSync.comboCount > 0 && (
+          <div className="bg-[#1b140d]/92 border border-[#d9a441]/70 rounded-full px-3.5 py-1 text-xs font-mono text-[#fef3c7] shadow-lg">
+            Dummy Practice:{' '}
+            <strong className="text-[#fbbf24] text-sm">{hudSync.comboCount} HIT</strong>
+            {hudSync.lastMoveName ? ` · ${hudSync.lastMoveName}` : ''}
+          </div>
+        )}
+
+        <div className="w-full flex flex-wrap items-end justify-between gap-2">
+          {/* Bottom-Left Compact 4-Hero Portrait Switcher */}
+          <div className="pointer-events-auto flex items-center gap-1.5 bg-[#14100d]/88 backdrop-blur-md border border-[#3d3228] rounded-lg p-1.5 shadow-xl">
+            {HERO_ORDER.map((hId, idx) => {
+              const active = hudSync.activeHero === hId;
+              return (
+                <button
+                  key={hId}
+                  type="button"
+                  title={`${HERO_PROFILES[hId].name} (Press ${idx + 1})`}
+                  onClick={() => campRef.current?.setActiveHero(hId)}
+                  className={`relative rounded overflow-hidden border-2 transition-all ${
+                    active
+                      ? 'border-[#fbbf24] scale-105 shadow-[0_0_10px_rgba(251,191,36,0.45)]'
+                      : 'border-[#3d3228] opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  <HeroPortrait heroId={hId} className="w-8 h-8 sm:w-9 sm:h-9" />
+                  <span className="absolute bottom-0 right-0 bg-[#120e0b]/90 px-1 text-[9px] font-mono font-bold text-[#fde68a]">
+                    {idx + 1}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-[#c8bba8]">
-            {(Object.keys(MATERIAL_META) as MaterialId[]).map((mat) => (
-              <span key={mat}>
-                {MATERIAL_META[mat].name}:{' '}
-                <strong style={{ color: MATERIAL_META[mat].color }}>
-                  {save.materials[mat] || 0}
-                </strong>
+          {/* Bottom-Center Clean Proximity Station / Companion Dialogue Prompt */}
+          {prompt && !modalOpen && talkingHero === null && (
+            <button
+              type="button"
+              onClick={() => {
+                if (prompt.kind === 'talk' && prompt.heroId) {
+                  setTalkingHero(prompt.heroId);
+                } else if (prompt.tab) {
+                  openStationModal(prompt.tab);
+                }
+              }}
+              className="pointer-events-auto flex items-center gap-2.5 bg-[#1b140f]/94 hover:bg-[#271d14] border-2 border-[#d9a441] rounded-lg px-4 py-2 shadow-2xl transition-colors"
+            >
+              <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#d9a441] text-[#140f0b]">
+                F
               </span>
-            ))}
+              <div className="text-left">
+                <div className="font-display text-sm font-bold text-[#faf4ea]">{prompt.title}</div>
+                <div className="text-[11px] text-[#c8bba8] hidden sm:block">{prompt.subtitle}</div>
+              </div>
+            </button>
+          )}
+
+          {/* Bottom-Right Subtle Key Whisper */}
+          <div className="hidden md:flex items-center gap-2 bg-[#14100d]/82 backdrop-blur-sm border border-[#32281f] rounded-lg px-3 py-1.5 text-[11px] font-mono text-[#a89b88]">
+            <span>WASD Move</span>
+            <span>·</span>
+            <span>Space Jump</span>
+            <span>·</span>
+            <span>Shift Dash</span>
+            <span>·</span>
+            <span>J/G Spar</span>
+            <span>·</span>
+            <span className="text-[#fbbf24]">F Talk / Shop</span>
           </div>
         </div>
-      </div>
+      </footer>
 
-      {/* Main Content */}
-      <main className="relative z-10 max-w-7xl w-full mx-auto px-5 py-7 flex-1">
-        {feedback && (
-          <div className="mb-6 px-4 py-3 bg-[#241d16] border border-[#d9a441]/60 rounded-md text-sm text-[#fef3c7]">
-            {feedback}
-          </div>
-        )}
-
-        {/* TAB 1: EXPEDITIONS (6 STORY RUINS + 3 HIGH-COMBAT SKIRMISH CONTRACTS) */}
-        {tab === 'chapters' && (
-          <div className="space-y-8">
-            {/* Active Artificial Bell Belt Loadout Strip */}
-            <div className="bg-[#191410] border border-[#4a3b2c] rounded-lg p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5">
-                <div className="p-2 bg-[#110d0a] border border-[#3d3024] rounded-md shrink-0">
-                  <ArtificialBellSprite
-                    bellId={save.equippedBell}
-                    cracked={(save.artificialBells[save.equippedBell] || 0) <= 0}
-                    size={42}
-                  />
-                </div>
-                <div>
-                  <div className="text-xs font-mono text-[#d9a441]">
-                    Equipped Artificial Bell [Press R in Combat — Shatters on Single Use]
-                  </div>
-                  <div className="font-display text-lg font-bold text-[#faf4ea]">
-                    {ARTIFICIAL_BELLS[save.equippedBell].name}{' '}
-                    <span className="text-sm font-mono text-[#fbbf24]">
-                      (×{save.artificialBells[save.equippedBell] || 0} Carried)
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#c4b7a5] mt-0.5">
-                    {ARTIFICIAL_BELLS[save.equippedBell].effectSummary}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {ARTIFICIAL_BELL_ORDER.map((bId) => {
-                  const cnt = save.artificialBells[bId] || 0;
-                  const active = save.equippedBell === bId;
-                  return (
-                    <button
-                      key={bId}
-                      type="button"
-                      onClick={() => handleEquipBell(bId)}
-                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-xs font-mono transition-colors ${
-                        active
-                          ? 'bg-[#2e2419] border-[#fbbf24] text-[#fef3c7]'
-                          : 'bg-[#14100d] border-[#332920] text-[#b8aa97] hover:border-[#6e573b]'
-                      }`}
-                    >
-                      <ArtificialBellSprite bellId={bId} cracked={cnt <= 0} size={20} />
-                      <span>×{cnt}</span>
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setTab('bells')}
-                  className="px-3 py-1.5 text-xs font-semibold bg-[#2c2218] hover:bg-[#3b2e20] text-[#fbbf24] border border-[#6e532b] rounded transition-colors"
-                >
-                  Cast Bells →
-                </button>
-              </div>
-            </div>
-
-            {/* 6 Main Story Ruins */}
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                <div>
-                  <h1 className="font-display text-3xl font-bold text-[#faf4ea]">
-                    Borderland Ruin Trail · Prologue&apos;s Prologue
-                  </h1>
-                  <p className="text-sm text-[#c4b7a5] mt-1">
-                    Raid six forgotten ruins with Alina, Sareth, Ser Garren, and Vespera — fighting
-                    new enemy squads and salvaging bronze all the way to the Alderbrook cave mouth.
-                  </p>
-                </div>
-                <div className="text-xs text-[#b8aa97] font-mono tabular-nums">
-                  Relics: {save.relicsFound.length}/{STAGES.length} · Highest Combo:{' '}
-                  {save.highestCombo} · Bells Shattered: {save.totalBellsShattered || 0}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {STAGES.map((stage) => {
-                  const locked = stage.index > save.unlockedStageIndex;
-                  const bestRank = save.bestRanks[stage.id];
-                  const relicFound = save.relicsFound.includes(stage.relicId);
-                  const swatch = THEME_GRADIENTS[stage.theme];
-                  return (
-                    <div
-                      key={stage.id}
-                      className={`bg-[#1b1612]/95 border rounded-lg overflow-hidden flex flex-col justify-between ${
-                        locked
-                          ? 'border-[#2f2720] opacity-65'
-                          : stage.isFinalApproach
-                            ? 'border-[#8a6a32]'
-                            : 'border-[#45382c]'
-                      }`}
-                    >
-                      <div>
-                        <div
-                          className="relative h-28 w-full overflow-hidden flex flex-col justify-end p-4"
-                          style={{
-                            background: locked ? '#1e1915' : swatch.bg,
-                          }}
-                        >
-                          <div className="absolute inset-0 bg-gradient-to-t from-[#1b1612] via-[#1b1612]/25 to-transparent" />
-                          <div className="relative z-10 flex items-end justify-between gap-2">
-                            <div>
-                              <div
-                                className="text-xs font-mono"
-                                style={{ color: locked ? '#8d7f6e' : swatch.accent }}
+      {/* ==================== MODAL OVERLAYS ==================== */}
+      {modalOpen && (
+        <div
+          className="fixed inset-0 z-30 flex items-center justify-center bg-[#0b0806]/78 backdrop-blur-sm p-2.5 sm:p-5"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalOpen(false);
+          }}
+        >
+          <div className="relative w-full max-w-5xl max-h-[86dvh] bg-[#14100d]/98 border border-[#524234] rounded-xl shadow-2xl flex flex-col overflow-hidden">
+            {/* SHOP 1: BRAM'S SALVAGE SMITHY */}
+            {tab === 'forge' && (
+              <CampShopLayout
+                npcKind="smith"
+                npcName="Master Bram"
+                npcRole="Weaponsmith"
+                shopTitle="Bram's Salvage Smithy"
+                shopSubtitle="Temper companion blades & inlay Salvage Echo Resonance Sockets."
+                accentColor="#fb923c"
+                dialogue={
+                  shopDialogue ??
+                  (forgeSubTab === 'sockets'
+                    ? `Drop ${selectedSocketDef.name} onto ${selectedForgeProfile.name}'s ${selectedForgeProfile.weaponName}—burns ${selectedSocketDef.echoCost} Salvage Echoes to wake the core.`
+                    : selectedForgeNext
+                      ? `Keep an eye on the bevel—I can draw ${selectedForgeProfile.name}'s ${selectedForgeProfile.weaponName} up to ${selectedForgeNext.titleSuffix} if the iron’s willing.`
+                      : `${selectedForgeProfile.name}'s ${selectedForgeProfile.weaponName} rings as pure as royal steel! Ain't a hotter anvil edge left in Aressia.`)
+                }
+                purse={[
+                  { label: 'Silver', value: `${save.gold}S`, color: '#fbbf24' },
+                  { label: 'Echoes', value: save.salvageEchoes, color: '#5eead4' },
+                  {
+                    label: MATERIAL_META.silverveinIron.name,
+                    value: save.materials.silverveinIron || 0,
+                    color: MATERIAL_META.silverveinIron.color,
+                  },
+                  {
+                    label: MATERIAL_META.relicScrap.name,
+                    value: save.materials.relicScrap || 0,
+                    color: MATERIAL_META.relicScrap.color,
+                  },
+                  {
+                    label: MATERIAL_META.ancientBronze.name,
+                    value: save.materials.ancientBronze || 0,
+                    color: MATERIAL_META.ancientBronze.color,
+                  },
+                ]}
+                feedback={feedback}
+                onClose={() => setModalOpen(false)}
+                footer={
+                  forgeSubTab === 'temper' ? (
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="p-1.5 bg-[#1a1410] border border-[#3a3027] rounded-md shrink-0">
+                          <HeroPixelSprite
+                            heroId={selectedForgeHero}
+                            auraColor={selectedForgeCur.auraColor}
+                            scale={1.8}
+                          />
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                          <div className="text-xs font-display font-bold text-[#faf4ea]">
+                            {selectedForgeCur.titleSuffix} {selectedForgeProfile.weaponName}{' '}
+                            <span className="font-mono text-[#d9a441]">
+                              (Tier {selectedForgeTier}/{FORGE_TIERS.length})
+                            </span>
+                          </div>
+                          {selectedForgeNext ? (
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums">
+                              <span
+                                className={
+                                  save.gold >= selectedForgeNext.goldCost
+                                    ? 'text-[#fbbf24]'
+                                    : 'text-[#f87171]'
+                                }
                               >
-                                {stage.chapterLabel} · {stage.region}
-                              </div>
-                              <h2 className="font-display text-lg font-bold text-[#faf4ea] leading-snug">
-                                {stage.name}
-                              </h2>
+                                {selectedForgeNext.goldCost}S
+                              </span>
+                              {(Object.keys(selectedForgeNext.materials) as MaterialId[]).map((mat) => {
+                                const req = selectedForgeNext.materials[mat] || 0;
+                                const have = save.materials[mat] || 0;
+                                return (
+                                  <span
+                                    key={mat}
+                                    className={have >= req ? 'text-[#d6cab8]' : 'text-[#f87171]'}
+                                  >
+                                    {MATERIAL_META[mat].name} {have}/{req}
+                                  </span>
+                                );
+                              })}
                             </div>
-                            {bestRank && (
-                              <div className="font-display text-2xl font-bold text-[#fbbf24]">
-                                {bestRank}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="p-4 space-y-2.5">
-                          <div className="flex items-center gap-2 text-xs text-[#c8bba8] font-mono tabular-nums">
-                            <span>Rec. Lv. {stage.recommendedLevel}</span>
-                            <span>·</span>
-                            <span>Boss: {stage.bossName}</span>
-                          </div>
-                          <p className="text-xs sm:text-sm text-[#c4b7a5] leading-relaxed">
-                            {stage.description}
-                          </p>
-                          <p className="text-xs italic text-[#9e9180] leading-relaxed border-t border-[#2e261f] pt-2">
-                            {stage.storyExcerpt}
-                          </p>
-                          <div className="text-xs font-mono text-[#a89b88]">
-                            Relic:{' '}
-                            <span className={relicFound ? 'text-[#6ee7b7]' : 'text-[#d9a441]'}>
-                              {stage.relicName} {relicFound ? '(Recovered)' : '(Unclaimed)'}
-                            </span>
-                          </div>
+                          ) : (
+                            <div className="text-xs font-mono text-[#fbbf24]">
+                              Maximum Masterwork Tier Tempered
+                            </div>
+                          )}
                         </div>
                       </div>
 
-                      <div className="px-4 pb-4">
+                      {selectedForgeNext && (
                         <button
                           type="button"
-                          disabled={locked}
-                          onClick={() => onStartStage(stage)}
-                          className={`w-full py-2.5 px-4 text-sm font-semibold rounded-md transition-colors whitespace-nowrap ${
-                            locked
-                              ? 'bg-[#26201b] text-[#786c5f] cursor-not-allowed'
-                              : 'bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659]'
-                          }`}
-                        >
-                          {locked
-                            ? `Clear ${STAGES[stage.index - 1].chapterLabel} to Unlock`
-                            : stage.isFinalApproach
-                              ? 'Approach Alderbrook Cave'
-                              : 'Raid Ruin'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* 3 High-Intensity Frontier Combat Skirmish Contracts */}
-            <div className="border-t border-[#342a21] pt-7 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2 text-xs font-mono text-[#f97316]">
-                    <Swords className="w-4 h-4" />
-                    <span>GUILD BOUNTY BOARD · HIGH-DENSITY COMBAT GAUNTLETS</span>
-                  </div>
-                  <h2 className="font-display text-2xl font-bold text-[#faf4ea] mt-0.5">
-                    Frontier Skirmish Contracts
-                  </h2>
-                  <p className="text-sm text-[#c4b7a5]">
-                    Repeatable multi-wave battlegrounds packed with Valen shield-walls, Collegium
-                    pyromancers, Iron Choir bell-ringers, and Old-Age Bronze drops.
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                {CONTRACT_STAGES.map((stage) => {
-                  const reqIdx = stage.unlockStageReq ?? 0;
-                  const locked = save.unlockedStageIndex < reqIdx;
-                  const bestRank = save.bestRanks[stage.id];
-                  const swatch = THEME_GRADIENTS[stage.theme];
-                  return (
-                    <div
-                      key={stage.id}
-                      className={`bg-[#1a1311]/95 border rounded-lg overflow-hidden flex flex-col justify-between ${
-                        locked ? 'border-[#2f2720] opacity-65' : 'border-[#6e3b28]'
-                      }`}
-                    >
-                      <div>
-                        <div
-                          className="relative h-24 w-full overflow-hidden flex flex-col justify-end p-4"
-                          style={{ background: locked ? '#1c1714' : swatch.bg }}
-                        >
-                          <div className="absolute inset-0 bg-gradient-to-t from-[#1a1311] via-transparent to-transparent" />
-                          <div className="relative z-10 flex items-end justify-between">
-                            <div>
-                              <div className="text-xs font-mono text-[#fb923c]">
-                                {stage.chapterLabel} · Rec. Lv.{stage.recommendedLevel}
-                              </div>
-                              <h3 className="font-display text-lg font-bold text-[#faf4ea]">
-                                {stage.name}
-                              </h3>
-                            </div>
-                            {bestRank && (
-                              <div className="font-display text-2xl font-bold text-[#fbbf24]">
-                                {bestRank}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="p-4 space-y-2">
-                          <div className="text-xs font-mono text-[#fca5a5]">
-                            Target: {stage.bossName} ({stage.bossTitle})
-                          </div>
-                          <p className="text-xs text-[#c4b7a5] leading-relaxed">
-                            {stage.description}
-                          </p>
-                          <p className="text-xs italic text-[#9e9180] border-t border-[#2e241f] pt-2">
-                            {stage.storyExcerpt}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="px-4 pb-4">
-                        <button
-                          type="button"
-                          disabled={locked}
-                          onClick={() => onStartStage(stage)}
-                          className={`w-full py-2 px-4 text-xs font-semibold rounded-md transition-colors ${
-                            locked
-                              ? 'bg-[#26201b] text-[#786c5f] cursor-not-allowed'
-                              : 'bg-[#ea580c] text-[#fff7ed] hover:bg-[#f97316]'
-                          }`}
-                        >
-                          {locked
-                            ? `Unlock ${STAGES[reqIdx]?.chapterLabel || 'Ruin II'} First`
-                            : 'Launch Skirmish Bounty'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 2: BRASSWRIGHT ARTIFICIAL BELL WORKSHOP */}
-        {tab === 'bells' && (
-          <div className="space-y-6">
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-[#342a21] pb-5">
-              <div>
-                <div className="text-xs font-mono text-[#d9a441]">
-                  MASTER ORLAN&apos;S ACOUSTIC FOUNDRY &amp; OLD FENN&apos;S SMUGGLED STOCK
-                </div>
-                <h1 className="font-display text-3xl font-bold text-[#faf4ea] mt-1">
-                  Artificial Bells · Single-Use Mortal Castings
-                </h1>
-                <p className="text-sm text-[#c4b7a5] mt-1 max-w-3xl">
-                  Before Alina ever touched a true pre-Collapse Bell, borderland alchemists cast
-                  flawed counterfeit chimes from Old-Age Bronze scrap. Each Artificial Bell unleashes
-                  one devastating acoustic law in battle (`[R]`) — and{' '}
-                  <strong className="text-[#fbbf24]">
-                    fractures permanently into shards on its first toll
-                  </strong>
-                  .
-                </p>
-              </div>
-              <div className="text-xs font-mono text-[#c8bba8] bg-[#1a1511] border border-[#3d3126] rounded-md px-3.5 py-2.5 shrink-0">
-                <div>
-                  Outpost Tier: <strong className="text-[#fbbf24]">Lv.{outpost.level}</strong>
-                </div>
-                <div className="text-[#6ee7b7] mt-0.5">
-                  {outpost.level >= 3 ? '15% Guild Peddler Discount Active' : 'Reach Outpost Lv.3 for 15% Discount'}
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {ARTIFICIAL_BELL_ORDER.map((bellId) => {
-                const def = ARTIFICIAL_BELLS[bellId];
-                const owned = save.artificialBells[bellId] || 0;
-                const isEquipped = save.equippedBell === bellId;
-                const unlocked = outpost.level >= def.unlockOutpostLevel;
-                const canCraft =
-                  unlocked && save.gold >= def.craftGold && hasMaterials(def.materials);
-                const buyPrice = Math.round(def.buyGold * curioDiscount);
-                const canBuy = unlocked && save.gold >= buyPrice;
-
-                return (
-                  <div
-                    key={bellId}
-                    className={`bg-[#1b1612]/95 border rounded-lg p-5 flex flex-col justify-between gap-4 ${
-                      !unlocked
-                        ? 'border-[#2d251e] opacity-65'
-                        : isEquipped
-                          ? 'border-[#fbbf24]'
-                          : 'border-[#45382c]'
-                    }`}
-                  >
-                    <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-3.5">
-                          <div className="p-2.5 bg-[#120e0b] border border-[#3a2f25] rounded-md shrink-0">
-                            <ArtificialBellSprite
-                              bellId={bellId}
-                              cracked={!unlocked || owned <= 0}
-                              size={48}
-                            />
-                          </div>
-                          <div>
-                            <div
-                              className="text-xs font-mono"
-                              style={{ color: unlocked ? def.accentColor : '#8d7f6e' }}
-                            >
-                              {def.imitatedLaw}
-                            </div>
-                            <h2 className="font-display text-xl font-bold text-[#faf4ea]">
-                              {def.name}
-                            </h2>
-                            <div className="text-xs font-mono text-[#c8bba8] mt-0.5">
-                              In Pouch: <strong className="text-[#fbbf24]">×{owned}</strong> ·{' '}
-                              <span className="text-[#f87171]">Breaks Upon Use</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {unlocked ? (
-                          <button
-                            type="button"
-                            onClick={() => handleEquipBell(bellId)}
-                            className={`px-3 py-1.5 text-xs font-semibold rounded border transition-colors shrink-0 ${
-                              isEquipped
-                                ? 'bg-[#fbbf24] text-[#140f0b] border-[#fbbf24]'
-                                : 'bg-[#241d17] text-[#e5d5bc] border-[#4a3d31] hover:border-[#fbbf24]'
-                            }`}
-                          >
-                            {isEquipped ? 'Equipped [R]' : 'Equip'}
-                          </button>
-                        ) : (
-                          <span className="px-2.5 py-1 text-xs font-mono bg-[#241d17] text-[#a89b88] rounded border border-[#382e24]">
-                            Outpost Lv.{def.unlockOutpostLevel}
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="text-sm text-[#e5d5bc] leading-relaxed">{def.effectSummary}</p>
-                      <p className="text-xs italic text-[#9e9180] border-l-2 border-[#4a3b2c] pl-3">
-                        {def.shatterLore}
-                      </p>
-                    </div>
-
-                    <div className="border-t border-[#342a21] pt-3.5 space-y-3">
-                      <div className="text-xs font-mono tabular-nums flex flex-wrap items-center gap-3">
-                        <span className="text-[#a89b88]">Cast Recipe:</span>
-                        <span
-                          className={
-                            save.gold >= def.craftGold ? 'text-[#fbbf24]' : 'text-[#f87171]'
-                          }
-                        >
-                          {def.craftGold}S
-                        </span>
-                        {(Object.keys(def.materials) as MaterialId[]).map((mat) => {
-                          const req = def.materials[mat] || 0;
-                          const have = save.materials[mat] || 0;
-                          return (
-                            <span
-                              key={mat}
-                              className={have >= req ? 'text-[#d6cab8]' : 'text-[#f87171]'}
-                            >
-                              {MATERIAL_META[mat].name} {have}/{req}
-                            </span>
-                          );
-                        })}
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <button
-                          type="button"
-                          disabled={!canCraft}
-                          onClick={() => handleCraftBell(bellId)}
-                          className={`py-2 px-3 text-xs font-semibold rounded-md transition-colors ${
-                            canCraft
+                          disabled={!canForgeSelected}
+                          onClick={() => handleForgeWeapon(selectedForgeHero)}
+                          className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors shrink-0 ${
+                            canForgeSelected
                               ? 'bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659]'
                               : 'bg-[#26201b] text-[#786c5f] cursor-not-allowed'
                           }`}
                         >
-                          Cast at Anvil ({def.craftGold}S + Alloy)
+                          Temper to {selectedForgeNext.titleSuffix} (+
+                          {selectedForgeNext.atkBonus - selectedForgeCur.atkBonus} ATK)
                         </button>
-                        <button
-                          type="button"
-                          disabled={!canBuy}
-                          onClick={() => handleBuyBell(bellId)}
-                          className={`py-2 px-3 text-xs font-semibold rounded-md border transition-colors ${
-                            canBuy
-                              ? 'bg-[#241d17] text-[#fef3c7] border-[#6e532b] hover:bg-[#33281e]'
-                              : 'bg-[#1c1713] text-[#786c5f] border-[#2e261f] cursor-not-allowed'
-                          }`}
-                        >
-                          Buy from Fenn ({buyPrice} Silver)
-                        </button>
-                      </div>
+                      )}
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 3: EIYUDEN-STYLE OUTPOST DEVELOPMENT, STAMP CARD & MATERIAL EXCHANGE */}
-        {tab === 'outpost' && (
-          <div className="space-y-8">
-            {/* Frontier Stamp Card Banner */}
-            <div className="bg-[#1b1612]/95 border border-[#5c4832] rounded-lg p-5 sm:p-6 space-y-5">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div>
-                  <div className="text-xs font-mono text-[#fbbf24]">
-                    BELLMARCH FRONTIER CHARTER · EIYUDEN-STYLE OUTPOST EXPANSION
-                  </div>
-                  <h1 className="font-display text-3xl font-bold text-[#faf4ea] mt-0.5">
-                    {outpost.name} (Outpost Lv.{outpost.level} / 5)
-                  </h1>
-                  <p className="text-sm text-[#c4b7a5] mt-1">{outpost.perkSummary}</p>
-                </div>
-
-                <div className="bg-[#120e0b] border border-[#3d3126] rounded-lg px-4 py-3 text-xs font-mono shrink-0">
-                  <div className="text-[#fbbf24] text-sm font-bold">
-                    Charter Stamps: {save.outpostStamps} / 12
-                  </div>
-                  <div className="text-[#9e9180] mt-0.5">
-                    {nextOutpost
-                      ? `${nextOutpost.stampsRequired - save.outpostStamps} more Stamp(s) → ${nextOutpost.name}`
-                      : 'Maximum Sovereign Guild Rank Achieved!'}
-                  </div>
-                </div>
-              </div>
-
-              {/* 12 Visual Stamp Slots */}
-              <div className="grid grid-cols-6 sm:grid-cols-12 gap-2">
-                {Array.from({ length: 12 }).map((_, idx) => {
-                  const earned = idx < (save.outpostStamps || 0);
-                  return (
-                    <div
-                      key={idx}
-                      className={`h-12 rounded-md border flex flex-col items-center justify-center text-xs font-mono ${
-                        earned
-                          ? 'bg-[#332414] border-[#fbbf24] text-[#fbbf24]'
-                          : 'bg-[#130f0c] border-[#2e251d] text-[#5c4d3e]'
-                      }`}
-                    >
-                      <span className="font-bold">{earned ? '★' : idx + 1}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Town Resident Commissions & Errands */}
-            <div className="space-y-4">
-              <div>
-                <h2 className="font-display text-2xl font-bold text-[#faf4ea]">
-                  Resident Errands &amp; Guild Commissions
-                </h2>
-                <p className="text-sm text-[#c4b7a5]">
-                  Complete tasks for camp specialists and Bellmarch contacts to earn Charter Stamps,
-                  Silver, and experimental Artificial Bells.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {OUTPOST_COMMISSIONS.map((comm) => {
-                  const done = (save.completedCommissions || []).includes(comm.id);
-                  const { cur, ready } = getCommissionProgress(comm);
-                  return (
-                    <div
-                      key={comm.id}
-                      className={`p-5 rounded-lg border flex flex-col justify-between gap-4 ${
-                        done
-                          ? 'bg-[#15120f]/80 border-[#2e3b2e] opacity-80'
-                          : ready
-                            ? 'bg-[#1f1913] border-[#fbbf24]'
-                            : 'bg-[#1b1612]/95 border-[#45382c]'
-                      }`}
-                    >
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2 text-xs font-mono">
-                          <span className="text-[#d9a441]">
-                            {comm.clientName} · {comm.clientRole}
-                          </span>
-                          <span className="text-[#fbbf24]">+{comm.stampsGranted} Stamp</span>
-                        </div>
-                        <h3 className="font-display text-lg font-bold text-[#faf4ea]">
-                          {comm.title}
-                        </h3>
-                        <p className="text-xs italic text-[#b8aa97] leading-relaxed">
-                          {comm.dialogue}
-                        </p>
-                        <div className="text-xs font-mono text-[#e5d5bc] pt-1">
-                          Objective: {comm.requirementText}{' '}
-                          {!done && (
-                            <span className="text-[#5eead4]">
-                              ({Math.min(cur, comm.targetCount)}/{comm.targetCount})
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="border-t border-[#342a21] pt-3 flex items-center justify-between gap-3">
-                        <div className="text-xs font-mono text-[#6ee7b7] flex flex-wrap gap-2">
-                          <span>+{comm.rewardGold}S</span>
-                          {comm.rewardBell && (
-                            <span>
-                              · +{comm.rewardBell.count}×{' '}
-                              {ARTIFICIAL_BELLS[comm.rewardBell.id].name}
-                            </span>
-                          )}
-                          {comm.rewardMaterial && (
-                            <span>
-                              · +{comm.rewardMaterial.count}{' '}
-                              {MATERIAL_META[comm.rewardMaterial.id].name}
-                            </span>
-                          )}
-                        </div>
-
-                        {done ? (
-                          <span className="flex items-center gap-1 text-xs font-mono text-[#6ee7b7] shrink-0">
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>Stamped</span>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={!ready}
-                            onClick={() => handleClaimCommission(comm)}
-                            className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors shrink-0 ${
-                              ready
-                                ? 'bg-[#fbbf24] text-[#140f0b] hover:bg-[#fde047]'
-                                : 'bg-[#26201b] text-[#786c5f] cursor-not-allowed'
-                            }`}
-                          >
-                            {ready ? 'Claim Stamp' : 'In Progress'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Old Fenn's Silvervein Salvage Exchange */}
-            <div className="border-t border-[#342a21] pt-7 space-y-4">
-              <div>
-                <h2 className="font-display text-2xl font-bold text-[#faf4ea]">
-                  Old Fenn&apos;s Salvage &amp; Bronze Exchange
-                </h2>
-                <p className="text-sm text-[#c4b7a5]">
-                  Trade absorbed Salvage Echoes ({save.salvageEchoes} owned) and Silver ({save.gold}S)
-                  for crafting materials to forge Tier 5 weapons and cast more Artificial Bells.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {(
-                  [
-                    { mat: 'silverveinIron', echoes: 6, silver: 25 },
-                    { mat: 'saltLinen', echoes: 5, silver: 20 },
-                    { mat: 'relicScrap', echoes: 10, silver: 45 },
-                    { mat: 'ancientBronze', echoes: 14, silver: 70 },
-                  ] as Array<{ mat: MaterialId; echoes: number; silver: number }>
-                ).map((offer) => {
-                  const meta = MATERIAL_META[offer.mat];
-                  const affordable =
-                    save.salvageEchoes >= offer.echoes && save.gold >= offer.silver;
-                  return (
-                    <div
-                      key={offer.mat}
-                      className="bg-[#1b1612]/95 border border-[#45382c] rounded-lg p-4 flex flex-col justify-between gap-3"
-                    >
-                      <div>
-                        <div className="text-xs font-mono" style={{ color: meta.color }}>
-                          Owned: {save.materials[offer.mat] || 0}
-                        </div>
-                        <h3 className="font-display text-base font-bold text-[#faf4ea] mt-0.5">
-                          +1 {meta.name}
-                        </h3>
-                        <p className="text-xs text-[#b8aa97] mt-1">{meta.shortDesc}</p>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={!affordable}
-                        onClick={() =>
-                          handleExchangeMaterial(offer.mat, offer.echoes, offer.silver)
-                        }
-                        className={`w-full py-2 px-3 text-xs font-semibold rounded-md transition-colors ${
-                          affordable
-                            ? 'bg-[#2c2218] text-[#fbbf24] border border-[#6e532b] hover:bg-[#3b2e20]'
-                            : 'bg-[#221c17] text-[#786c5f] cursor-not-allowed'
-                        }`}
-                      >
-                        Trade {offer.echoes} Echoes + {offer.silver}S
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 4: ATTRIBUTES & LOOT */}
-        {tab === 'party' && (
-          <div className="space-y-4">
-            <div>
-              <h1 className="font-display text-3xl font-bold text-[#faf4ea]">
-                Party Attributes &amp; Loot Satchel
-              </h1>
-              <p className="text-sm text-[#c4b7a5] mt-1">
-                Allocate level-up Stat Points into Strength, Agility, Vitality, or Resonance (which
-                also scales Artificial Bell blast power!) and equip gear across your four companions.
-              </p>
-            </div>
-            <PartyGearPanel save={save} onUpdateSave={onUpdateSave} onNotify={notify} />
-          </div>
-        )}
-
-        {/* TAB 5: SALVAGE FORGE */}
-        {tab === 'forge' && (
-          <div className="space-y-6">
-            <div>
-              <h1 className="font-display text-3xl font-bold text-[#faf4ea]">
-                Camp Salvage Forge
-              </h1>
-              <p className="text-sm text-[#c4b7a5] mt-1">
-                Temper gear for Alina, Sareth, Ser Garren, and Vespera using Salvaged Iron,
-                Engraved Relics, and Old-Age Bronze pried from border ruins.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {HERO_ORDER.map((heroId) => {
-                const profile = HERO_PROFILES[heroId];
-                const curTier = save.weaponTiers[heroId] || 1;
-                const currentForge = FORGE_TIERS[curTier - 1];
-                const nextForge = FORGE_TIERS.find((f) => f.tier === curTier + 1);
-                const canAfford =
-                  nextForge &&
-                  save.gold >= nextForge.goldCost &&
-                  hasMaterials(nextForge.materials);
-
-                return (
-                  <div
-                    key={heroId}
-                    className="bg-[#1b1612]/95 border border-[#45382c] rounded-lg p-5 flex flex-col justify-between gap-4"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-3.5">
-                        <HeroPortrait
-                          heroId={heroId}
-                          className="w-16 h-16 rounded-md border border-[#5c4a38]"
-                        />
-                        <div className="space-y-1">
-                          <div className="text-xs text-[#d9a441]">
-                            {profile.name} · Tier {curTier} / {FORGE_TIERS.length}
-                          </div>
-                          <h2 className="font-display text-lg font-bold text-[#faf4ea]">
-                            {currentForge.titleSuffix} {profile.weaponName}
-                          </h2>
-                          <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-[#d6cab8]">
-                            <span>+{currentForge.atkBonus} ATK</span>
-                            <span>·</span>
-                            <span>+{currentForge.critBonus}% Crit</span>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="shrink-0 bg-[#120e0b] border border-[#342a21] rounded-md px-1 py-0.5">
-                        <HeroPixelSprite
-                          heroId={heroId}
-                          auraColor={currentForge.auraColor}
-                          scale={2}
-                        />
-                      </div>
-                    </div>
-
-                    {nextForge ? (
-                      <div className="border-t border-[#342a21] pt-3.5 space-y-3">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="text-[#c8bba8]">
-                            Next:{' '}
-                            <strong className="text-[#faf4ea]">{nextForge.titleSuffix}</strong>
-                          </span>
-                          <span className="font-mono text-[#6ee7b7] tabular-nums">
-                            +{nextForge.atkBonus - currentForge.atkBonus} ATK · +
-                            {nextForge.critBonus - currentForge.critBonus}% Crit
+                  ) : (
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="text-xs font-display font-bold text-[#faf4ea]">
+                          {selectedSocketDef.name}{' '}
+                          <span className="font-mono text-[#6ee7b7]">
+                            ({selectedSocketDef.effectSummary})
                           </span>
                         </div>
-
-                        <div className="text-xs font-mono tabular-nums flex flex-wrap gap-3">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums">
                           <span
                             className={
-                              save.gold >= nextForge.goldCost ? 'text-[#fbbf24]' : 'text-[#f87171]'
+                              save.salvageEchoes >= selectedSocketDef.echoCost
+                                ? 'text-[#5eead4]'
+                                : 'text-[#f87171]'
                             }
                           >
-                            {nextForge.goldCost} Silver
+                            {selectedSocketDef.echoCost} Echoes
                           </span>
-                          {(Object.keys(nextForge.materials) as MaterialId[]).map((mat) => {
-                            const req = nextForge.materials[mat] || 0;
-                            const owned = save.materials[mat] || 0;
+                          <span
+                            className={
+                              save.gold >= selectedSocketDef.goldCost
+                                ? 'text-[#fbbf24]'
+                                : 'text-[#f87171]'
+                            }
+                          >
+                            {selectedSocketDef.goldCost}S
+                          </span>
+                          {(Object.keys(selectedSocketDef.materials) as MaterialId[]).map((mat) => {
+                            const req = selectedSocketDef.materials[mat] || 0;
+                            const have = save.materials[mat] || 0;
                             return (
                               <span
                                 key={mat}
-                                className={owned >= req ? 'text-[#d6cab8]' : 'text-[#f87171]'}
+                                className={have >= req ? 'text-[#d6cab8]' : 'text-[#f87171]'}
                               >
-                                {MATERIAL_META[mat].name} {owned}/{req}
+                                {MATERIAL_META[mat].name} {have}/{req}
                               </span>
                             );
                           })}
                         </div>
+                      </div>
 
-                        <button
-                          type="button"
-                          disabled={!canAfford}
-                          onClick={() => handleForgeWeapon(heroId)}
-                          className={`w-full py-2 px-4 text-xs font-semibold rounded-md transition-colors ${
-                            canAfford
-                              ? 'bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659]'
+                      <button
+                        type="button"
+                        disabled={!canSocketSelected}
+                        onClick={() => handleSocketWeapon(selectedForgeHero, selectedSocketId)}
+                        className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors shrink-0 ${
+                          currentHeroSocket === selectedSocketId
+                            ? 'bg-[#212b26] text-[#6ee7b7] border border-[#345447] cursor-default'
+                            : canSocketSelected
+                              ? 'bg-[#2dd4bf] text-[#09201c] hover:bg-[#5eead4]'
                               : 'bg-[#26201b] text-[#786c5f] cursor-not-allowed'
-                          }`}
-                        >
-                          Forge Tier {nextForge.tier} Weapon
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="border-t border-[#342a21] pt-3.5 text-xs text-[#fbbf24] font-medium">
-                        Maximum Forge Tier Reached
-                      </div>
-                    )}
+                        }`}
+                      >
+                        {currentHeroSocket === selectedSocketId
+                          ? 'Inlaid on Weapon'
+                          : `Socket onto ${selectedForgeProfile.name}`}
+                      </button>
+                    </div>
+                  )
+                }
+              >
+                <div className="space-y-3">
+                  {/* Bram's Forge Service Switcher: Blade Tempering vs. Resonance Sockets */}
+                  <div className="flex items-center gap-1.5 bg-[#120e0b] border border-[#3a3027] rounded-lg p-1 w-fit">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgeSubTab('temper');
+                        setShopDialogue(null);
+                      }}
+                      className={`px-3 py-1 text-xs font-semibold rounded transition-colors ${
+                        forgeSubTab === 'temper'
+                          ? 'bg-[#2c2218] text-[#fbbf24] border border-[#5c4a38]'
+                          : 'text-[#a89b88] hover:text-[#f5efe6]'
+                      }`}
+                    >
+                      Temper Blade Tiers
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgeSubTab('sockets');
+                        setShopDialogue(null);
+                      }}
+                      className={`px-3 py-1 text-xs font-semibold rounded transition-colors ${
+                        forgeSubTab === 'sockets'
+                          ? 'bg-[#192826] text-[#5eead4] border border-[#3a5c53]'
+                          : 'text-[#a89b88] hover:text-[#f5efe6]'
+                      }`}
+                    >
+                      Resonance Sockets (Echoes)
+                    </button>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
 
-        {/* TAB 6: CAMP HEARTH */}
-        {tab === 'hearth' && (
-          <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <div>
-                <h1 className="font-display text-3xl font-bold text-[#faf4ea]">
-                  Salvage Crew Camp Hearth
-                </h1>
-                <p className="text-sm text-[#c4b7a5] mt-1">
-                  Cook warm road meals between ruins to permanently bolster every companion&apos;s
-                  attributes and restock Rations.
-                </p>
-              </div>
-              <div className="text-xs font-mono tabular-nums text-[#6ee7b7]">
-                Meal Bonuses: +{save.permanentBonuses.strength} STR · +
-                {save.permanentBonuses.agility} AGI · +{save.permanentBonuses.vitality} VIT · +
-                {save.permanentBonuses.resonance} RES
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {MEAL_RECIPES.map((recipe) => {
-                const canCook =
-                  save.gold >= recipe.goldCost && hasMaterials(recipe.materials);
-                const cookedCount = save.mealsCooked[recipe.id] || 0;
-                return (
-                  <div
-                    key={recipe.id}
-                    className="bg-[#1b1612]/95 border border-[#45382c] rounded-lg p-5 flex flex-col justify-between gap-4"
-                  >
+                  {forgeSubTab === 'temper' ? (
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <h2 className="font-display text-lg font-bold text-[#faf4ea]">
-                          {recipe.name}
-                        </h2>
-                        <span className="text-xs font-mono text-[#a89b88] tabular-nums">
-                          Prepared ×{cookedCount}
-                        </span>
+                      {HERO_ORDER.map((heroId) => {
+                        const prof = HERO_PROFILES[heroId];
+                        const curTier = save.weaponTiers[heroId] || 1;
+                        const curForge = FORGE_TIERS[curTier - 1];
+                        const nextForge = FORGE_TIERS.find((f) => f.tier === curTier + 1);
+                        const affordable =
+                          Boolean(nextForge) &&
+                          save.gold >= (nextForge?.goldCost ?? 0) &&
+                          hasMaterials(nextForge?.materials ?? {});
+                        const selected = selectedForgeHero === heroId;
+
+                        return (
+                          <button
+                            key={heroId}
+                            type="button"
+                            onClick={() => {
+                              setSelectedForgeHero(heroId);
+                              setShopDialogue(null);
+                            }}
+                            className={`w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-lg border text-left transition-colors ${
+                              selected
+                                ? 'bg-[#251d16] border-[#d9a441]'
+                                : 'bg-[#1a1511] border-[#342a21] hover:border-[#5c4a38]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <HeroPortrait
+                                heroId={heroId}
+                                className="w-11 h-11 rounded border border-[#5c4a38]"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-display text-sm font-bold text-[#faf4ea] truncate">
+                                  {curForge.titleSuffix} {prof.weaponName}
+                                </div>
+                                <div className="text-[11px] text-[#b8aa97] truncate">
+                                  {prof.name} · +{curForge.atkBonus} ATK · +{curForge.critBonus}% Crit
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2.5 shrink-0 font-mono text-xs tabular-nums">
+                              {nextForge ? (
+                                <span
+                                  className={`px-2 py-0.5 rounded border ${
+                                    affordable
+                                      ? 'bg-[#2d2417] border-[#d9a441]/70 text-[#fbbf24]'
+                                      : 'bg-[#181310] border-[#342a21] text-[#9e9180]'
+                                  }`}
+                                >
+                                  Tier {curTier} → {nextForge.tier}
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded border border-[#d9a441]/60 bg-[#2a2114] text-[#fbbf24]">
+                                  MAX
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {/* Target Hero Selector Strip */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {HERO_ORDER.map((heroId) => {
+                          const prof = HERO_PROFILES[heroId];
+                          const equippedId = save.weaponSockets?.[heroId] ?? null;
+                          const eqDef = equippedId ? RESONANCE_SOCKETS[equippedId] : null;
+                          const selected = selectedForgeHero === heroId;
+                          return (
+                            <button
+                              key={heroId}
+                              type="button"
+                              onClick={() => {
+                                setSelectedForgeHero(heroId);
+                                setShopDialogue(null);
+                              }}
+                              className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition-colors ${
+                                selected
+                                  ? 'bg-[#231c15] border-[#5eead4]'
+                                  : 'bg-[#18130f] border-[#342a21] hover:border-[#5c4a38]'
+                              }`}
+                            >
+                              <HeroPortrait heroId={heroId} className="w-8 h-8 rounded shrink-0" />
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-[#faf4ea] truncate">
+                                  {prof.name}
+                                </div>
+                                <div
+                                  className="text-[10px] font-mono truncate"
+                                  style={{ color: eqDef ? eqDef.accentColor : '#8c7e6d' }}
+                                >
+                                  {eqDef ? eqDef.name.split(' ')[0] : 'Empty Socket'}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
-                      <p className="text-sm text-[#c4b7a5] leading-relaxed">
-                        {recipe.description}
-                      </p>
-                      <div className="text-xs font-mono tabular-nums text-[#6ee7b7] flex flex-wrap gap-3 pt-1">
-                        <span>+{recipe.rationsGranted} Rations</span>
-                        {recipe.permanentBonus.maxHp ? (
-                          <span>+{recipe.permanentBonus.maxHp} HP</span>
-                        ) : null}
-                        {recipe.permanentBonus.strength ? (
-                          <span>+{recipe.permanentBonus.strength} STR</span>
-                        ) : null}
-                        {recipe.permanentBonus.agility ? (
-                          <span>+{recipe.permanentBonus.agility} AGI</span>
-                        ) : null}
-                        {recipe.permanentBonus.vitality ? (
-                          <span>+{recipe.permanentBonus.vitality} VIT</span>
-                        ) : null}
-                        {recipe.permanentBonus.resonance ? (
-                          <span>+{recipe.permanentBonus.resonance} RES</span>
-                        ) : null}
+
+                      {/* Resonance Socket Crystal Recipes */}
+                      <div className="space-y-1.5">
+                        {RESONANCE_SOCKET_ORDER.map((sId) => {
+                          const def = RESONANCE_SOCKETS[sId];
+                          const isEquippedHere = currentHeroSocket === sId;
+                          const affordable =
+                            save.salvageEchoes >= def.echoCost &&
+                            save.gold >= def.goldCost &&
+                            hasMaterials(def.materials);
+                          const selected = selectedSocketId === sId;
+                          return (
+                            <button
+                              key={sId}
+                              type="button"
+                              onClick={() => {
+                                setSelectedSocketId(sId);
+                                setShopDialogue(null);
+                              }}
+                              className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border text-left transition-colors ${
+                                selected
+                                  ? 'bg-[#1d2321] border-[#5eead4]'
+                                  : 'bg-[#1a1511] border-[#342a21] hover:border-[#5c4a38]'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: def.accentColor }}
+                                  />
+                                  <span className="font-display text-sm font-bold text-[#faf4ea] truncate">
+                                    {def.name}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-[#6ee7b7] font-mono mt-0.5 truncate">
+                                  {def.effectSummary}
+                                </div>
+                              </div>
+                              <div className="shrink-0 font-mono text-xs tabular-nums flex items-center gap-2">
+                                {isEquippedHere ? (
+                                  <span className="px-2 py-0.5 rounded bg-[#182c25] border border-[#345c4b] text-[#6ee7b7]">
+                                    SOCKETED
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={
+                                      affordable ? 'text-[#5eead4]' : 'text-[#9e9180]'
+                                    }
+                                  >
+                                    {def.echoCost} Echo · {def.goldCost}S
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </CampShopLayout>
+            )}
+
+            {/* SHOP 2: TALA'S BRASSWRIGHT FOUNDRY */}
+            {tab === 'bells' && (
+              <CampShopLayout
+                npcKind="brasswright"
+                npcName="Chime-Wright Tala"
+                npcRole="Bell-Caster"
+                shopTitle="Tala's Brasswright Foundry"
+                shopSubtitle="Cast counterfeit single-use Artificial Bells [R] or purchase ready-tuned stock."
+                accentColor="#38bdf8"
+                dialogue={
+                  shopDialogue ??
+                  selectedBellDef.shatterLore
+                }
+                purse={[
+                  { label: 'Silver', value: `${save.gold}S`, color: '#fbbf24' },
+                  {
+                    label: 'Discount',
+                    value: outpost.level >= 3 ? '15% Off' : 'Lv.3 Needed',
+                    color: outpost.level >= 3 ? '#6ee7b7' : '#9e9180',
+                  },
+                  {
+                    label: MATERIAL_META.relicScrap.name,
+                    value: save.materials.relicScrap || 0,
+                    color: MATERIAL_META.relicScrap.color,
+                  },
+                  {
+                    label: MATERIAL_META.ancientBronze.name,
+                    value: save.materials.ancientBronze || 0,
+                    color: MATERIAL_META.ancientBronze.color,
+                  },
+                ]}
+                feedback={feedback}
+                onClose={() => setModalOpen(false)}
+                footer={
+                  <div className="space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#e5d5bc]">
+                          {selectedBellDef.effectSummary}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-mono tabular-nums mt-1">
+                          <span className="text-[#9e9180]">Cast Recipe:</span>
+                          <span
+                            className={
+                              save.gold >= selectedBellDef.craftGold
+                                ? 'text-[#fbbf24]'
+                                : 'text-[#f87171]'
+                            }
+                          >
+                            {selectedBellDef.craftGold}S
+                          </span>
+                          {(Object.keys(selectedBellDef.materials) as MaterialId[]).map((mat) => {
+                            const req = selectedBellDef.materials[mat] || 0;
+                            const have = save.materials[mat] || 0;
+                            return (
+                              <span
+                                key={mat}
+                                className={have >= req ? 'text-[#d6cab8]' : 'text-[#f87171]'}
+                              >
+                                {MATERIAL_META[mat].name} {have}/{req}
+                              </span>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
 
-                    <div className="border-t border-[#342a21] pt-4 flex items-center justify-between gap-4">
-                      <div className="text-xs font-mono tabular-nums flex flex-wrap gap-3">
-                        <span
-                          className={
-                            save.gold >= recipe.goldCost ? 'text-[#fbbf24]' : 'text-[#f87171]'
-                          }
-                        >
-                          {recipe.goldCost}S
+                    <div className="flex flex-wrap items-center gap-2">
+                      {selectedBellUnlocked ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleEquipBell(selectedBellId)}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded border transition-colors ${
+                              selectedBellEquipped
+                                ? 'bg-[#fbbf24] text-[#140f0b] border-[#fbbf24]'
+                                : 'bg-[#241d17] text-[#e5d5bc] border-[#4a3d31] hover:border-[#fbbf24]'
+                            }`}
+                          >
+                            {selectedBellEquipped ? 'Equipped [R]' : 'Equip [R]'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!selectedBellCanCraft}
+                            onClick={() => handleCraftBell(selectedBellId)}
+                            className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                              selectedBellCanCraft
+                                ? 'bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659]'
+                                : 'bg-[#26201b] text-[#786c5f] cursor-not-allowed'
+                            }`}
+                          >
+                            Cast at Crucible ({selectedBellDef.craftGold}S + Alloy)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!selectedBellCanBuy}
+                            onClick={() => handleBuyBell(selectedBellId)}
+                            className={`px-3.5 py-1.5 text-xs font-semibold rounded-md border transition-colors ${
+                              selectedBellCanBuy
+                                ? 'bg-[#241d17] text-[#fef3c7] border-[#6e532b] hover:bg-[#33281e]'
+                                : 'bg-[#1c1713] text-[#786c5f] border-[#2e261f] cursor-not-allowed'
+                            }`}
+                          >
+                            Buy Tuned ({selectedBellBuyPrice}S)
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-xs font-mono text-[#a89b88]">
+                          Locked — Requires Outpost Lv.{selectedBellDef.unlockOutpostLevel}
                         </span>
-                        {(Object.keys(recipe.materials) as MaterialId[]).map((mat) => {
-                          const req = recipe.materials[mat] || 0;
+                      )}
+                    </div>
+                  </div>
+                }
+              >
+                <div className="space-y-2">
+                  {ARTIFICIAL_BELL_ORDER.map((bellId) => {
+                    const def = ARTIFICIAL_BELLS[bellId];
+                    const owned = save.artificialBells[bellId] || 0;
+                    const equipped = save.equippedBell === bellId;
+                    const unlocked = outpost.level >= def.unlockOutpostLevel;
+                    const selected = selectedBellId === bellId;
+
+                    return (
+                      <button
+                        key={bellId}
+                        type="button"
+                        onClick={() => {
+                          setSelectedBellId(bellId);
+                          setShopDialogue(null);
+                        }}
+                        className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border text-left transition-colors ${
+                          selected
+                            ? 'bg-[#1d232b] border-[#38bdf8]'
+                            : !unlocked
+                              ? 'bg-[#15110e] border-[#2a221b] opacity-65 hover:opacity-85'
+                              : 'bg-[#1a1511] border-[#342a21] hover:border-[#5c4a38]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="p-1.5 bg-[#120e0b] border border-[#3a2f25] rounded shrink-0">
+                            <ArtificialBellSprite
+                              bellId={bellId}
+                              cracked={!unlocked || owned <= 0}
+                              size={34}
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-display text-sm font-bold text-[#faf4ea] truncate">
+                                {def.name}
+                              </span>
+                              {equipped && (
+                                <span className="px-1.5 py-0.2 text-[10px] font-mono font-bold rounded bg-[#fbbf24] text-[#140f0b]">
+                                  EQUIPPED
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-mono truncate" style={{ color: unlocked ? def.accentColor : '#8d7f6e' }}>
+                              {def.imitatedLaw}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right font-mono text-xs shrink-0">
+                          {unlocked ? (
+                            <span className="text-[#fbbf24] font-semibold">×{owned}</span>
+                          ) : (
+                            <span className="text-[#8d7f6e]">Lv.{def.unlockOutpostLevel}</span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </CampShopLayout>
+            )}
+
+            {/* SHOP 3: MARA'S HEARTH-KETTLE LODGE */}
+            {tab === 'hearth' && (
+              <CampShopLayout
+                npcKind="cook"
+                npcName="Hearth-Cook Mara"
+                npcRole="Provisions"
+                shopTitle="Mara's Hearth-Kettle Lodge"
+                shopSubtitle="Simmer hot trail meals to restock Rations & permanently raise crew attributes."
+                accentColor="#f59e0b"
+                dialogue={
+                  shopDialogue ??
+                  selectedMeal.description
+                }
+                purse={[
+                  { label: 'Silver', value: `${save.gold}S`, color: '#fbbf24' },
+                  { label: 'Rations', value: `${save.rations}/${save.maxRations}`, color: '#6ee7b7' },
+                  {
+                    label: 'Salt-Linen',
+                    value: save.materials.saltLinen || 0,
+                    color: MATERIAL_META.saltLinen.color,
+                  },
+                  {
+                    label: 'Meal Buffs',
+                    value: `+${save.permanentBonuses.strength} STR · +${save.permanentBonuses.vitality} VIT`,
+                    color: '#a7f3d0',
+                  },
+                ]}
+                feedback={feedback}
+                onClose={() => setModalOpen(false)}
+                footer={
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="text-xs font-display font-bold text-[#faf4ea]">
+                        {selectedMeal.name}{' '}
+                        <span className="font-mono text-[#6ee7b7]">
+                          (+{selectedMeal.rationsGranted} Rations)
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-mono tabular-nums">
+                        <span className={save.gold >= selectedMeal.goldCost ? 'text-[#fbbf24]' : 'text-[#f87171]'}>
+                          {selectedMeal.goldCost}S
+                        </span>
+                        {(Object.keys(selectedMeal.materials) as MaterialId[]).map((mat) => {
+                          const req = selectedMeal.materials[mat] || 0;
                           const owned = save.materials[mat] || 0;
                           return (
-                            <span
-                              key={mat}
-                              className={owned >= req ? 'text-[#d6cab8]' : 'text-[#f87171]'}
-                            >
+                            <span key={mat} className={owned >= req ? 'text-[#d6cab8]' : 'text-[#f87171]'}>
                               {MATERIAL_META[mat].name} {owned}/{req}
                             </span>
                           );
                         })}
                       </div>
+                    </div>
 
+                    <button
+                      type="button"
+                      disabled={!canCookSelected}
+                      onClick={() => handleCookMeal(selectedMeal.id)}
+                      className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors shrink-0 ${
+                        canCookSelected
+                          ? 'bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659]'
+                          : 'bg-[#26201b] text-[#786c5f] cursor-not-allowed'
+                      }`}
+                    >
+                      Prepare Hot Meal
+                    </button>
+                  </div>
+                }
+              >
+                <div className="space-y-2">
+                  {MEAL_RECIPES.map((recipe) => {
+                    const cookedCount = save.mealsCooked[recipe.id] || 0;
+                    const selected = selectedMeal.id === recipe.id;
+                    const canCook =
+                      save.gold >= recipe.goldCost && hasMaterials(recipe.materials);
+                    return (
+                      <button
+                        key={recipe.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedMealId(recipe.id);
+                          setShopDialogue(null);
+                        }}
+                        className={`w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-lg border text-left transition-colors ${
+                          selected
+                            ? 'bg-[#261d14] border-[#f59e0b]'
+                            : 'bg-[#1a1511] border-[#342a21] hover:border-[#5c4a38]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-display text-sm font-bold text-[#faf4ea] truncate">
+                              {recipe.name}
+                            </span>
+                            <span className="text-[10px] font-mono text-[#a89b88]">
+                              ×{cookedCount} Cooked
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-mono text-[#6ee7b7] flex flex-wrap gap-2 mt-0.5">
+                            <span>+{recipe.rationsGranted} Rations</span>
+                            {recipe.permanentBonus.maxHp ? <span>+{recipe.permanentBonus.maxHp} HP</span> : null}
+                            {recipe.permanentBonus.strength ? <span>+{recipe.permanentBonus.strength} STR</span> : null}
+                            {recipe.permanentBonus.agility ? <span>+{recipe.permanentBonus.agility} AGI</span> : null}
+                            {recipe.permanentBonus.vitality ? <span>+{recipe.permanentBonus.vitality} VIT</span> : null}
+                            {recipe.permanentBonus.resonance ? <span>+{recipe.permanentBonus.resonance} RES</span> : null}
+                          </div>
+                        </div>
+
+                        <span
+                          className={`px-2 py-0.5 text-xs font-mono rounded border shrink-0 ${
+                            canCook
+                              ? 'bg-[#282016] border-[#d9a441]/70 text-[#fbbf24]'
+                              : 'bg-[#181310] border-[#342a21] text-[#9e9180]'
+                          }`}
+                        >
+                          {recipe.goldCost}S
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </CampShopLayout>
+            )}
+
+            {/* SHOP 4: OLD FENN'S OUTPOST CHARTER HALL */}
+            {tab === 'outpost' && (
+              <CampShopLayout
+                npcKind="quartermaster"
+                npcName="Old Fenn"
+                npcRole="Quartermaster"
+                shopTitle="Fenn's Charter Hall & Exchange"
+                shopSubtitle={`${outpost.name} (Lv.${outpost.level}/5) — ${outpost.perkSummary}`}
+                accentColor="#ef4444"
+                dialogue={
+                  shopDialogue ??
+                  (outpostSubTab === 'errands'
+                    ? selectedCommission.dialogue
+                    : `Fair weights, clean bronze. Trade those Salvage Echoes for ${selectedExchangeMeta.name} whenever your pack runs dry.`)
+                }
+                purse={[
+                  { label: 'Silver', value: `${save.gold}S`, color: '#fbbf24' },
+                  { label: 'Echoes', value: save.salvageEchoes, color: '#5eead4' },
+                  { label: 'Stamps', value: `${save.outpostStamps}/12`, color: '#f59e0b' },
+                  { label: 'Outpost', value: `Lv.${outpost.level}`, color: '#fde68a' },
+                ]}
+                headerTabs={
+                  <div className="flex items-center gap-1 bg-[#120e0b] border border-[#3a3027] rounded-md p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOutpostSubTab('errands');
+                        setShopDialogue(null);
+                      }}
+                      className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
+                        outpostSubTab === 'errands'
+                          ? 'bg-[#2c2218] text-[#fef3c7] border border-[#5c4a38]'
+                          : 'text-[#a89b88] hover:text-[#f5efe6]'
+                      }`}
+                    >
+                      Guild Errands ({claimableCommissions})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOutpostSubTab('exchange');
+                        setShopDialogue(null);
+                      }}
+                      className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
+                        outpostSubTab === 'exchange'
+                          ? 'bg-[#2c2218] text-[#5eead4] border border-[#2f5e48]'
+                          : 'text-[#a89b88] hover:text-[#f5efe6]'
+                      }`}
+                    >
+                      Echo Exchange
+                    </button>
+                  </div>
+                }
+                feedback={feedback}
+                onClose={() => setModalOpen(false)}
+                footer={
+                  outpostSubTab === 'errands' ? (
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="text-xs font-mono text-[#e5d5bc]">
+                          Objective: {selectedCommission.requirementText}{' '}
+                          {!selectedCommDone && (
+                            <span className="text-[#5eead4]">
+                              ({Math.min(selectedCommProg.cur, selectedCommission.targetCount)}/
+                              {selectedCommission.targetCount})
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-mono text-[#6ee7b7] flex flex-wrap gap-2">
+                          <span>Reward: +{selectedCommission.stampsGranted} Stamp</span>
+                          <span>· +{selectedCommission.rewardGold}S</span>
+                          {selectedCommission.rewardBell && (
+                            <span>· +1× {ARTIFICIAL_BELLS[selectedCommission.rewardBell.id].name}</span>
+                          )}
+                          {selectedCommission.rewardMaterial && (
+                            <span>
+                              · +{selectedCommission.rewardMaterial.count}{' '}
+                              {MATERIAL_META[selectedCommission.rewardMaterial.id].name}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {selectedCommDone ? (
+                        <span className="flex items-center gap-1.5 text-xs font-mono text-[#6ee7b7] shrink-0">
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Charter Stamped</span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!selectedCommProg.ready}
+                          onClick={() => handleClaimCommission(selectedCommission)}
+                          className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors shrink-0 ${
+                            selectedCommProg.ready
+                              ? 'bg-[#fbbf24] text-[#140f0b] hover:bg-[#fde047]'
+                              : 'bg-[#26201b] text-[#786c5f] cursor-not-allowed'
+                          }`}
+                        >
+                          {selectedCommProg.ready ? 'Claim Charter Stamp' : 'In Progress'}
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="text-xs font-display font-bold text-[#faf4ea]">
+                          +1 {selectedExchangeMeta.name}
+                        </div>
+                        <div className="text-[11px] text-[#b8aa97]">{selectedExchangeMeta.shortDesc}</div>
+                      </div>
                       <button
                         type="button"
-                        disabled={!canCook}
-                        onClick={() => handleCookMeal(recipe.id)}
-                        className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                          canCook
+                        disabled={!canExchangeSelected}
+                        onClick={() =>
+                          handleExchangeMaterial(
+                            selectedExchange.mat,
+                            selectedExchange.echoes,
+                            selectedExchange.silver
+                          )
+                        }
+                        className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors shrink-0 ${
+                          canExchangeSelected
                             ? 'bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659]'
                             : 'bg-[#26201b] text-[#786c5f] cursor-not-allowed'
                         }`}
                       >
-                        Prepare Meal
+                        Trade {selectedExchange.echoes} Echoes + {selectedExchange.silver}S
                       </button>
+                    </div>
+                  )
+                }
+              >
+                <div className="space-y-3">
+                  {/* Compact 12-Slot Stamp Card Track */}
+                  <div className="bg-[#18130f] border border-[#3d3126] rounded-lg p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-mono">
+                      <span className="text-[#fbbf24] font-semibold">
+                        Stamp Card ({save.outpostStamps}/12)
+                      </span>
+                      <span className="text-[#9e9180]">
+                        {nextOutpost
+                          ? `${nextOutpost.stampsRequired - save.outpostStamps} to ${nextOutpost.name}`
+                          : 'Max Charter Rank'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-12 gap-1">
+                      {Array.from({ length: 12 }).map((_, idx) => {
+                        const earned = idx < (save.outpostStamps || 0);
+                        return (
+                          <div
+                            key={idx}
+                            className={`h-6 rounded border flex items-center justify-center text-[10px] font-mono ${
+                              earned
+                                ? 'bg-[#332414] border-[#fbbf24] text-[#fbbf24]'
+                                : 'bg-[#120e0b] border-[#2e251d] text-[#5c4d3e]'
+                            }`}
+                          >
+                            {earned ? '★' : idx + 1}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
 
-        {/* TAB 7: SKILLS & SALVAGE LEDGER */}
-        {tab === 'codex' && (
-          <div className="space-y-8">
-            <div className="space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                <div>
-                  <h1 className="font-display text-3xl font-bold text-[#faf4ea]">
-                    Crew &amp; Tactics Skill Tree
-                  </h1>
-                  <p className="text-sm text-[#c4b7a5] mt-1">
-                    Invest Skill Points earned on level-up across Vanguard, Salvage, and Tactics
-                    disciplines — including Counterfeit Bell Resonance!
-                  </p>
+                  {outpostSubTab === 'errands' ? (
+                    <div className="space-y-1.5">
+                      {OUTPOST_COMMISSIONS.map((comm) => {
+                        const done = (save.completedCommissions || []).includes(comm.id);
+                        const { cur, ready } = getCommissionProgress(comm);
+                        const selected = selectedCommission.id === comm.id;
+                        return (
+                          <button
+                            key={comm.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedCommissionId(comm.id);
+                              setShopDialogue(null);
+                            }}
+                            className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border text-left transition-colors ${
+                              selected
+                                ? 'bg-[#251d16] border-[#d9a441]'
+                                : done
+                                  ? 'bg-[#15120f] border-[#2a362a] opacity-70'
+                                  : 'bg-[#1a1511] border-[#342a21] hover:border-[#5c4a38]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-display text-sm font-bold text-[#faf4ea] truncate">
+                                {comm.title}
+                              </div>
+                              <div className="text-[11px] text-[#b8aa97] truncate">
+                                {comm.clientName} · {comm.clientRole}
+                              </div>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 text-[11px] font-mono rounded shrink-0 ${
+                                done
+                                  ? 'text-[#6ee7b7] bg-[#16271f]'
+                                  : ready
+                                    ? 'text-[#140f0b] bg-[#fbbf24] font-bold'
+                                    : 'text-[#9e9180] bg-[#120e0b]'
+                              }`}
+                            >
+                              {done
+                                ? 'Stamped'
+                                : ready
+                                  ? 'Ready!'
+                                  : `${Math.min(cur, comm.targetCount)}/${comm.targetCount}`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {EXCHANGE_OFFERS.map((offer) => {
+                        const meta = MATERIAL_META[offer.mat];
+                        const affordable =
+                          save.salvageEchoes >= offer.echoes && save.gold >= offer.silver;
+                        const selected = selectedExchange.mat === offer.mat;
+                        return (
+                          <button
+                            key={offer.mat}
+                            type="button"
+                            onClick={() => {
+                              setSelectedExchangeMat(offer.mat);
+                              setShopDialogue(null);
+                            }}
+                            className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border text-left transition-colors ${
+                              selected
+                                ? 'bg-[#1a2220] border-[#5eead4]'
+                                : 'bg-[#1a1511] border-[#342a21] hover:border-[#5c4a38]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-display text-sm font-bold" style={{ color: meta.color }}>
+                                +1 {meta.name}
+                              </div>
+                              <div className="text-[11px] font-mono text-[#a89b88]">
+                                In Satchel: {save.materials[offer.mat] || 0}
+                              </div>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 text-xs font-mono rounded border shrink-0 ${
+                                affordable
+                                  ? 'bg-[#1c2823] border-[#5eead4]/50 text-[#5eead4]'
+                                  : 'bg-[#181310] border-[#342a21] text-[#8d7f6e]'
+                              }`}
+                            >
+                              {offer.echoes} Echo · {offer.silver}S
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-                <div className="text-sm font-mono tabular-nums text-[#fbbf24] font-semibold">
-                  Available Skill Points: {save.skillPoints}
-                </div>
-              </div>
+              </CampShopLayout>
+            )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {SKILL_TREE.map((skill) => {
-                  const rank = save.skills[skill.id] || 0;
-                  const maxed = rank >= skill.maxRank;
-                  const canLearn = !maxed && save.skillPoints > 0;
-                  return (
-                    <div
-                      key={skill.id}
-                      className="bg-[#1b1612]/95 border border-[#45382c] rounded-lg p-4 flex flex-col justify-between gap-3"
-                    >
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-xs font-mono">
-                          <span className="text-[#d9a441]">{skill.branch}</span>
-                          <span className="text-[#e5d5bc] tabular-nums">
-                            {rank}/{skill.maxRank}
-                          </span>
-                        </div>
-                        <h2 className="font-display text-base font-bold text-[#faf4ea]">
-                          {skill.name}
-                        </h2>
-                        <p className="text-xs text-[#c4b7a5] leading-relaxed">
-                          {skill.description}
-                        </p>
-                        <div className="text-xs text-[#6ee7b7] pt-0.5">{skill.effectPerRank}</div>
-                      </div>
+            {/* CLEAN NON-SHOP MODAL 5: EXPEDITIONS & CONTRACTS */}
+            {tab === 'chapters' && (
+              <div className="flex flex-col flex-1 min-h-0">
+                <header className="border-b border-[#342a21] bg-[#191410] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                  <div>
+                    <h1 className="font-display text-xl font-bold text-[#faf4ea]">
+                      Ruin Trail Departure Gate
+                    </h1>
+                    <p className="text-xs text-[#b8aa97]">
+                      Relics: {save.relicsFound.length}/{STAGES.length} · Highest Combo:{' '}
+                      {save.highestCombo} · Active Bell: {ARTIFICIAL_BELLS[save.equippedBell].name} (×
+                      {save.artificialBells[save.equippedBell] || 0})
+                    </p>
+                  </div>
 
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1 bg-[#120e0b] border border-[#3a3027] rounded-md p-0.5" title="Replayability Difficulty & Loot Multiplier">
+                      {(
+                        [
+                          { id: 'normal', label: 'Normal', mult: '1×' },
+                          { id: 'veteran', label: 'Veteran', mult: '1.5×' },
+                          { id: 'ascendant', label: 'Ascendant', mult: '2×' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangeDifficulty(opt.id)}
+                          className={`px-2 py-1 text-[11px] font-mono rounded transition-colors ${
+                            difficulty === opt.id
+                              ? opt.id === 'ascendant'
+                                ? 'bg-[#451313] text-[#fca5a5] border border-[#dc2626]/70 font-bold'
+                                : opt.id === 'veteran'
+                                  ? 'bg-[#362412] text-[#fde047] border border-[#d9a441]/70 font-bold'
+                                  : 'bg-[#2c2218] text-[#faf4ea] border border-[#5c4a38]'
+                              : 'text-[#9e9180] hover:text-[#faf4ea]'
+                          }`}
+                        >
+                          {opt.label} {opt.mult}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-1 bg-[#120e0b] border border-[#3a3027] rounded-md p-0.5">
                       <button
                         type="button"
-                        disabled={!canLearn}
-                        onClick={() => handleUpgradeSkill(skill.id)}
-                        className={`w-full py-2 px-3 text-xs font-semibold rounded-md transition-colors ${
-                          maxed
-                            ? 'bg-[#26201b] text-[#d9a441] cursor-default'
-                            : canLearn
-                              ? 'bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659]'
-                              : 'bg-[#26201b] text-[#786c5f] cursor-not-allowed'
+                        onClick={() => setChaptersSubTab('ruins')}
+                        className={`px-3 py-1 text-xs font-semibold rounded transition-colors ${
+                          chaptersSubTab === 'ruins'
+                            ? 'bg-[#2c2218] text-[#fbbf24] border border-[#5c4a38]'
+                            : 'text-[#a89b88] hover:text-[#f5efe6]'
                         }`}
                       >
-                        {maxed ? 'Mastered' : 'Learn Rank (1 SP)'}
+                        Story Ruins ({STAGES.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setChaptersSubTab('skirmishes')}
+                        className={`flex items-center gap-1 px-3 py-1 text-xs font-semibold rounded transition-colors ${
+                          chaptersSubTab === 'skirmishes'
+                            ? 'bg-[#361d14] text-[#fb923c] border border-[#7c3b23]'
+                            : 'text-[#a89b88] hover:text-[#f5efe6]'
+                        }`}
+                      >
+                        <Swords className="w-3.5 h-3.5" />
+                        <span>Skirmishes ({CONTRACT_STAGES.length})</span>
                       </button>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
 
-            <div className="border-t border-[#342a21] pt-7 space-y-5">
-              <div>
-                <h2 className="font-display text-2xl font-bold text-[#faf4ea]">
-                  Borderland Salvage Ledger &amp; Character Reference
-                </h2>
-                <p className="text-sm text-[#c4b7a5] mt-1">
-                  Recover relics hidden in each ruin to piece together the trail leading to the
-                  hillside cave above Alderbrook.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {LORE_CODEX.map((entry) => {
-                  const unlocked =
-                    !entry.unlockRequirement ||
-                    save.relicsFound.includes(entry.unlockRequirement);
-                  return (
-                    <div
-                      key={entry.id}
-                      className={`p-5 rounded-lg border ${
-                        unlocked
-                          ? 'bg-[#1b1612]/95 border-[#45382c]'
-                          : 'bg-[#15110e]/75 border-[#2d251e] opacity-70'
-                      }`}
+                    <button
+                      type="button"
+                      onClick={() => setModalOpen(false)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#292019] hover:bg-[#382b21] text-[#fef3c7] border border-[#6e573b] rounded-md transition-colors"
                     >
-                      <div className="text-xs text-[#d9a441]">{entry.category}</div>
-                      <h3 className="font-display text-lg font-bold text-[#faf4ea] mt-0.5">
-                        {unlocked ? entry.title : 'Unclaimed Ruin Note'}
-                      </h3>
-                      <p className="text-sm text-[#c4b7a5] leading-relaxed mt-2">
-                        {unlocked
-                          ? entry.body
-                          : 'Recover this ruin’s glowing relic during your raid to log the entry.'}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
+                      <X className="w-3.5 h-3.5" />
+                      <span>Close (Esc)</span>
+                    </button>
+                  </div>
+                </header>
 
-              <div className="bg-[#181310] border border-[#3d332a] rounded-lg p-4 space-y-2.5">
-                <div className="text-xs text-[#c8bba8]">
-                  Tactics Bell Character Reference Sheet (Portrait Basis for High-Detail Sprites)
+                <div className="flex-1 overflow-y-auto p-5">
+                  {chaptersSubTab === 'ruins' ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {STAGES.map((stage) => {
+                        const locked = stage.index > save.unlockedStageIndex;
+                        const bestRank = save.bestRanks[stage.id];
+                        const relicFound = save.relicsFound.includes(stage.relicId);
+                        const swatch = THEME_GRADIENTS[stage.theme];
+                        return (
+                          <div
+                            key={stage.id}
+                            className={`bg-[#1b1612] border rounded-lg overflow-hidden flex flex-col justify-between ${
+                              locked
+                                ? 'border-[#2f2720] opacity-60'
+                                : stage.isFinalApproach
+                                  ? 'border-[#8a6a32]'
+                                  : 'border-[#45382c]'
+                            }`}
+                          >
+                            <div>
+                              <div
+                                className="relative h-24 w-full flex flex-col justify-end p-3.5"
+                                style={{ background: locked ? '#1e1915' : swatch.bg }}
+                              >
+                                <div className="absolute inset-0 bg-gradient-to-t from-[#1b1612] via-[#1b1612]/25 to-transparent" />
+                                <div className="relative z-10 flex items-end justify-between gap-2">
+                                  <div>
+                                    <div
+                                      className="text-[11px] font-mono"
+                                      style={{ color: locked ? '#8d7f6e' : swatch.accent }}
+                                    >
+                                      {stage.chapterLabel} · {stage.region}
+                                    </div>
+                                    <h2 className="font-display text-base font-bold text-[#faf4ea] leading-snug">
+                                      {stage.name}
+                                    </h2>
+                                  </div>
+                                  {bestRank && (
+                                    <div className="font-display text-2xl font-bold text-[#fbbf24]">
+                                      {bestRank}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="p-3.5 space-y-2">
+                                <div className="text-[11px] text-[#c8bba8] font-mono">
+                                  Rec. Lv.{stage.recommendedLevel} · Boss: {stage.bossName}
+                                </div>
+                                <p className="text-xs text-[#c4b7a5] leading-relaxed">
+                                  {stage.description}
+                                </p>
+                                <div className="text-[11px] font-mono">
+                                  Relic:{' '}
+                                  <span className={relicFound ? 'text-[#6ee7b7]' : 'text-[#d9a441]'}>
+                                    {stage.relicName}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="px-3.5 pb-3.5">
+                              <button
+                                type="button"
+                                disabled={locked}
+                                onClick={() => onStartStage(stage, difficulty)}
+                                className={`w-full py-2 px-3 text-xs font-semibold rounded-md transition-colors ${
+                                  locked
+                                    ? 'bg-[#26201b] text-[#786c5f] cursor-not-allowed'
+                                    : 'bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659]'
+                                }`}
+                              >
+                                {locked
+                                  ? `Clear ${STAGES[stage.index - 1].chapterLabel} to Unlock`
+                                  : stage.isFinalApproach
+                                    ? 'Approach Alderbrook Cave'
+                                    : 'Raid Ruin'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      {CONTRACT_STAGES.map((stage) => {
+                        const reqIdx = stage.unlockStageReq ?? 0;
+                        const locked = save.unlockedStageIndex < reqIdx;
+                        const bestRank = save.bestRanks[stage.id];
+                        const swatch = THEME_GRADIENTS[stage.theme];
+                        return (
+                          <div
+                            key={stage.id}
+                            className={`bg-[#1a1311] border rounded-lg overflow-hidden flex flex-col justify-between ${
+                              locked ? 'border-[#2f2720] opacity-60' : 'border-[#6e3b28]'
+                            }`}
+                          >
+                            <div>
+                              <div
+                                className="relative h-24 w-full flex flex-col justify-end p-3.5"
+                                style={{ background: locked ? '#1c1714' : swatch.bg }}
+                              >
+                                <div className="absolute inset-0 bg-gradient-to-t from-[#1a1311] via-transparent to-transparent" />
+                                <div className="relative z-10 flex items-end justify-between">
+                                  <div>
+                                    <div className="text-[11px] font-mono text-[#fb923c]">
+                                      {stage.chapterLabel} · Rec. Lv.{stage.recommendedLevel}
+                                    </div>
+                                    <h3 className="font-display text-base font-bold text-[#faf4ea]">
+                                      {stage.name}
+                                    </h3>
+                                  </div>
+                                  {bestRank && (
+                                    <div className="font-display text-2xl font-bold text-[#fbbf24]">
+                                      {bestRank}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="p-3.5 space-y-2">
+                                <div className="text-[11px] font-mono text-[#fca5a5]">
+                                  Target: {stage.bossName} ({stage.bossTitle})
+                                </div>
+                                <p className="text-xs text-[#c4b7a5] leading-relaxed">
+                                  {stage.description}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="px-3.5 pb-3.5">
+                              <button
+                                type="button"
+                                disabled={locked}
+                                onClick={() => onStartStage(stage, difficulty)}
+                                className={`w-full py-2 px-3 text-xs font-semibold rounded-md transition-colors ${
+                                  locked
+                                    ? 'bg-[#26201b] text-[#786c5f] cursor-not-allowed'
+                                    : 'bg-[#ea580c] text-[#fff7ed] hover:bg-[#f97316]'
+                                }`}
+                              >
+                                {locked
+                                  ? `Unlock ${STAGES[reqIdx]?.chapterLabel || 'Ruin II'} First`
+                                  : 'Launch Skirmish Bounty'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-                <img
-                  src={ASSETS.tacticsBellSheet}
-                  alt="Tactics Bell character reference sheet featuring Alina, Sareth, Ser Garren, and Vespera"
-                  referrerPolicy="no-referrer"
-                  className="w-full rounded border border-[#342a21]"
-                />
               </div>
-            </div>
+            )}
+
+            {/* CLEAN NON-SHOP MODAL 6: PARTY ATTRIBUTES & LOOT */}
+            {tab === 'party' && (
+              <div className="flex flex-col flex-1 min-h-0">
+                <header className="border-b border-[#342a21] bg-[#191410] px-5 py-3.5 flex items-center justify-between gap-3 shrink-0">
+                  <div>
+                    <h1 className="font-display text-xl font-bold text-[#faf4ea]">
+                      Crew Attributes &amp; Loot Satchel
+                    </h1>
+                    <p className="text-xs text-[#b8aa97]">
+                      Party Lv.{save.level} (EXP {save.xp}/{xpNeeded}) · Allocate Stat Points &amp; Equip Salvage Gear
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen(false)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#292019] hover:bg-[#382b21] text-[#fef3c7] border border-[#6e573b] rounded-md transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Close (Esc)</span>
+                  </button>
+                </header>
+                <div className="flex-1 overflow-y-auto p-5">
+                  <PartyGearPanel
+                    key={partyInitialHero}
+                    initialHero={partyInitialHero}
+                    save={save}
+                    onUpdateSave={onUpdateSave}
+                    onNotify={notify}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* CLEAN NON-SHOP MODAL 7: SKILLS & SALVAGE CODEX */}
+            {tab === 'codex' && (
+              <div className="flex flex-col flex-1 min-h-0">
+                <header className="border-b border-[#342a21] bg-[#191410] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                  <div>
+                    <h1 className="font-display text-xl font-bold text-[#faf4ea]">
+                      Tactics Codex &amp; Training Notes
+                    </h1>
+                    <p className="text-xs text-[#b8aa97]">
+                      Available Skill Points:{' '}
+                      <strong className="text-[#fbbf24] font-mono">{save.skillPoints}</strong>
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1 bg-[#120e0b] border border-[#3a3027] rounded-md p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setCodexSubTab('skills')}
+                        className={`flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
+                          codexSubTab === 'skills'
+                            ? 'bg-[#2c2218] text-[#fbbf24] border border-[#5c4a38]'
+                            : 'text-[#a89b88] hover:text-[#f5efe6]'
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Skill Tree</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCodexSubTab('moves')}
+                        className={`flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
+                          codexSubTab === 'moves'
+                            ? 'bg-[#2c2218] text-[#f97316] border border-[#7c2d12]'
+                            : 'text-[#a89b88] hover:text-[#f5efe6]'
+                        }`}
+                      >
+                        <Swords className="w-3.5 h-3.5" />
+                        <span>Move-List</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCodexSubTab('bestiary')}
+                        className={`flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
+                          codexSubTab === 'bestiary'
+                            ? 'bg-[#2c2218] text-[#fca5a5] border border-[#7f1d1d]'
+                            : 'text-[#a89b88] hover:text-[#f5efe6]'
+                        }`}
+                      >
+                        <Shield className="w-3.5 h-3.5" />
+                        <span>Bestiary</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCodexSubTab('ledger')}
+                        className={`flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
+                          codexSubTab === 'ledger'
+                            ? 'bg-[#2c2218] text-[#5eead4] border border-[#3a5c53]'
+                            : 'text-[#a89b88] hover:text-[#f5efe6]'
+                        }`}
+                      >
+                        <Flame className="w-3.5 h-3.5" />
+                        <span>Salvage Ledger</span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setModalOpen(false)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#292019] hover:bg-[#382b21] text-[#fef3c7] border border-[#6e573b] rounded-md transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Close (Esc)</span>
+                    </button>
+                  </div>
+                </header>
+
+                <div className="flex-1 overflow-y-auto p-5">
+                  {codexSubTab === 'skills' ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {SKILL_TREE.map((skill) => {
+                        const rank = save.skills[skill.id] || 0;
+                        const maxed = rank >= skill.maxRank;
+                        const canLearn = !maxed && save.skillPoints > 0;
+                        return (
+                          <div
+                            key={skill.id}
+                            className="bg-[#1b1612] border border-[#45382c] rounded-lg p-4 flex flex-col justify-between gap-3"
+                          >
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-xs font-mono">
+                                <span className="text-[#d9a441]">{skill.branch}</span>
+                                <span className="text-[#e5d5bc]">
+                                  {rank}/{skill.maxRank}
+                                </span>
+                              </div>
+                              <h2 className="font-display text-base font-bold text-[#faf4ea]">
+                                {skill.name}
+                              </h2>
+                              <p className="text-xs text-[#c4b7a5] leading-relaxed">
+                                {skill.description}
+                              </p>
+                              <div className="text-xs text-[#6ee7b7] pt-0.5">{skill.effectPerRank}</div>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={!canLearn}
+                              onClick={() => handleUpgradeSkill(skill.id)}
+                              className={`w-full py-2 px-3 text-xs font-semibold rounded-md transition-colors ${
+                                maxed
+                                  ? 'bg-[#26201b] text-[#d9a441] cursor-default'
+                                  : canLearn
+                                    ? 'bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659]'
+                                    : 'bg-[#26201b] text-[#786c5f] cursor-not-allowed'
+                              }`}
+                            >
+                              {maxed ? 'Mastered' : 'Learn Rank (1 SP)'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : codexSubTab === 'moves' ? (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {MOVE_LIST_ENTRIES.map((mv) => (
+                          <div
+                            key={mv.id}
+                            className="bg-[#1b1612] border border-[#45382c] rounded-lg p-3.5 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <h2 className="font-display text-sm font-bold text-[#faf4ea]">
+                                {mv.name}
+                              </h2>
+                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#292019] text-[#d9a441] border border-[#4a3a2b] shrink-0">
+                                {mv.category}
+                              </span>
+                            </div>
+                            <div className="text-xs font-mono text-[#fbbf24] bg-[#120e0b] border border-[#2f251d] rounded px-2.5 py-1">
+                              {mv.input}
+                            </div>
+                            <p className="text-xs text-[#c4b7a5] leading-relaxed">{mv.summary}</p>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="bg-[#181310] border border-[#3d332a] rounded-lg p-3.5 space-y-2.5">
+                        <div className="text-xs font-display font-bold text-[#faf4ea]">
+                          Hero Signature Skills, AOEs &amp; Ultimates
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {HERO_ORDER.map((hId) => {
+                            const prof = HERO_PROFILES[hId];
+                            return (
+                              <div
+                                key={hId}
+                                className="flex items-start gap-2.5 p-2.5 rounded bg-[#130f0c] border border-[#2f261e]"
+                              >
+                                <HeroPortrait heroId={hId} className="w-10 h-10 rounded shrink-0" />
+                                <div className="min-w-0 text-[11px] space-y-0.5">
+                                  <div
+                                    className="font-display font-bold"
+                                    style={{ color: prof.accentColor }}
+                                  >
+                                    {prof.name} · {prof.role}
+                                  </div>
+                                  <div className="text-[#e5d5bc]">
+                                    <strong className="text-[#fbbf24]">[K]</strong> {prof.skillName} ·{' '}
+                                    <strong className="text-[#38bdf8]">[U]</strong> {prof.aoeName}
+                                  </div>
+                                  <div className="text-[#b8aa97]">
+                                    <strong className="text-[#fde047]">[V/O] ULT:</strong> {prof.ultName}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  ) : codexSubTab === 'bestiary' ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                      {BESTIARY_ENTRIES.map((foe) => (
+                        <div
+                          key={foe.kind}
+                          className="bg-[#1b1612] border border-[#45382c] rounded-lg p-4 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <h2 className="font-display text-base font-bold text-[#faf4ea]">
+                                {foe.name}
+                              </h2>
+                              <div className="text-[11px] font-mono text-[#a89b88]">{foe.region}</div>
+                            </div>
+                            <span
+                              className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border shrink-0 ${
+                                foe.category === 'Boss'
+                                  ? 'bg-[#3f1616] border-[#991b1b] text-[#fca5a5]'
+                                  : foe.category === 'Ranged'
+                                    ? 'bg-[#172634] border-[#1d4ed8]/60 text-[#93c5fd]'
+                                    : 'bg-[#2a2117] border-[#6e573b] text-[#fcd34d]'
+                              }`}
+                            >
+                              {foe.category}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#d6cab8] leading-relaxed">{foe.threatNote}</p>
+                          <div className="text-xs text-[#6ee7b7] bg-[#111c18] border border-[#244236] rounded px-2.5 py-1.5 leading-relaxed">
+                            <strong className="font-mono uppercase text-[10px] tracking-wider text-[#34d399]">
+                              Counterplay:{' '}
+                            </strong>
+                            {foe.counterTip}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        {LORE_CODEX.map((entry) => {
+                          const unlocked =
+                            !entry.unlockRequirement ||
+                            save.relicsFound.includes(entry.unlockRequirement);
+                          return (
+                            <div
+                              key={entry.id}
+                              className={`p-4 rounded-lg border ${
+                                unlocked
+                                  ? 'bg-[#1b1612] border-[#45382c]'
+                                  : 'bg-[#15110e] border-[#2d251e] opacity-65'
+                              }`}
+                            >
+                              <div className="text-[11px] font-mono text-[#d9a441]">{entry.category}</div>
+                              <h3 className="font-display text-base font-bold text-[#faf4ea] mt-0.5">
+                                {unlocked ? entry.title : 'Unclaimed Ruin Note'}
+                              </h3>
+                              <p className="text-xs sm:text-sm text-[#c4b7a5] leading-relaxed mt-1.5">
+                                {unlocked
+                                  ? entry.body
+                                  : 'Recover this ruin’s glowing relic during your raid to log the entry.'}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="bg-[#181310] border border-[#3d332a] rounded-lg p-3.5 space-y-2">
+                        <div className="text-xs text-[#c8bba8]">
+                          Tactics Bell Crew Art Reference Sheet
+                        </div>
+                        <img
+                          src={ASSETS.tacticsBellSheet}
+                          alt="Tactics Bell character reference sheet featuring Alina, Sareth, Ser Garren, and Vespera"
+                          referrerPolicy="no-referrer"
+                          className="w-full rounded border border-[#342a21]"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
-        )}
-      </main>
+        </div>
+      )}
+
+      {/* ==================== COMPANION JRPG DIALOGUE OVERLAY ==================== */}
+      {talkingHero && (
+        <DialogueModal
+          companion={talkingHero}
+          lead={hudSync.activeHero}
+          save={save}
+          weather={hudSync.weather}
+          onOpenGear={(heroId) => {
+            setTalkingHero(null);
+            setPartyInitialHero(heroId);
+            openStationModal('party');
+          }}
+          onSwapLead={(heroId) => {
+            campRef.current?.setActiveHero(heroId);
+            setTalkingHero(null);
+          }}
+          onClose={() => setTalkingHero(null)}
+        />
+      )}
     </div>
   );
 }

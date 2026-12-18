@@ -7,6 +7,7 @@ interface PauseModalProps {
   stageName: string;
   onResume: () => void;
   onOpenGear: () => void;
+  onOpenControls: () => void;
   onRestart: () => void;
   onRetreatToTown: () => void;
 }
@@ -15,6 +16,7 @@ export function PauseModal({
   stageName,
   onResume,
   onOpenGear,
+  onOpenControls,
   onRestart,
   onRetreatToTown,
 }: PauseModalProps) {
@@ -36,8 +38,16 @@ export function PauseModal({
             <span className="text-[#4ade80]">3D Mouse Cursor</span>
           </div>
           <div className="flex justify-between">
-            <span>Attack / Air Plunge / 8-Way Dash</span>
-            <span className="text-[#faf4ea]">Click/J · Air S+J · Shift/L</span>
+            <span>Light / Heavy Branches (J→M / J→J→M / J→J→J→M)</span>
+            <span className="text-[#fbbf24]">Click / J · M / G / Shift+Click</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Dash-Attack / 3-Hit Air Juggle &amp; Plunge</span>
+            <span className="text-[#faf4ea]">Shift→J/M · Air J×3 / S+J</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Bell-Step Perfect Dodge → Counter-Riposte</span>
+            <span className="text-[#7dd3fc]">Timed Shift → J or M</span>
           </div>
           <div className="flex justify-between">
             <span>Signature Skill / Custom AOE / Ultimate</span>
@@ -75,6 +85,13 @@ export function PauseModal({
             className="w-full py-2.5 px-4 text-sm font-medium bg-[#241e19] text-[#fbbf24] border border-[#5c4a38] hover:border-[#d9a441] rounded-md transition-colors"
           >
             Allocate Stats &amp; Equip Loot (I)
+          </button>
+          <button
+            type="button"
+            onClick={onOpenControls}
+            className="w-full py-2.5 px-4 text-sm font-medium bg-[#1d2224] text-[#93c5fd] border border-[#3a4d5c] hover:border-[#60a5fa] rounded-md transition-colors"
+          >
+            Controls, Gamepad &amp; Saves
           </button>
           <button
             type="button"
