@@ -849,13 +849,16 @@ export function getHeroSpriteCanvas(
       s.oval(offPalmX, offPalmY, 1.6, 1.4, skinMid);
     }, '#1c120b');
 
-    // Crisp detached ember sparks floating above offhand palm
+    // Crisp detached ember sparks floating above offhand palm (matching cut sheet emission map)
     if (!forwardSlash) {
       const flick = frame === 'idle1' || frame === 'idle3' ? -1 : 0;
+      pb.oval(offPalmX + 2, offPalmY - 3 + flick, 2.1, 2.3, 'rgba(249,115,22,0.45)');
       pb.oval(offPalmX + 2, offPalmY - 3 + flick, 1.5, 1.8, '#dc2626');
       pb.px(offPalmX + 2, offPalmY - 3 + flick, '#f59e0b');
       pb.px(offPalmX + 2, offPalmY - 4 + flick, '#fde047');
       pb.px(offPalmX + 4, offPalmY - 5 - flick, '#fb923c');
+      pb.hiPx((offPalmX + 2) * 2, (offPalmY - 4 + flick) * 2, '#fef9c3');
+      pb.hiPx((offPalmX + 1) * 2, (offPalmY - 2 + flick) * 2, '#fdba74');
     }
 
     // Layer 3: Far Right-Turned 3/4 Back Leg (grounded 2px higher for natural 3/4 depth!)
@@ -1151,12 +1154,13 @@ export function getHeroSpriteCanvas(
       s.capsule(cx + 4 + lean, torsoY + 4, bowX - 3, bowY, 2.0, cloakDark, cloakMid, cloakHi);
       s.capsule(bowX - 3, bowY, bowX, bowY, 1.8, leatherDark, leatherMid, leatherHi);
 
-      // Tall sculpted composite yew/ironback longbow
+      // Tall sculpted composite yew/ironback longbow + taut bowstring glint
       s.capsule(bowX - 4, bowY - 15, bowX + 2.5, bowY - 5, 1.25, leatherDark, leatherMid, leatherHi);
       s.capsule(bowX + 2.5, bowY - 5, bowX + 2.5, bowY + 5, 1.35, leatherDark, leatherMid, leatherHi);
       s.capsule(bowX + 2.5, bowY + 5, bowX - 4, bowY + 15, 1.25, leatherDark, leatherMid, leatherHi);
       s.px(bowX - 4, bowY - 15, '#cbd5e1');
       s.px(bowX - 4, bowY + 15, '#cbd5e1');
+      s.hiLine((bowX - 4) * 2, (bowY - 14) * 2, (bowX - 4) * 2, (bowY + 14) * 2, 'rgba(226,232,240,0.6)', 1);
 
       const stringX = shooting ? cx + 3 + lean : bowX - 3;
       const stringY = shooting ? torsoY + 4 + Math.round(pitchY * 0.4) : bowY;
@@ -1263,9 +1267,15 @@ export function getHeroSpriteCanvas(
       // Layered Tiered Steel Pauldrons + Brass Armor Rivets & Tabard Border Stitching
       s.shadedOval(cx - 7 + lean, torsoY + 3, 4.0, 3.4, steelDeep, steelMid, steelHi);
       s.shadedOval(cx + 7 + lean, torsoY + 3, 4.0, 3.4, steelDark, steelHi, steelSpec);
+      s.hiLine((cx - 9 + lean) * 2, (torsoY + 1) * 2, (cx - 5 + lean) * 2, (torsoY + 2) * 2, steelSpec, 1);
+      s.hiLine((cx + 5 + lean) * 2, (torsoY + 1) * 2, (cx + 9 + lean) * 2, (torsoY + 2) * 2, steelSpec, 1);
+      s.hiLine((cx - 3 + lean) * 2, (torsoY + 4) * 2, (cx + 3 + lean) * 2, (torsoY + 4) * 2, steelSpec, 1);
       s.hiPx((cx - 8 + lean) * 2, (torsoY + 2) * 2, gold);
       s.hiPx((cx + 8 + lean) * 2, (torsoY + 2) * 2, gold);
       s.hiPx((cx + 1 + lean) * 2, (hipY - 3) * 2 + 1, '#f59e0b');
+      // Subtle weathered notch on crimson tabard hem (matching cut sheet)
+      s.px(cx - 3 + lean, hipY + 7, '#221814');
+      s.px(cx + 4 + lean, hipY + 7, '#221814');
     }, '#141a22');
 
     // Layer 5: Reference-Sheet Veteran Head (Open Tanned Forehead & Ear, Swept-Back Silver Hair, 2 Stern Eyes & Trimmed Beard!)
@@ -1433,6 +1443,8 @@ export function getHeroSpriteCanvas(
       );
       pb.oval(flHandX + 1, fy, fSize * 0.58, fSize * 0.68, '#eab308');
       pb.px(flHandX + 1, fy, '#fef08a');
+      pb.hiPx((flHandX + 1) * 2, (fy - 1) * 2, '#fef9c3');
+      pb.hiPx((flHandX - 2) * 2, (flHandY + 1) * 2, '#e2e8f0'); // inquisitor cuff gleam
     }
 
     // Layer 3 & 4: Sleek Sorcerer Legs & Tapered Heeled Boots in 3/4 Stance

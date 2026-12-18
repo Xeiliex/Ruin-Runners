@@ -173,6 +173,7 @@ export function createInitialSave(): SaveData {
     totalEnemiesDefeated: 0,
     highestCombo: 0,
     completedFinale: false,
+    metCompanions: [],
   };
 }
 
@@ -258,6 +259,7 @@ function normalizeSave(parsed: Partial<SaveData>): SaveData | null {
     bestRanks,
     unlockedStageIndex,
     completedFinale,
+    metCompanions: Array.isArray(parsed.metCompanions) ? parsed.metCompanions : [],
     weaponSockets: {
       ...base.weaponSockets,
       ...(parsed.weaponSockets ?? {}),

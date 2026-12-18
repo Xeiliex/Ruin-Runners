@@ -66,6 +66,7 @@ import type {
 } from '../game/types';
 import { CampShopLayout } from './CampShopLayout';
 import { DialogueModal } from './DialogueModal';
+import { TAVERN_MEETINGS, type TavernMeeting } from '../game/dialogue';
 import { ArtificialBellSprite, HeroPixelSprite } from './HeroPixelSprite';
 import { HeroPortrait } from './HeroPortrait';
 import { PartyGearPanel } from './PartyGearPanel';
@@ -134,6 +135,7 @@ export function TownHub({
   const [tab, setTab] = useState<TownTab>('chapters');
   const [modalOpen, setModalOpen] = useState(false);
   const [talkingHero, setTalkingHero] = useState<HeroId | null>(null);
+  const [activeMeeting, setActiveMeeting] = useState<TavernMeeting | null>(null);
   const [partyInitialHero, setPartyInitialHero] = useState<HeroId>('alina');
   const [directoryOpen, setDirectoryOpen] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -1551,6 +1553,83 @@ export function TownHub({
                     );
                   })}
                 </div>
+                <section aria-labelledby="tavern-encounters" className="mt-5 space-y-2 border-t border-[#4f4032] pt-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 id="tavern-encounters" className="font-display text-lg text-[#f5efe6]">
+                      Tavern Encounters
+                    </h3>
+                    <span className="text-[11px] font-mono text-[#fbbf24] tabular-nums">
+                      {(save.metCompanions || []).length}/{TAVERN_MEETINGS.length} Met
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#c4b7a5]">
+                    Meet Alina&apos;s future Tactics Bell companions one at a time between ruins before heading for Alderbrook&apos;s cave.
+                  </p>
+                  <div className="space-y-2">
+                    {TAVERN_MEETINGS.map((meeting) => {
+                      const unlocked = save.unlockedStageIndex >= meeting.unlockStageReq;
+                      const met = (save.metCompanions || []).includes(meeting.heroId);
+                      const prof = HERO_PROFILES[meeting.heroId];
+                      return (
+                        <div
+                          key={meeting.heroId}
+                          className={`flex items-center justify-between gap-3 rounded-md border px-3 py-2.5 ${
+                            met
+                              ? 'bg-[#1a1714] border-[#42382e]'
+                              : unlocked
+                                ? 'bg-[#211a12] border-[#9c7228]'
+                                : 'bg-[#14110f] border-[#2e2620] opacity-70'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <HeroPortrait
+                              heroId={meeting.heroId}
+                              className={`w-10 h-10 rounded border shrink-0 ${
+                                unlocked ? 'border-[#d9a441]/70' : 'border-[#3a3028] grayscale'
+                              }`}
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-display font-bold text-[#faf4ea] truncate">
+                                  {prof.name} · {meeting.title}
+                                </span>
+                                {met && (
+                                  <span className="px-1.5 py-0.5 text-[9px] font-mono rounded bg-[#142921] text-[#6ee7b7] border border-[#2d614e] shrink-0">
+                                    Met
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-[#b8ab98] truncate">
+                                {unlocked
+                                  ? met
+                                    ? 'Encounter logged · Replay anytime'
+                                    : `+${meeting.rewardGold}S · +${meeting.rewardEchoes} Echoes`
+                                  : meeting.chapterHint}
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!unlocked}
+                            onClick={() => {
+                              setModalOpen(false);
+                              setActiveMeeting(meeting);
+                            }}
+                            className={`px-3 py-1.5 text-[11px] font-semibold rounded-md shrink-0 transition-colors ${
+                              !unlocked
+                                ? 'bg-[#221c17] text-[#786c5f] cursor-not-allowed'
+                                : met
+                                  ? 'bg-[#26201b] text-[#e5d5bc] border border-[#524336] hover:border-[#d9a441]'
+                                  : 'bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659]'
+                            }`}
+                          >
+                            {!unlocked ? 'Locked' : met ? 'Replay' : 'Meet'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
                 <section aria-labelledby="tavern-contracts" className="mt-5 space-y-2 border-t border-[#4f4032] pt-4">
                   <h3 id="tavern-contracts" className="font-display text-lg text-[#f5efe6]">Tavern notice board</h3>
                   {tavernMissions.length === 0 && (
@@ -2405,6 +2484,34 @@ export function TownHub({
       )}
 
       {/* ==================== COMPANION JRPG DIALOGUE OVERLAY ==================== */}
+      {activeMeeting && (
+        <DialogueModal
+          companion={activeMeeting.heroId}
+          lead="alina"
+          save={save}
+          weather={hudSync.weather}
+          customIntroLines={activeMeeting.lines}
+          onIntroComplete={() => {
+            const current = save.metCompanions || [];
+            if (!current.includes(activeMeeting.heroId)) {
+              sound.playStamp();
+              onUpdateSave({
+                ...save,
+                metCompanions: [...current, activeMeeting.heroId],
+                gold: save.gold + activeMeeting.rewardGold,
+                salvageEchoes: save.salvageEchoes + activeMeeting.rewardEchoes,
+              });
+              setFeedback(
+                `Met ${HERO_PROFILES[activeMeeting.heroId].name} (+${activeMeeting.rewardGold}S, +${activeMeeting.rewardEchoes} Echoes)`
+              );
+            }
+            setActiveMeeting(null);
+          }}
+          onOpenGear={() => setActiveMeeting(null)}
+          onSwapLead={() => setActiveMeeting(null)}
+          onClose={() => setActiveMeeting(null)}
+        />
+      )}
       {talkingHero && (
         <DialogueModal
           companion={talkingHero}

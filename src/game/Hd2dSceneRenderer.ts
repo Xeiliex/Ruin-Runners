@@ -3734,6 +3734,7 @@ export class Hd2dSceneRenderer {
             : { weight: 1.0, lunge: 0.24, recoil: 0.16, tiltScale: 1.05, floatLift: 0 };
 
     const stride = p.grounded && p.action === 'run' ? Math.sin(p.animTime * Math.PI * 13 / 3) : 0;
+    const idleBreath = p.grounded && p.action === 'idle' ? Math.sin(t * 2.6) * 0.014 : 0;
     const airborneStretch = !p.grounded ? Math.min(0.085, Math.abs(p.vy) / 7600) : 0;
     const landNorm = this.heroLandTimer / 0.14;
     const landSquash =
@@ -3811,7 +3812,7 @@ export class Hd2dSceneRenderer {
       poseTiltZ = -0.035;
     }
 
-    const totalStretch = airborneStretch + poseStretch + stride * 0.025 - landSquash;
+    const totalStretch = airborneStretch + poseStretch + stride * 0.025 + idleBreath - landSquash;
     const scaleX = 2.88 * (1 - totalStretch * 0.58);
     const scaleY = 2.64 * (1 + totalStretch);
     this.heroMesh.scale.set(scaleX, scaleY, 1);

@@ -314,6 +314,7 @@ export interface SaveData {
   totalEnemiesDefeated: number;
   highestCombo: number;
   completedFinale: boolean;
+  metCompanions?: HeroId[];
 }
 
 export interface StageRunSummary {

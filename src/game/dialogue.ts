@@ -330,3 +330,110 @@ export function buildCompanionDialogue(
 
   return { companion, lead, greeting, choices };
 }
+
+export interface TavernMeeting {
+  heroId: Exclude<HeroId, 'alina'>;
+  title: string;
+  chapterHint: string;
+  unlockStageReq: number;
+  rewardGold: number;
+  rewardEchoes: number;
+  lines: DialogueLine[];
+}
+
+/**
+ * Authored one-at-a-time tavern introduction scenes so Alina meets her future
+ * Tactics Bell companions across the Ruin-Runners trail before the Alderbrook cave.
+ */
+export const TAVERN_MEETINGS: TavernMeeting[] = [
+  {
+    heroId: 'sareth',
+    title: 'Boots of Ironback',
+    chapterHint: 'Available from the start · Before Ruin I',
+    unlockStageReq: 0,
+    rewardGold: 45,
+    rewardEchoes: 12,
+    lines: [
+      {
+        speaker: 'sareth',
+        text: 'Mind the stool leg—the flagstone under it cracked last winter. You’re the salvager running the Mossbound Tollhouse?',
+      },
+      {
+        speaker: 'alina',
+        text: 'Depends who’s asking. Most folks in Hearth-Kettle only ask about a ruin if they want a cut of the bronze.',
+      },
+      {
+        speaker: 'sareth',
+        text: 'Name’s Sareth. I track boots, not bronze. Valen iron-nails crossed the river two nights back heading straight for the border towers.',
+      },
+      {
+        speaker: 'alina',
+        text: 'Bram, Kess, and Dorn are already scouting upriver toward Alderbrook. If Valen patrols are moving, I need clean trails—fast.',
+      },
+      {
+        speaker: 'sareth',
+        text: 'Keep moving between the rear and front lanes so their arbalests miss. When you finally reach that cave above Alderbrook... I’ll be watching the ridge.',
+      },
+    ],
+  },
+  {
+    heroId: 'garren',
+    title: 'An Oath Without a Banner',
+    chapterHint: 'Clear Ruin I: Mossbound Tollhouse',
+    unlockStageReq: 1,
+    rewardGold: 65,
+    rewardEchoes: 18,
+    lines: [
+      {
+        speaker: 'garren',
+        text: 'You held the Tollhouse breach with a short-blade and a half-spent chime. Forgive an old soldier for looking twice.',
+      },
+      {
+        speaker: 'alina',
+        text: 'That’s a Caelum kite-shield rim—and somebody filed the crest clean off the breastplate. You’re a long way from the southern terraces.',
+      },
+      {
+        speaker: 'garren',
+        text: 'Ser Garren. Formerly of House Vaelor. Now just a man who prefers honest camp iron over a Crown that trades towns for leverage.',
+      },
+      {
+        speaker: 'alina',
+        text: 'The Sunken Granary and Ironback Watchtower are crawling with shield bulwarks. I can use advice from someone who knows how to crack one.',
+      },
+      {
+        speaker: 'garren',
+        text: 'Heavy finishers break the line, and never turn your back on a gold telegraph. Clear these border ruins first, Alina—our roads cross again at Alderbrook.',
+      },
+    ],
+  },
+  {
+    heroId: 'vespera',
+    title: 'Ash & Counterfeit Bronze',
+    chapterHint: 'Clear Ruin II: Sunken Granary Vaults',
+    unlockStageReq: 2,
+    rewardGold: 90,
+    rewardEchoes: 24,
+    lines: [
+      {
+        speaker: 'vespera',
+        text: 'Oh, don’t jump—it’s only hearth-soot on my cuffs. Though that cracked bronze in your satchel is humming loud enough to wake half the fen.',
+      },
+      {
+        speaker: 'alina',
+        text: 'Keep your voice down. Those are Tala’s Artificial Bells—single-use, lead-lined, and nobody’s business.',
+      },
+      {
+        speaker: 'vespera',
+        text: 'Call me Vespera. Ex-Collegium, if you like polite lies. Tell me, Ruin-Runner—ever wonder why every counterfeit chime in Aressia rings flat except one?',
+      },
+      {
+        speaker: 'alina',
+        text: 'The survey notes Kess took pointed to a hillside cave above Alderbrook. Whatever’s inside started answering our packs.',
+      },
+      {
+        speaker: 'vespera',
+        text: 'Five lesser bells to hold a cage shut... and fools marching north trying to unlock it. Go clear the rest of the trail, Captain Ledger. When the cave mouth opens, we finish this together.',
+      },
+    ],
+  },
+];

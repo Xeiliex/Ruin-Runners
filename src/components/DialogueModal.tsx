@@ -10,6 +10,8 @@ interface DialogueModalProps {
   lead: HeroId;
   save: SaveData;
   weather: WeatherKind;
+  customIntroLines?: DialogueLine[];
+  onIntroComplete?: () => void;
   onOpenGear: (heroId: HeroId) => void;
   onSwapLead: (heroId: HeroId) => void;
   onClose: () => void;
@@ -20,6 +22,8 @@ export function DialogueModal({
   lead,
   save,
   weather,
+  customIntroLines,
+  onIntroComplete,
   onOpenGear,
   onSwapLead,
   onClose,
@@ -29,19 +33,20 @@ export function DialogueModal({
     [companion, lead, save, weather]
   );
 
-  const [lines, setLines] = useState<DialogueLine[]>(session.greeting);
+  const initialLines = customIntroLines?.length ? customIntroLines : session.greeting;
+  const [lines, setLines] = useState<DialogueLine[]>(initialLines);
   const [lineIdx, setLineIdx] = useState(0);
   const [revealedChars, setRevealedChars] = useState(0);
   const [inChoices, setInChoices] = useState(false);
   const [askedIds, setAskedIds] = useState<string[]>([]);
 
   useEffect(() => {
-    setLines(session.greeting);
+    setLines(customIntroLines?.length ? customIntroLines : session.greeting);
     setLineIdx(0);
     setRevealedChars(0);
     setInChoices(false);
     setAskedIds([]);
-  }, [session]);
+  }, [session, customIntroLines]);
 
   const currentLine = lines[Math.min(lineIdx, Math.max(0, lines.length - 1))];
   const fullText = currentLine?.text ?? '';
@@ -87,10 +92,12 @@ export function DialogueModal({
     if (lineIdx + 1 < lines.length) {
       setLineIdx((i) => i + 1);
       setRevealedChars(0);
+    } else if (customIntroLines?.length && onIntroComplete) {
+      onIntroComplete();
     } else {
       setInChoices(true);
     }
-  }, [inChoices, revealedChars, fullText.length, lineIdx, lines.length]);
+  }, [inChoices, revealedChars, fullText.length, lineIdx, lines.length, customIntroLines, onIntroComplete]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -125,6 +132,9 @@ export function DialogueModal({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Dialogue with ${compProf.name}`}
       className="fixed inset-0 z-40 flex flex-col justify-end bg-gradient-to-t from-[#090705]/78 via-transparent to-transparent p-3 sm:p-5"
       onClick={(e) => {
         if (e.target === e.currentTarget && inChoices) onClose();
