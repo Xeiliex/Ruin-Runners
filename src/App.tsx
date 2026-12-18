@@ -387,6 +387,7 @@ export default function App() {
         {hud && (
           <CombatHud
             hud={hud}
+            completedFinale={save.completedFinale}
             stageName={activeStage.name}
             muted={muted}
             onToggleMute={handleToggleMute}

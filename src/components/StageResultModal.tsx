@@ -273,6 +273,20 @@ export function StageResultModal({
   );
 }
 
+function tacticsBellPrologueUrl(): string | null {
+  const configured = import.meta.env.VITE_TACTICS_BELL_URL?.trim();
+  const destination = configured || (import.meta.env.DEV ? 'http://localhost:8003/' : '');
+  if (!destination) return null;
+  try {
+    const url = new URL(destination);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    url.searchParams.set('from', 'ruin-runners');
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 interface PrologueFinaleModalProps {
   summary: StageRunSummary;
   onReturnToTown: () => void;
@@ -284,6 +298,7 @@ export function PrologueFinaleModal({
   onReturnToTown,
   onReplay,
 }: PrologueFinaleModalProps) {
+  const continuation = tacticsBellPrologueUrl();
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#08090d]/92 backdrop-blur-sm p-4 overflow-y-auto">
       <div className="w-full max-w-2xl bg-[#13141a] border border-[#6e5732] rounded-lg p-6 sm:p-8 space-y-6 shadow-2xl my-auto">
@@ -296,9 +311,8 @@ export function PrologueFinaleModal({
           </h2>
           <p className="text-sm text-[#cbd5e1] leading-relaxed pt-1">
             Cold rain lashes the pines above Alderbrook as the Hollow Ridge-Stalker collapses into
-            the mud. Ahead of Alina, Sareth, Ser Garren, and Vespera yawns a mossy stone cave mouth
-            cut deep into the hillside. Somewhere far back in the dark, a faint, impossible hum
-            answers the thunder.
+            the mud. Bram, Kess, and Dorn are waiting at the mouth of the hillside ruin. Alina
+            joins them under the broken stone arch, where an impossible hum answers the thunder.
           </p>
           <p className="text-sm italic text-[#e5d5bc] leading-relaxed">
             &ldquo;One more ruin before we head back to Bellmarch,&rdquo; Alina murmurs, tightening
@@ -307,9 +321,9 @@ export function PrologueFinaleModal({
           </p>
         </div>
 
-        {/* All 4 Tactics Bell heroes standing at the threshold */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {HERO_ORDER.map((id) => (
+        <h3 className="font-display text-sm text-[#e5d5bc]">Bonus characters unlocked for Ruin Runners</h3>
+        <div className="grid grid-cols-3 gap-3">
+          {HERO_ORDER.slice(1).map((id) => (
             <div
               key={id}
               className="bg-[#0d0e13] border border-[#2d303d] rounded-md p-2.5 flex flex-col items-center gap-2"
@@ -351,7 +365,15 @@ export function PrologueFinaleModal({
           <span className="text-xs text-[#94a3b8]">
             To be continued in Tactics Bell: The Niche in the Rain
           </span>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {continuation && (
+              <a
+                href={continuation}
+                className="px-4 py-2.5 text-sm font-semibold bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659] rounded-md"
+              >
+                Continue to Tactics Bell
+              </a>
+            )}
             <button
               type="button"
               onClick={onReplay}

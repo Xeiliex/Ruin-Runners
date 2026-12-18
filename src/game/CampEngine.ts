@@ -1,10 +1,12 @@
-import { HERO_ORDER, HERO_PROFILES } from './data';
+import { playableHeroes, HERO_PROFILES } from './data';
 import { CAMERA_VIEW_W, Hd2dSceneRenderer, type Hd2dRenderState } from './Hd2dSceneRenderer';
 import {
   COURTYARD_Z_MAX,
   COURTYARD_Z_MIN,
   GROUND_Y,
   PhysicsWorld,
+  resolveSolidMove,
+  solidWorldProps,
   type PhysicsBody,
 } from './PhysicsWorld';
 import { computeHeroStats } from './save';
@@ -120,8 +122,8 @@ const STATION_HOTSPOTS: StationMeta[] = [
     tab: 'hearth',
     x: 1260,
     z: -255,
-    title: "Mara's Hearth-Kettle Lodge",
-    subtitle: 'Speak with Hearth-Cook Mara inside for warm rations & meals',
+    title: "Hearth-Kettle Tavern",
+    subtitle: 'Find Mara’s meals and the rotating contract board',
     radius: 145,
   },
   {
@@ -184,6 +186,7 @@ export class CampEngine {
   private camPunchTimer = 0;
   private indoorBlend = 0;
   private activeIndoorShopIdx = -1;
+  private roomInstanceIndex = -1;
   private indoorFocusX = 800;
   private player: PlayerEntity;
   private props: WorldProp[];
@@ -325,7 +328,7 @@ export class CampEngine {
   }
 
   public setActiveHero(hero: HeroId) {
-    if (this.player.hero === hero) return;
+    if (this.player.hero === hero || !playableHeroes(this.save.completedFinale).includes(hero)) return;
     this.afterimages.push({
       x: this.player.x,
       y: this.player.y,
@@ -342,6 +345,24 @@ export class CampEngine {
     this.emitPromptAndHud(true);
   }
 
+  private loadRoomInstance(index: number) {
+    if (index === this.roomInstanceIndex) return;
+    this.roomInstanceIndex = index;
+    this.afterimages = [];
+    this.particles = [];
+    this.slashArcs = [];
+    this.floatingNumbers = [];
+    this.aoeZones = [];
+    const weather = this.renderer.getWeather();
+    this.renderer.dispose();
+    this.renderer = new Hd2dSceneRenderer(this.mountEl, CAMP_STAGE, CAMP_LENGTH, CAMP_PLATFORMS);
+    this.renderer.setWeather(weather);
+  }
+
+  private visibleProps() {
+    return this.roomInstanceIndex < 0 ? this.props : [];
+  }
+
   public focusStation(tab: CampTab) {
     const shopIdx = CAMP_SHOP_ROOMS.findIndex((r) => r.tab === tab);
     if (shopIdx >= 0) {
@@ -352,12 +373,14 @@ export class CampEngine {
       this.player.vy = 0;
       this.player.grounded = true;
       this.player.facing = 1;
+      this.loadRoomInstance(shopIdx);
       this.activeIndoorShopIdx = shopIdx;
       this.indoorFocusX = shop.centerX;
       this.indoorBlend = 1;
       this.emitPromptAndHud(true);
       return;
     }
+    this.loadRoomInstance(-1);
     this.activeIndoorShopIdx = -1;
     this.indoorBlend = 0;
     const hotspot = STATION_HOTSPOTS.find((s) => s.tab === tab);
@@ -396,9 +419,10 @@ export class CampEngine {
     if (e.code === 'Digit3') this.setActiveHero('garren');
     if (e.code === 'Digit4') this.setActiveHero('vespera');
     if (e.code === 'KeyQ' || e.code === 'KeyE') {
-      const idx = HERO_ORDER.indexOf(this.player.hero);
+      const roster = playableHeroes(this.save.completedFinale);
+      const idx = roster.indexOf(this.player.hero);
       const step = e.code === 'KeyQ' ? -1 : 1;
-      const next = HERO_ORDER[(idx + step + HERO_ORDER.length) % HERO_ORDER.length];
+      const next = roster[(idx + step + roster.length) % roster.length];
       this.setActiveHero(next);
     }
     if (e.code === 'KeyF' || e.code === 'Enter') {
@@ -419,7 +443,10 @@ export class CampEngine {
     let best: CampPromptState | null = null;
     let bestDist = Infinity;
 
+    const roomTab = CAMP_SHOP_ROOMS[this.roomInstanceIndex]?.tab;
     for (const s of STATION_HOTSPOTS) {
+      if (roomTab && s.tab !== roomTab) continue;
+      if (!roomTab && CAMP_SHOP_ROOMS.some(room => room.tab === s.tab)) continue;
       const d = Math.hypot(this.player.x - s.x, (this.player.z - s.z) * 1.15);
       if (d <= s.radius && d < bestDist) {
         bestDist = d;
@@ -432,7 +459,7 @@ export class CampEngine {
       }
     }
 
-    const resting = HERO_ORDER.filter((h) => h !== this.player.hero);
+    const resting = roomTab ? [] : playableHeroes(this.save.completedFinale).filter((h) => h !== this.player.hero);
     resting.forEach((heroId, idx) => {
       const spot = COMPANION_SPOTS[idx % COMPANION_SPOTS.length];
       const d = Math.hypot(this.player.x - spot.x, (this.player.z - spot.z) * 1.15);
@@ -499,7 +526,10 @@ export class CampEngine {
       },
     ];
 
-    const resting = HERO_ORDER.filter((h) => h !== this.player.hero);
+    const roomTab = CAMP_SHOP_ROOMS[this.roomInstanceIndex]?.tab;
+    if (roomTab) return npcs.filter(npc => npc.stationTab === roomTab);
+    npcs.length = 0;
+    const resting = playableHeroes(this.save.completedFinale).filter((h) => h !== this.player.hero);
     resting.forEach((heroId, idx) => {
       const spot = COMPANION_SPOTS[idx % COMPANION_SPOTS.length];
       npcs.push({
@@ -546,6 +576,12 @@ export class CampEngine {
     }
 
     this.updatePlayer(dt);
+    if (this.roomInstanceIndex < 0 && this.player.z < -208) {
+      const index = CAMP_SHOP_ROOMS.findIndex(room => Math.abs(this.player.x - room.centerX) <= room.halfW);
+      if (index >= 0) this.loadRoomInstance(index);
+    } else if (this.roomInstanceIndex >= 0 && this.player.z > -165) {
+      this.loadRoomInstance(-1);
+    }
     this.updateAoeZones(dt);
     this.updateEffects(dt);
 
@@ -779,6 +815,11 @@ export class CampEngine {
       overrideVel
     );
 
+    const solids = solidWorldProps(this.visibleProps());
+    for (const npc of this.buildCampNpcs()) {
+      solids.push({ x: npc.x, y: npc.y, z: npc.z, radius: 22, height: 68 });
+    }
+    resolveSolidMove(body, p, 22, solids);
     p.x = body.x;
     p.y = body.y;
     p.z = body.z;
@@ -971,7 +1012,7 @@ export class CampEngine {
 
   private checkDummyHit(damage: number, range: number) {
     const p = this.player;
-    const dummy = this.props.find((pr) => pr.kind === 'trainingDummy');
+    const dummy = this.visibleProps().find((pr) => pr.kind === 'trainingDummy');
     if (!dummy) return;
     const dist = Math.hypot(dummy.x - p.x, ((dummy.z ?? 0) - p.z) * 1.2);
     if (dist <= range && Math.abs(dummy.y - p.y) <= 105) {
@@ -1027,7 +1068,7 @@ export class CampEngine {
       z.tickTimer -= dt;
       if (z.tickTimer <= 0) {
         z.tickTimer = 0.42;
-        const dummy = this.props.find((pr) => pr.kind === 'trainingDummy');
+        const dummy = this.visibleProps().find((pr) => pr.kind === 'trainingDummy');
         if (dummy && Math.hypot(dummy.x - z.x, ((dummy.z ?? 0) - z.z) * 1.2) <= z.radius) {
           this.hitDummy(dummy, z.damagePerTick);
         }
@@ -1114,7 +1155,7 @@ export class CampEngine {
       enemies: [],
       campNpcs: this.buildCampNpcs(),
       afterimages: this.afterimages,
-      props: this.props,
+      props: this.visibleProps(),
       projectiles: [],
       orbs: [],
       groundLoot: [],

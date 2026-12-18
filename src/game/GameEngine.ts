@@ -2,6 +2,7 @@ import {
   ARTIFICIAL_BELLS,
   ARTIFICIAL_BELL_ORDER,
   HERO_ORDER,
+  playableHeroes,
   HERO_PROFILES,
   RARITY_COLORS,
   generateEquipmentLoot,
@@ -17,6 +18,8 @@ import {
   COURTYARD_Z_MIN,
   GROUND_Y,
   PhysicsWorld,
+  resolveSolidMove,
+  solidWorldProps,
   type PhysicsBody,
 } from './PhysicsWorld';
 import { computeHeroStats, xpForNextLevel } from './save';
@@ -184,6 +187,10 @@ export class GameEngine {
   private slashArcs: SlashArc[] = [];
   private floatingNumbers: FloatingNumber[] = [];
   private afterimages: Afterimage[] = [];
+
+  private parentWorld: ReturnType<GameEngine['captureWorld']> | null = null;
+  private vaultWorld: ReturnType<GameEngine['captureWorld']> | null = null;
+  private vaultChestId: number | null = null;
 
   private nextEntityId = 1;
   private linkCooldown = 0;
@@ -1856,8 +1863,15 @@ export class GameEngine {
     this.updatePlayer(dt);
     this.updateZones();
     this.updateAoeZones(dt);
+    const enemyPositions = new Map(this.enemies.map(enemy => [enemy, { x: enemy.x, z: enemy.z }]));
     this.updateEnemies(dt);
     this.resolve3dCrowdBodies(dt);
+    const solids = solidWorldProps(this.props);
+    solids.push({ x: this.player.x, y: this.player.y, z: this.player.z, radius: 22, height: 68 });
+    for (const enemy of this.enemies) {
+      const from = enemyPositions.get(enemy);
+      if (from && enemy.state !== 'dead') resolveSolidMove(enemy, from, enemy.isBoss ? 34 : 22, solids);
+    }
     this.updateProjectiles(dt);
     this.updateOrbs(dt);
     this.updateGroundLoot(dt);
@@ -2260,6 +2274,13 @@ export class GameEngine {
       overridePhysicsVel
     );
 
+    const solids = solidWorldProps(this.props);
+    for (const enemy of this.enemies) {
+      if (enemy.state !== 'dead') {
+        solids.push({ x: enemy.x, y: enemy.y, z: enemy.z, radius: enemy.isBoss ? 34 : 22, height: 70 });
+      }
+    }
+    resolveSolidMove(playerBody, p, 22, solids);
     p.x = playerBody.x;
     p.y = playerBody.y;
     p.z = playerBody.z;
@@ -3464,9 +3485,10 @@ export class GameEngine {
   }
 
   private tryCycleLinkSwap() {
-    const idx = HERO_ORDER.indexOf(this.player.hero);
-    for (let step = 1; step < HERO_ORDER.length; step++) {
-      const next = HERO_ORDER[(idx + step) % HERO_ORDER.length];
+    const roster = playableHeroes(this.save.completedFinale);
+    const idx = roster.indexOf(this.player.hero);
+    for (let step = 1; step < roster.length; step++) {
+      const next = roster[(idx + step) % roster.length];
       if (this.heroHp[next] > 0) {
         this.tryLinkSwap(next);
         return;
@@ -3475,7 +3497,7 @@ export class GameEngine {
   }
 
   private tryLinkSwap(targetHero: HeroId) {
-    if (targetHero === this.player.hero) return;
+    if (targetHero === this.player.hero || !playableHeroes(this.save.completedFinale).includes(targetHero)) return;
     if (this.heroHp[targetHero] <= 0) {
       this.showToast(`${HERO_PROFILES[targetHero].name} is downed!`, 1.4);
       return;
@@ -3592,7 +3614,8 @@ export class GameEngine {
       const dz = Math.abs((prop.z ?? -32) - p.z);
       if (Math.abs(prop.x - p.x) > 100 || Math.abs(prop.y - p.y) > 92 || dz > 110) continue;
       if (prop.kind === 'portal' || prop.kind === 'caveMouth') {
-        this.finishStage(true);
+        if (this.parentWorld) this.leaveVault();
+        else this.finishStage(true);
         return;
       }
       if (
@@ -3606,15 +3629,18 @@ export class GameEngine {
         this.openProp(prop);
         return;
       }
-      if (!prop.opened && prop.kind === 'secretDoor') {
-        if (this.keysHeld <= 0) {
+      if (prop.kind === 'secretDoor') {
+        if (!prop.opened && this.keysHeld <= 0) {
           sound.playShieldClang();
           this.showToast('Sealed Vault Locked! Climb the Sky-Balconies for the Brass Vault Key.', 2.6);
           return;
         }
-        this.keysHeld -= 1;
-        this.secretsFound += 1;
-        this.openProp(prop);
+        if (!prop.opened) {
+          this.keysHeld -= 1;
+          this.secretsFound += 1;
+          prop.opened = true;
+        }
+        this.enterVault();
         return;
       }
       if (prop.kind === 'campfire' && !prop.opened) {
@@ -3634,6 +3660,69 @@ export class GameEngine {
         return;
       }
     }
+  }
+
+  private captureWorld() {
+    return {
+      length: this.worldLength, platforms: this.platforms, zones: this.zones, enemies: this.enemies,
+      props: this.props, projectiles: this.projectiles, orbs: this.orbs, loot: this.groundLoot,
+      position: { x: this.player.x, y: this.player.y, z: this.player.z, grounded: this.player.grounded },
+    };
+  }
+
+  private loadWorld(world: ReturnType<GameEngine['captureWorld']>, vault: boolean) {
+    this.worldLength = world.length;
+    this.platforms = world.platforms;
+    this.zones = world.zones;
+    this.enemies = world.enemies;
+    this.props = world.props;
+    this.projectiles = world.projectiles;
+    this.orbs = world.orbs;
+    this.groundLoot = world.loot;
+    Object.assign(this.player, world.position, {
+      vx: 0, vy: 0, vz: 0, action: 'idle', actionTimer: 0, comboWindow: 0,
+    });
+    this.player.hitIdsThisSwing.clear();
+    this.particles = [];
+    this.slashArcs = [];
+    this.floatingNumbers = [];
+    this.afterimages = [];
+    this.aoeZones = [];
+    this.ultimateStrikes = [];
+    this.activeBellWave = null;
+    this.ultFlash = null;
+    this.interactPrompt = null;
+    this.cameraX = Math.max(0, Math.min(this.worldLength - CAMERA_VIEW_W, this.player.x - CAMERA_VIEW_W * 0.45));
+    this.renderer.dispose();
+    const roomStage: StageConfig = { ...this.stage, name: 'Sealed Vault', theme: 'abbey' };
+    this.renderer = new Hd2dSceneRenderer(this.mountEl, vault ? roomStage : this.stage, this.worldLength, this.platforms);
+    this.showBanner(vault ? 'SEALED VAULT' : this.stage.name, 2);
+  }
+
+  private enterVault() {
+    if (this.parentWorld) return;
+    this.parentWorld = this.captureWorld();
+    if (!this.vaultWorld) {
+      this.vaultChestId = this.nextEntityId++;
+      this.vaultWorld = {
+        length: 1100, platforms: [], zones: [], enemies: [], projectiles: [], orbs: [], loot: [],
+        props: [
+          { id: this.nextEntityId++, kind: 'portal', x: 120, y: GROUND_Y, z: 0, hp: 1, maxHp: 1, opened: false, glowPhase: 0, hitFlash: 0 },
+          { id: this.vaultChestId, kind: 'chest', x: 710, y: GROUND_Y, z: -30, hp: 45, maxHp: 45, opened: false, glowPhase: 0, hitFlash: 0 },
+        ],
+        position: { x: 275, y: GROUND_Y, z: 0, grounded: true },
+      };
+    }
+    this.loadWorld(this.vaultWorld, true);
+  }
+
+  private leaveVault() {
+    const parent = this.parentWorld;
+    if (!parent) return;
+    this.vaultWorld = this.captureWorld();
+    this.vaultWorld.position = { x: 275, y: GROUND_Y, z: 0, grounded: true };
+    this.parentWorld = null;
+    this.loadWorld(parent, false);
   }
 
   private checkPlayerMeleeHit(
@@ -3988,7 +4077,7 @@ export class GameEngine {
     sound.playChest();
     const pz = prop.z ?? -32;
 
-    if (prop.kind === 'chest') {
+    if (prop.kind === 'chest' && prop.id !== this.vaultChestId) {
       this.chestsOpened += 1;
       const gold = 30 + this.stage.recommendedLevel * 13;
       this.stageGold += gold;
@@ -4018,11 +4107,11 @@ export class GameEngine {
       this.showToast('Carry this key to the Sealed Vault Gate on the upper right balcony!', 3.2);
       this.spawnFloatingNumber(prop.x, prop.y - 46, '+1 VAULT KEY', '#fbbf24', true, pz);
       this.spawnParticles(prop.x, prop.y - 30, '#fde047', 22, 'spark', pz);
-    } else if (prop.kind === 'secretDoor') {
+    } else if (prop.id === this.vaultChestId) {
       sound.playStageClear();
       const gold = Math.round((120 + this.stage.recommendedLevel * 28) * this.getDifficultyMult().reward);
       this.stageGold += gold;
-      this.showBanner('SECRET VAULT UNLOCKED!', 2.6);
+      this.showBanner('VAULT TREASURE RECOVERED', 2.6);
       this.spawnParticles(prop.x, prop.y - 38, '#5eead4', 30, 'spark', pz);
       this.spawnFloatingNumber(prop.x, prop.y - 54, `+${gold} Silver!`, '#fbbf24', true, pz);
       const relicLoot = generateEquipmentLoot(this.stage.recommendedLevel + 1, 'Epic');
@@ -4599,7 +4688,7 @@ export class GameEngine {
     this.spawnParticles(p.x, p.y - 46, '#ef4444', 12, 'spark', p.z);
 
     if (this.heroHp[p.hero] <= 0) {
-      const survivor = HERO_ORDER.find((h) => this.heroHp[h] > 0);
+      const survivor = playableHeroes(this.save.completedFinale).find((h) => this.heroHp[h] > 0);
       if (survivor) {
         this.showToast(
           `${HERO_PROFILES[p.hero].name} fell! ${HERO_PROFILES[survivor].name} steps in!`,
@@ -4862,8 +4951,8 @@ export class GameEngine {
       if (!near) continue;
 
       if (prop.kind === 'portal') {
-        this.interactPrompt = 'Press [F] or Walk Into Archway to Leave Ruin with Your Haul';
-        if (Math.abs(prop.x - p.x) <= 42 && Math.abs((prop.z ?? 0) - p.z) <= 68) {
+        this.interactPrompt = this.parentWorld ? 'Press [F] to return to the ruin' : 'Press [F] or Walk Into Archway to Leave Ruin with Your Haul';
+        if (!this.parentWorld && Math.abs(prop.x - p.x) <= 42 && Math.abs((prop.z ?? 0) - p.z) <= 68) {
           this.finishStage(true);
         }
       } else if (prop.kind === 'caveMouth') {
@@ -4875,8 +4964,8 @@ export class GameEngine {
         this.openProp(prop);
       } else if (!prop.opened && prop.kind === 'sideQuestKey') {
         this.openProp(prop);
-      } else if (!prop.opened && prop.kind === 'secretDoor') {
-        this.interactPrompt =
+      } else if (prop.kind === 'secretDoor') {
+        this.interactPrompt = prop.opened ? 'Press [F] to enter the vault' :
           this.keysHeld > 0
             ? 'Press [F] to Unlock Sealed Secret Vault! (Consumes 1 Brass Key)'
             : 'Locked Secret Vault — Find the Brass Vault Key on the Sky-Balconies!';

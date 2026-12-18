@@ -32,6 +32,10 @@ export const ASSETS = {
 
 export const HERO_ORDER: HeroId[] = ['alina', 'sareth', 'garren', 'vespera'];
 
+export function playableHeroes(completedFinale: boolean): readonly HeroId[] {
+  return completedFinale ? HERO_ORDER : ['alina'];
+}
+
 export const ARTIFICIAL_BELL_ORDER: ArtificialBellId[] = [
   'stillchime',
   'sunderToller',
@@ -239,7 +243,7 @@ export const OUTPOST_COMMISSIONS: OutpostCommission[] = [
     clientName: 'Bounty Warden Vance',
     clientRole: 'Borderland Militia Scout',
     dialogue:
-      '“Garren says your four-person crew swaps blades faster than a Caelum lance-guard. Prove you can hold an 18-hit combo chain without dropping rhythm.”',
+      '“Prove you can hold an 18-hit combo chain without dropping rhythm.”',
     requirementText: 'Reach an 18+ Hit Combo in any stage',
     kind: 'combo',
     targetCount: 18,
@@ -743,7 +747,7 @@ export const STAGES: StageConfig[] = [
     description:
       'An overgrown river tollhouse abandoned after the border skirmishes. Rival scavengers, fen skitterers, and crossbow lookouts guard its coin cellar.',
     storyExcerpt:
-      '“Easy silver, Alina,” Vespera smirks from the broken archway. “Assuming we clear out the river rats before dusk.”',
+      'From the broken archway, Alina sizes up the river rats. Easy silver, if she can clear them before dusk.',
     bossName: 'Cutthroat Vey',
     bossTitle: 'River-Bend Scavenger Boss',
     bossKind: 'bossBrigand',
@@ -764,7 +768,7 @@ export const STAGES: StageConfig[] = [
     description:
       'Collapsed merchant cellars half-buried in silt. Cellar ghouls, skittering fen leeches, and rogue pyromancers lurk around sealed iron coffers.',
     storyExcerpt:
-      'Garren taps a rusted lintel with his pommel. “Old Republic brickwork. Whatever they bricked up down here paid well.”',
+      'Alina taps a rusted lintel with her pommel. “Old Republic brickwork. Whatever they bricked up down here paid well.”',
     bossName: 'Mire-Hound Garm',
     bossTitle: 'Cellar Alpha Stalker',
     bossKind: 'bossHound',
@@ -785,7 +789,7 @@ export const STAGES: StageConfig[] = [
     description:
       'A wind-scoured border tower cracked by siege fire. Valen deserters, tower-shield bulwarks, and arbalests hold the upper stone walkways.',
     storyExcerpt:
-      'Sareth eyes the boot-marks in the mud. “Valen iron nails—and heavy pavilion shields. Use heavy finishers or a Sunder-Toller to crack their guard.”',
+      'Alina eyes the boot-marks in the mud. “Valen iron nails—and heavy pavilion shields. Use heavy finishers or a Sunder-Toller to crack their guard.”',
     bossName: 'Sergeant Harsk',
     bossTitle: 'Ironback Deserter Captain',
     bossKind: 'bossBrigand',
@@ -806,7 +810,7 @@ export const STAGES: StageConfig[] = [
     description:
       'Half-submerged cloisters glowing with pale fen-lights. Hollow husks, Choir bell-cultists, and drifting shades guard the reliquary balconies.',
     storyExcerpt:
-      'Vespera catches a pale spark on her glove. “Listen—someone down here is ringing cheap counterfeit bronze. Interrupt those Choir zealots fast.”',
+      'A pale spark skitters across Alina’s glove. “Listen—someone down here is ringing cheap counterfeit bronze. Interrupt those Choir zealots fast.”',
     bossName: 'Abbey Warden Vael',
     bossTitle: 'Rusted Reliquary Guardian',
     bossKind: 'bossWarden',
@@ -846,7 +850,7 @@ export const STAGES: StageConfig[] = [
     length: 3000,
     theme: 'caveApproach',
     description:
-      'Night rain sweeps the pine ridge above Alderbrook. Fight past Iron Choir scouts, shades, and ridge beasts to reach the mouth of the hillside cave.',
+      'Night rain sweeps the pine ridge above Alderbrook. Bram, Kess, and Dorn went ahead to survey the hillside ruin. Make it past the Iron Choir scouts and reach their meeting place at the cave.',
     storyExcerpt:
       'Rain drums on Alina’s hood as the dark cave mouth looms ahead. Every counterfeit chime in her pack hums faintly—answering something real inside the stone.',
     bossName: 'Hollow Ridge-Stalker',
@@ -1196,7 +1200,7 @@ export const LORE_CODEX: LoreEntry[] = [
     id: 'crew_ledger',
     title: 'The Salvage Crew Before Alderbrook',
     category: 'Prologue’s Prologue',
-    body: 'Before the night of the Stillbell, Alina made her living combing Aressia’s forgotten border ruins alongside Sareth, Ser Garren, and Vespera. No prophecies, no noble banners—just lockpicks, iron pry-bars, and whatever silver could be hauled back to Bellmarch before rival scavengers or border patrols noticed.',
+    body: 'Before the night of the Stillbell, Alina made her living combing Aressia’s forgotten border ruins as a freelance salvage runner. No prophecies, no noble banners—just lockpicks, iron pry-bars, and whatever silver could be hauled back to Bellmarch before rival scavengers or border patrols noticed.',
   },
   {
     id: 'artificial_bells_note',

@@ -4,11 +4,24 @@ A living roadmap for the **HD-2D / 2.5D Action-RPG Prologue** leading up to *Ali
 
 ---
 
+## Beta roadmap
+
+The current build is ready for beta playtesting. Production readiness depends on the release checks below.
+
+| Priority | Beta work | Acceptance check |
+| --- | --- | --- |
+| 1 | Campaign and crossover | Complete all six Ruins with ordinary combat and no test shortcuts. Check the cave meeting, bonus hero unlocks, existing saves, and the deployed Tactics Bell link. |
+| 2 | Rooms and interaction | Verify every camp doorway, vault return, and chest reward across different frame rates. Check NPC and enemy collision on stairs, ledges, and narrow approaches. |
+| 3 | A lived-in frontier | Seed the camp and ruins with vines, lizards, birds, and insects. Tune visibility and density by biome and weather, then measure frame time on low-end hardware. |
+| 4 | Tavern mission variety | Expand the pool with authored outpost requests as levels ship. Verify unlock gates, rotation, repeatable rewards, and save behavior when the board changes. |
+| 5 | Animation and combat | Polish anticipation, contact, recovery, and landing poses for each hero. Run an unassisted balance pass with keyboard and gamepad. |
+| 6 | Release candidate | Test clean install and save migration, supported browsers and input, accessibility, loading, and sustained frame time. Resolve progression blockers and verify the hosted builds together. |
+
 ## Completed Foundations (v0.1 – v0.5)
 
 - [x] **v0.1 — HD-2D Three.js Diorama Engine & Core Loop**
   - Perspective tilt-shift diorama renderer (`EffectComposer` + selective `UnrealBloomPass` + miniature DoF shader).
-  - 4 playable companions with live **Link-Arts Tag Swapping** (`Q`, `1–4`).
+  - 3 post-clear bonus heroes with live **Link-Arts Tag Swapping** (`Q`, `1–4`).
   - Procedural WebAudio combat, UI, and bell foley (`sound.ts`).
 - [x] **v0.2 — Frontier Campaign, Skirmishes & Outpost Hub**
   - 6 campaign ruin stages across 6 distinct biomes (`tollhouse`, `granary`, `watchtower`, `abbey`, `kiln`, `caveApproach`).
@@ -26,7 +39,7 @@ A living roadmap for the **HD-2D / 2.5D Action-RPG Prologue** leading up to *Ali
 
 ---
 
-## Current Milestone — v0.6: Living Nature, Interactive Weather & Snow, Playable 2.5D Salvage Camp & Viewport-Fitted UI
+## Implemented Milestone — v0.6: Living Nature, Interactive Weather & Snow, Playable 2.5D Salvage Camp & Viewport-Fitted UI
 
 - [x] **Living Nature & Multi-Layer Wind Animation**:
   - Articulated multi-branch wind-swaying 3D trees and meadow grass tufts (`InstancedMesh`) replacing static cone trees, with gust amplification during storms.
@@ -51,7 +64,7 @@ A living roadmap for the **HD-2D / 2.5D Action-RPG Prologue** leading up to *Ali
 
 ---
 
-## Upcoming Milestones (v0.7 – v1.0)
+## Implemented Milestones (v0.7 – v1.0)
 
 ### v0.7 — Fair Ranged Counterplay, Boss Choreography, Outpost Depth & Codex (Completed)
 - [x] **Fair Cross-Plane Ranged Rules & Melee Bell-Deflect**:
@@ -87,7 +100,7 @@ A living roadmap for the **HD-2D / 2.5D Action-RPG Prologue** leading up to *Ali
 - [x] **Remappable Keyboard Bindings (`controls.ts`, `ControlsModal.tsx`)**:
   - Click-to-rebind rows for all 18 actions persisted in `localStorage` with `Reset Defaults`, accessible from both the Title Screen and Pause Menu.
 
-### v1.0 — Prologue Polish & Release Engineering (Completed)
+### v1.0 — Prologue Polish & Build Foundations
 - [x] **Vite / Rolldown Dynamic Code-Splitting (`vite.config.ts`)**:
   - Split `three-vendor` and `react-vendor` bundles cleanly using `rolldownOptions.output.codeSplitting` and replaced deprecated `__dirname` with `import.meta.dirname`.
 - [x] **3-Slot Save Management & Portable JSON Export / Import (`save.ts`, `ControlsModal.tsx`)**:

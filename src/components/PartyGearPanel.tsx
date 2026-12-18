@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Flame, Plus } from 'lucide-react';
-import { HERO_ORDER, HERO_PROFILES, RARITY_COLORS } from '../game/data';
+import { HERO_ORDER, playableHeroes, HERO_PROFILES, RARITY_COLORS } from '../game/data';
 import { computeHeroStats, xpForNextLevel } from '../game/save';
 import { sound } from '../game/sound';
 import type { EquipmentItem, GearSlot, HeroAttributes, HeroId, SaveData } from '../game/types';
@@ -59,7 +59,7 @@ export function PartyGearPanel({
   onNotify,
   compact = false,
 }: PartyGearPanelProps) {
-  const [selectedHero, setSelectedHero] = useState<HeroId>(initialHero);
+  const [selectedHero, setSelectedHero] = useState<HeroId>(playableHeroes(save.completedFinale).includes(initialHero) ? initialHero : "alina");
   const [slotFilter, setSlotFilter] = useState<GearSlot | 'all'>('all');
 
   const activeStats = computeHeroStats(save, selectedHero);
@@ -146,7 +146,7 @@ export function PartyGearPanel({
       <div className="lg:col-span-5 bg-[#1b1612]/95 border border-[#45382c] rounded-lg p-5 space-y-4">
         {/* 4-Hero Segmented Switcher */}
         <div className="grid grid-cols-4 gap-1 p-1 bg-[#130f0c] rounded-md border border-[#342a21]">
-          {HERO_ORDER.map((h) => (
+          {playableHeroes(save.completedFinale).map((h) => (
             <button
               key={h}
               type="button"

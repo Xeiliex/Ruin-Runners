@@ -35,6 +35,7 @@ import {
   CONTRACT_STAGES,
   FORGE_TIERS,
   HERO_ORDER,
+  playableHeroes,
   HERO_PROFILES,
   LORE_CODEX,
   MATERIAL_META,
@@ -548,6 +549,11 @@ export function TownHub({
   ).length;
   const totalCampBadges = claimableCommissions + save.statPoints + save.skillPoints;
 
+  const availableContracts = CONTRACT_STAGES.filter(stage => save.unlockedStageIndex >= (stage.unlockStageReq ?? 0));
+  const boardDay = Math.floor(Date.now() / 86_400_000);
+  const boardOffset = availableContracts.length ? boardDay % availableContracts.length : 0;
+  const tavernMissions = [...availableContracts.slice(boardOffset), ...availableContracts.slice(0, boardOffset)].slice(0, 2);
+
   const directoryItems: Array<{
     id: TownTab;
     label: string;
@@ -562,7 +568,7 @@ export function TownHub({
       subtitle: `Cast & equip bells (${totalBellsOwned})`,
       icon: Bell,
     },
-    { id: 'hearth', label: "Mara's Hearth-Kettle", subtitle: 'Cook rations & buffs', icon: UtensilsCrossed },
+    { id: 'hearth', label: "Hearth-Kettle Tavern", subtitle: 'Rations and rotating contracts', icon: UtensilsCrossed },
     {
       id: 'outpost',
       label: "Fenn's Charter Hall",
@@ -766,7 +772,7 @@ export function TownHub({
         <div className="w-full flex flex-wrap items-end justify-between gap-2">
           {/* Bottom-Left Compact 4-Hero Portrait Switcher */}
           <div className="pointer-events-auto flex items-center gap-1.5 bg-[#14100d]/88 backdrop-blur-md border border-[#3d3228] rounded-lg p-1.5 shadow-xl">
-            {HERO_ORDER.map((hId, idx) => {
+            {playableHeroes(save.completedFinale).map((hId, idx) => {
               const active = hudSync.activeHero === hId;
               return (
                 <button
@@ -1038,7 +1044,7 @@ export function TownHub({
 
                   {forgeSubTab === 'temper' ? (
                     <div className="space-y-2">
-                      {HERO_ORDER.map((heroId) => {
+                      {playableHeroes(save.completedFinale).map((heroId) => {
                         const prof = HERO_PROFILES[heroId];
                         const curTier = save.weaponTiers[heroId] || 1;
                         const curForge = FORGE_TIERS[curTier - 1];
@@ -1103,7 +1109,7 @@ export function TownHub({
                     <div className="space-y-2.5">
                       {/* Target Hero Selector Strip */}
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                        {HERO_ORDER.map((heroId) => {
+                        {playableHeroes(save.completedFinale).map((heroId) => {
                           const prof = HERO_PROFILES[heroId];
                           const equippedId = save.weaponSockets?.[heroId] ?? null;
                           const eqDef = equippedId ? RESONANCE_SOCKETS[equippedId] : null;
@@ -1386,12 +1392,12 @@ export function TownHub({
                 npcKind="cook"
                 npcName="Hearth-Cook Mara"
                 npcRole="Provisions"
-                shopTitle="Mara's Hearth-Kettle Lodge"
-                shopSubtitle="Simmer hot trail meals to restock Rations & permanently raise crew attributes."
+                shopTitle="Hearth-Kettle Tavern"
+                shopSubtitle="Share a meal with Mara or take a contract from the tavern board."
                 accentColor="#f59e0b"
                 dialogue={
                   shopDialogue ??
-                  selectedMeal.description
+                  "Patrols have been asking about a cave above Alderbrook. If you find out why, tell Fenn before you tell the room."
                 }
                 purse={[
                   { label: 'Silver', value: `${save.gold}S`, color: '#fbbf24' },
@@ -1501,6 +1507,19 @@ export function TownHub({
                     );
                   })}
                 </div>
+                <section aria-labelledby="tavern-contracts" className="mt-5 space-y-2 border-t border-[#4f4032] pt-4">
+                  <h3 id="tavern-contracts" className="font-display text-lg text-[#f5efe6]">Tavern notice board</h3>
+                  {tavernMissions.length === 0 && (
+                    <p className="text-sm text-[#c4b7a5]">Clear more story ruins to unlock contracts.</p>
+                  )}
+                  {tavernMissions.map(stage => (
+                    <button key={stage.id} type="button" onClick={() => onStartStage(stage, difficulty)}
+                      className="block w-full rounded-md border border-[#735522] px-3 py-2 text-left text-[#f5efe6] hover:bg-[#322519]">
+                      <span className="block font-semibold">{stage.name}</span>
+                      <span className="text-xs text-[#c4b7a5]">{stage.description}</span>
+                    </button>
+                  ))}
+                </section>
               </CampShopLayout>
             )}
 

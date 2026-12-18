@@ -1,12 +1,12 @@
 # Ruin-Runners — Tactics Bell Prologue
 
-An HD-2D / 2.5D side-scrolling action-RPG prologue set in Aressia (*in the vein of Eiyuden Chronicle: Rising*), featuring **Alina, Sareth, Ser Garren, and Vespera**.
+An HD-2D / 2.5D side-scrolling action-RPG prologue set in Aressia (*in the vein of Eiyuden Chronicle: Rising*), starring **Alina**, with **Sareth, Ser Garren, and Vespera** unlocked after the story clear.
 
 ## Features
 - **High-Detail 64×64+ Multi-Frame Pixel Art & Three.js HD-2D Dioramas**: 21-frame 76×68 hero animations, 64×64–92×86 enemy & boss sprites, tapered multi-ribbon weapon trails, dynamic torch/spell lighting, bloom, and tilt-shift miniature depth-of-field.
 - **Single-Use Artificial Bells**: Craft or buy 5 volatile counterfeit bronze bells (*Glass-Bronze Stillchime*, *Cracked Sunder-Toller*, *Salt-Silver Tideknell*, *Collegium Hollow-Chime*, *Iron-Choir Curfew Bell*) that unleash acoustic battlefield effects (`[R]`) and **shatter permanently upon ringing**.
 - **Frontier Outpost Hub & Charter Stamp Card**: Complete resident commissions for Old Fenn, Master Orlan, Quartermaster Mira, Bounty Warden Vance, and Scribe Elian to upgrade your camp from *Wayside Salvage Camp* (Lv. 1) to *Sovereign Ruin-Runner Hall* (Lv. 5).
-- **4-Hero Link-Arts Combat & 9 Expeditions**: Chain combos, upward launchers (`W + J`), aerial plunges (`Air S + J`), and Link-Arts X-slashes (`Q` / `1–4`) across 6 story ruins and 3 repeatable Frontier Skirmish Bounties.
+- **Combat & 9 Expeditions**: Chain combos, upward launchers (`W + J`), aerial plunges (`Air S + J`), and postgame Link-Arts X-slashes (`Q` / `1–4`) across 6 story ruins and 3 repeatable Frontier Skirmish Bounties.
 
 ## Run Locally
 
@@ -21,3 +21,7 @@ An HD-2D / 2.5D side-scrolling action-RPG prologue set in Aressia (*in the vein 
    npm run dev
    ```
    *(On Windows, you can also double-click `start-game.bat`.)*
+
+## Continue into Tactics Bell
+
+After winning **Approach to Alderbrook Ridge**, select **Continue to Tactics Bell** to open **The Niche in the Rain**. In local development the link uses Tactics Bell at `http://localhost:8003/`. Set `VITE_TACTICS_BELL_URL` to the game’s public URL before building for deployment. The finale link opens the main game’s entry screen, where players can start the prologue or resume their own Tactics Bell checkpoint. Ruin Runners progression stays in its own save.

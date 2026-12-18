@@ -3,6 +3,7 @@ import {
   ARTIFICIAL_BELLS,
   ARTIFICIAL_BELL_ORDER,
   HERO_ORDER,
+  playableHeroes,
   HERO_PROFILES,
 } from '../game/data';
 import type { HeroId, HudSnapshot } from '../game/types';
@@ -20,6 +21,7 @@ const STYLE_RANK_STYLES: Record<NonNullable<HudSnapshot['styleRank']>, string> =
 
 interface CombatHudProps {
   hud: HudSnapshot;
+  completedFinale: boolean;
   stageName: string;
   muted: boolean;
   onToggleMute: () => void;
@@ -44,6 +46,7 @@ interface CombatHudProps {
 
 export function CombatHud({
   hud,
+  completedFinale,
   stageName,
   muted,
   onToggleMute,
@@ -54,7 +57,7 @@ export function CombatHud({
 }: CombatHudProps) {
   const activeHero = hud.activeHero;
   const activeProfile = HERO_PROFILES[activeHero];
-  const reserveHeroes = HERO_ORDER.filter((h) => h !== activeHero);
+  const reserveHeroes = playableHeroes(completedFinale).filter((h) => h !== activeHero);
 
   const hpPct = Math.max(
     0,
@@ -533,6 +536,7 @@ export function CombatHud({
               >
                 Dash <kbd className="text-[10px] font-mono text-[#7dd3fc]">⇧</kbd>
               </button>
+              {reserveHeroes.length > 0 && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -543,6 +547,7 @@ export function CombatHud({
               >
                 Link <kbd className="text-[10px] font-mono">Q</kbd>
               </button>
+              )}
               <button
                 type="button"
                 onClick={(e) => {

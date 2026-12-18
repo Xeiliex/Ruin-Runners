@@ -93,10 +93,9 @@ export function TitleScreen({
 
           <p className="text-[#d6cab8] text-base leading-relaxed max-w-xl">
             Before the rainy night Alina ever stepped into the hillside cave and touched the
-            Stillbell, she and her crew — Sareth, Ser Garren, and Vespera — worked Aressia&apos;s
-            forgotten border ruins. Expand your frontier Outpost with Charter Stamps, cast volatile
-            Artificial Bells that shatter on a single toll, chain 4-hero Link Arts, and fight your
-            way to Alderbrook Ridge.
+            Stillbell, she worked Aressia&apos;s forgotten border ruins. Expand the frontier outpost,
+            ring volatile Artificial Bells, and fight your way to Alderbrook Ridge. Clear the story
+            to unlock Sareth, Ser Garren, and Vespera for bonus play.
           </p>
 
           {/* Primary Actions */}

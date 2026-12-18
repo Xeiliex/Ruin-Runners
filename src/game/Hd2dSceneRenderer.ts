@@ -17,6 +17,7 @@ import {
   type ThemeTextureSet,
 } from './Hd2dTextures';
 import { SnowField } from './SnowField';
+import { AmbientWildlife } from './AmbientWildlife';
 import {
   drawHd2dAimReticle,
   drawPixelFloatingNumber,
@@ -482,6 +483,7 @@ export class Hd2dSceneRenderer {
   private platforms: PlatformRect[];
   private worldLength: number;
   private worldLen3d: number;
+  private readonly wildlife: AmbientWildlife;
   private atm: ThemeAtmosphere;
   private isSoftwareGl: boolean;
 
@@ -777,7 +779,14 @@ export class Hd2dSceneRenderer {
     this.scene.add(this.bellFlashLight);
 
     // 8. Build the 3D Textured Low-Poly HD-2D Living Nature & Diorama Environment
+    this.wildlife = new AmbientWildlife(this.worldLen3d, this.atm.isIndoor);
+    this.scene.add(this.wildlife.group);
     this.build3dEnvironment(platforms);
+    if (stage.theme === 'camp') {
+      for (const center of [340, 800, 1260, 1720]) {
+        this.wildlife.addVine(this.scene, center * WORLD_SCALE + 2.2, 2.65, -3.6, 1.55, this.atm.foliageColors[0]);
+      }
+    }
 
     // 9. Build Ambient Floating 3D Snowflakes / Mist / Leaves / Embers + Slanted Rain Streaks & Splash Ripples
     this.ambientCount = 240;
@@ -1524,12 +1533,6 @@ export class Hd2dSceneRenderer {
       side: THREE.DoubleSide,
       roughness: 0.85,
     });
-    const ivyGeo = new THREE.BoxGeometry(0.28, 0.85, 0.16);
-    const ivyMat = new THREE.MeshStandardMaterial({
-      color: this.atm.foliageColors[0],
-      roughness: 0.9,
-      flatShading: true,
-    });
     const haloMat = new THREE.MeshBasicMaterial({
       map: this.softGlowTex,
       color: this.atm.torchColor,
@@ -1548,10 +1551,9 @@ export class Hd2dSceneRenderer {
       brazierPostGeo,
       brazierBowlGeo,
       flameGeo,
-      bannerGeo,
-      ivyGeo
+      bannerGeo
     );
-    this.disposableMats.push(bannerMat, ivyMat, haloMat);
+    this.disposableMats.push(bannerMat, haloMat);
 
     if (theme === 'camp') {
       this.buildCampBuildings(
@@ -1627,10 +1629,7 @@ export class Hd2dSceneRenderer {
               { x: -1.45, s: 1.05 },
               { x: 1.35, s: 0.8 },
             ]) {
-              const ivy = new THREE.Mesh(ivyGeo, ivyMat);
-              ivy.position.set(iv.x, 4.82 - iv.s * 0.35, 0.54);
-              ivy.scale.set(1, iv.s, 1);
-              archGroup.add(ivy);
+              this.wildlife.addVine(archGroup, iv.x, 4.75, .61, iv.s * 1.7, this.atm.foliageColors[0]);
             }
           }
         }
@@ -3475,6 +3474,7 @@ export class Hd2dSceneRenderer {
     // 1. Update Tilted Diorama Camera + Smooth Walk-In House Follow & Combat Zoom-Punch Framing
     const rawBlend = Math.max(0, Math.min(1, state.indoorBlend ?? 0));
     const sb = rawBlend * rawBlend * (3 - 2 * rawBlend);
+    this.wildlife.update(t, (state.indoorShopIndex ?? -1) >= 0 && rawBlend > .55);
     const punchRaw = Math.max(0, Math.min(1, state.cameraZoomPunch ?? 0));
     const punch = sb < 0.05 ? punchRaw * (1 - sb * 20) : 0;
 
@@ -3695,7 +3695,12 @@ export class Hd2dSceneRenderer {
     const anchorOffsetX = 0.22 * p.facing;
     this.heroMesh.position.set(px3 + anchorOffsetX, py3 + 1.24, pz3 + 0.06);
     this.heroMesh.rotation.y = p.facing < 0 ? Math.PI : 0;
-    this.heroMesh.scale.set(2.88, 2.64, 1);
+    const stride = p.grounded && p.action === 'run' ? Math.sin(p.animTime * Math.PI * 13 / 3) : 0;
+    const airborneStretch = !p.grounded ? Math.min(0.07, Math.abs(p.vy) / 9000) : 0;
+    const recoil = p.action === 'hurt' ? -0.045 : 0;
+    const stretch = airborneStretch + recoil + stride * 0.025;
+    this.heroMesh.scale.set(2.88 * (1 - stretch * 0.6), 2.64 * (1 + stretch), 1);
+    this.heroMesh.position.y += 1.24 * stretch;
 
     // Subtle atmospheric Z-depth tint: cooler shaded tone near rear ruin arches (Z=-142), warmer sunlit tone near front parapet (Z=+142)
     const zNorm = Math.max(-1, Math.min(1, (p.z || 0) / 142));
@@ -4669,6 +4674,7 @@ export class Hd2dSceneRenderer {
     this.ultSwordGeo.dispose();
 
     for (const g of this.disposableGeos) g.dispose();
+    this.wildlife.dispose();
     for (const m of this.disposableMats) m.dispose();
 
     this.heroMat.dispose();

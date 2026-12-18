@@ -1,4 +1,4 @@
-import type { PlatformRect } from './types';
+import type { PlatformRect, WorldProp } from './types';
 
 export const GROUND_Y = 584;
 // Full 2.5D walkable stone courtyard depth in simulation pixels (-145 back archway curb to +145 front curb)
@@ -18,6 +18,54 @@ export interface PhysicsBody {
   grounded: boolean;
   radius: number;
   mass: number;
+}
+
+export interface SolidBody {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  height: number;
+}
+
+export function solidWorldProps(props: readonly WorldProp[]): SolidBody[] {
+  const radii: Partial<Record<WorldProp['kind'], number>> = {
+    chest: 34, bellCache: 30, crate: 28, ore: 31, campfire: 26, secretDoor: 40, trainingDummy: 23,
+  };
+  return props.flatMap(prop => {
+    const radius = radii[prop.kind];
+    if (!radius || (prop.opened && ['crate', 'ore', 'bellCache', 'secretDoor'].includes(prop.kind))) return [];
+    return [{ x: prop.x, y: prop.y, z: prop.z ?? -32, radius, height: prop.kind === 'secretDoor' ? 108 : 46 }];
+  });
+}
+
+export function resolveSolidMove(
+  body: Pick<PhysicsBody, 'x' | 'y' | 'z' | 'vx' | 'vz'>,
+  from: { x: number; z: number },
+  radius: number,
+  solids: readonly SolidBody[],
+) {
+  const dx = body.x - from.x;
+  const dz = body.z - from.z;
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 8));
+  const sameFloor = solids.filter(solid => body.y > solid.y - solid.height && body.y - 64 < solid.y);
+  let { x, z } = from;
+  for (let i = 0; i < steps; i++) {
+    const nextX = x + dx / steps;
+    const nextZ = z + dz / steps;
+    if (sameFloor.some(solid => {
+      const distance = Math.hypot(nextX - solid.x, z - solid.z);
+      return distance < radius + solid.radius && distance < Math.hypot(x - solid.x, z - solid.z);
+    })) body.vx = 0;
+    else x = nextX;
+    if (sameFloor.some(solid => {
+      const distance = Math.hypot(x - solid.x, nextZ - solid.z);
+      return distance < radius + solid.radius && distance < Math.hypot(x - solid.x, z - solid.z);
+    })) body.vz = 0;
+    else z = nextZ;
+  }
+  body.x = x;
+  body.z = z;
 }
 
 export interface CharacterMoveParams {
