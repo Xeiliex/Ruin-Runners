@@ -4,64 +4,114 @@ export type MusicMode = 'silent' | 'title' | 'camp' | 'explore' | 'combat' | 'bo
 
 const MUTE_KEY = 'aethelgard_muted_v1';
 
-// D Dorian / D Minor musical note frequencies for frontier acoustic + orchestral stems
-const CHORD_PROGRESSIONS: Record<
-  Exclude<MusicMode, 'silent'>,
-  Array<{ bass: number; pad: [number, number, number] }>
-> = {
+// Rich 8-bar chord progressions (D Minor / D Dorian / Phrygian Dominant for Boss)
+interface ChordSpec {
+  bass: number;
+  pad: [number, number, number];
+  arp: [number, number, number, number];
+}
+
+const CHORD_PROGRESSIONS: Record<Exclude<MusicMode, 'silent'>, ChordSpec[]> = {
+  // Solemn, rain-soaked bronze nocturne (Dm - Bbmaj7 - Gm7 - Asus4 - Dm - C - Bb - A)
   title: [
-    { bass: 73.42, pad: [146.83, 174.61, 220.0] }, // Dm
-    { bass: 65.41, pad: [130.81, 164.81, 196.0] }, // C
-    { bass: 58.27, pad: [116.54, 146.83, 174.61] }, // Bb
-    { bass: 55.0, pad: [110.0, 146.83, 164.81] }, // Asus4/A
+    { bass: 73.42, pad: [146.83, 174.61, 220.0], arp: [293.66, 349.23, 440.0, 587.33] },
+    { bass: 58.27, pad: [116.54, 146.83, 220.0], arp: [233.08, 293.66, 440.0, 523.25] },
+    { bass: 98.0, pad: [116.54, 146.83, 174.61], arp: [196.0, 293.66, 349.23, 440.0] },
+    { bass: 55.0, pad: [110.0, 146.83, 164.81], arp: [220.0, 293.66, 329.63, 440.0] },
+    { bass: 73.42, pad: [146.83, 174.61, 220.0], arp: [293.66, 440.0, 523.25, 659.25] },
+    { bass: 65.41, pad: [130.81, 164.81, 196.0], arp: [261.63, 329.63, 392.0, 523.25] },
+    { bass: 58.27, pad: [116.54, 146.83, 174.61], arp: [233.08, 293.66, 349.23, 466.16] },
+    { bass: 55.0, pad: [110.0, 138.59, 164.81], arp: [220.0, 277.18, 329.63, 440.0] },
   ],
+  // Warm acoustic hearthside D Dorian (Dm - F - C - G - Dm - Am - Bb - C)
   camp: [
-    { bass: 73.42, pad: [146.83, 174.61, 220.0] }, // Dm
-    { bass: 87.31, pad: [174.61, 220.0, 261.63] }, // F
-    { bass: 65.41, pad: [130.81, 164.81, 196.0] }, // C
-    { bass: 98.0, pad: [146.83, 196.0, 246.94] }, // G (Dorian IV!)
+    { bass: 73.42, pad: [146.83, 174.61, 220.0], arp: [293.66, 349.23, 440.0, 523.25] },
+    { bass: 87.31, pad: [174.61, 220.0, 261.63], arp: [349.23, 440.0, 523.25, 659.25] },
+    { bass: 65.41, pad: [130.81, 164.81, 196.0], arp: [261.63, 329.63, 392.0, 523.25] },
+    { bass: 98.0, pad: [146.83, 196.0, 246.94], arp: [293.66, 392.0, 493.88, 587.33] },
+    { bass: 73.42, pad: [146.83, 174.61, 220.0], arp: [293.66, 440.0, 523.25, 587.33] },
+    { bass: 55.0, pad: [130.81, 164.81, 220.0], arp: [220.0, 329.63, 392.0, 440.0] },
+    { bass: 58.27, pad: [116.54, 146.83, 174.61], arp: [233.08, 349.23, 440.0, 523.25] },
+    { bass: 65.41, pad: [130.81, 164.81, 196.0], arp: [261.63, 329.63, 440.0, 523.25] },
   ],
+  // Foggy Borderland ruin exploration (Dm9 - C - G/B - Am - Bb - Gm - Dm - Asus4)
   explore: [
-    { bass: 73.42, pad: [146.83, 174.61, 220.0] },
-    { bass: 65.41, pad: [130.81, 164.81, 196.0] },
-    { bass: 98.0, pad: [146.83, 196.0, 246.94] },
-    { bass: 55.0, pad: [110.0, 130.81, 164.81] },
+    { bass: 73.42, pad: [146.83, 174.61, 220.0], arp: [293.66, 329.63, 349.23, 440.0] },
+    { bass: 65.41, pad: [130.81, 164.81, 196.0], arp: [261.63, 329.63, 392.0, 493.88] },
+    { bass: 61.74, pad: [146.83, 196.0, 246.94], arp: [246.94, 293.66, 392.0, 493.88] },
+    { bass: 55.0, pad: [110.0, 130.81, 164.81], arp: [220.0, 261.63, 329.63, 440.0] },
+    { bass: 58.27, pad: [116.54, 146.83, 174.61], arp: [233.08, 293.66, 349.23, 440.0] },
+    { bass: 98.0, pad: [116.54, 146.83, 196.0], arp: [196.0, 233.08, 293.66, 392.0] },
+    { bass: 73.42, pad: [146.83, 174.61, 220.0], arp: [293.66, 349.23, 440.0, 523.25] },
+    { bass: 55.0, pad: [110.0, 146.83, 164.81], arp: [220.0, 293.66, 329.63, 392.0] },
   ],
+  // Driving tactical skirmish (Dm - Bb - C - A - Dm - Gm - Bb - A7)
   combat: [
-    { bass: 73.42, pad: [146.83, 174.61, 220.0] },
-    { bass: 58.27, pad: [116.54, 146.83, 174.61] },
-    { bass: 65.41, pad: [130.81, 164.81, 196.0] },
-    { bass: 55.0, pad: [110.0, 138.59, 164.81] },
+    { bass: 73.42, pad: [146.83, 174.61, 220.0], arp: [293.66, 349.23, 440.0, 587.33] },
+    { bass: 58.27, pad: [116.54, 146.83, 174.61], arp: [233.08, 293.66, 349.23, 466.16] },
+    { bass: 65.41, pad: [130.81, 164.81, 196.0], arp: [261.63, 329.63, 392.0, 523.25] },
+    { bass: 55.0, pad: [110.0, 138.59, 164.81], arp: [220.0, 277.18, 329.63, 440.0] },
+    { bass: 73.42, pad: [146.83, 174.61, 220.0], arp: [293.66, 440.0, 523.25, 587.33] },
+    { bass: 98.0, pad: [116.54, 146.83, 196.0], arp: [233.08, 293.66, 392.0, 587.33] },
+    { bass: 58.27, pad: [116.54, 146.83, 174.61], arp: [233.08, 349.23, 466.16, 587.33] },
+    { bass: 55.0, pad: [110.0, 138.59, 196.0], arp: [220.0, 277.18, 392.0, 554.37] },
   ],
+  // Dark Iron Choir / Cathedral Boss (Dm - Eb - Bb - A - Dm - Gm - Eb - A)
   boss: [
-    { bass: 73.42, pad: [146.83, 174.61, 220.0] },
-    { bass: 61.74, pad: [123.47, 155.56, 185.0] },
-    { bass: 58.27, pad: [116.54, 146.83, 174.61] },
-    { bass: 55.0, pad: [110.0, 138.59, 164.81] },
+    { bass: 73.42, pad: [146.83, 174.61, 220.0], arp: [293.66, 349.23, 440.0, 587.33] },
+    { bass: 77.78, pad: [155.56, 196.0, 233.08], arp: [311.13, 392.0, 466.16, 622.25] },
+    { bass: 58.27, pad: [116.54, 146.83, 174.61], arp: [233.08, 293.66, 349.23, 466.16] },
+    { bass: 55.0, pad: [110.0, 138.59, 164.81], arp: [220.0, 277.18, 329.63, 440.0] },
+    { bass: 73.42, pad: [146.83, 220.0, 293.66], arp: [293.66, 440.0, 523.25, 698.46] },
+    { bass: 98.0, pad: [116.54, 146.83, 196.0], arp: [196.0, 293.66, 349.23, 466.16] },
+    { bass: 77.78, pad: [155.56, 185.0, 233.08], arp: [311.13, 392.0, 466.16, 622.25] },
+    { bass: 55.0, pad: [110.0, 138.59, 164.81], arp: [220.0, 329.63, 440.0, 554.37] },
   ],
 };
 
-const LUTE_ARP = [
-  293.66, 440.0, 349.23, 523.25, 440.0, 587.33, 440.0, 349.23,
-  261.63, 392.0, 329.63, 493.88, 392.0, 523.25, 392.0, 329.63,
+// Expressive 32-step (2-bar) repeating lead melodies per mode (0 = rest)
+const TITLE_MELODY: number[] = [
+  587.33, 0, 0, 523.25, 440.0, 0, 0, 0,
+  392.0, 0, 440.0, 0, 523.25, 0, 0, 0,
+  587.33, 0, 659.25, 0, 698.46, 0, 659.25, 0,
+  587.33, 0, 523.25, 0, 440.0, 0, 0, 0,
 ];
 
-const BOSS_MOTIF = [
-  440.0, 0, 587.33, 659.25, 698.46, 0, 659.25, 523.25,
-  587.33, 0, 523.25, 440.0, 392.0, 440.0, 523.25, 0,
+const CAMP_MELODY: number[] = [
+  440.0, 0, 523.25, 587.33, 0, 523.25, 440.0, 392.0,
+  349.23, 0, 392.0, 440.0, 0, 392.0, 329.63, 0,
+  440.0, 0, 523.25, 659.25, 0, 587.33, 523.25, 440.0,
+  392.0, 0, 440.0, 523.25, 440.0, 0, 0, 0,
+];
+
+const COMBAT_MELODY: number[] = [
+  440.0, 0, 523.25, 587.33, 523.25, 0, 440.0, 0,
+  466.16, 0, 587.33, 523.25, 440.0, 0, 392.0, 0,
+  523.25, 0, 587.33, 659.25, 698.46, 0, 659.25, 587.33,
+  554.37, 0, 440.0, 0, 554.37, 0, 659.25, 0,
+];
+
+const BOSS_MELODY: number[] = [
+  587.33, 0, 554.37, 587.33, 698.46, 0, 659.25, 0,
+  622.25, 0, 587.33, 523.25, 466.16, 0, 440.0, 0,
+  587.33, 659.25, 698.46, 0, 880.0, 0, 783.99, 698.46,
+  659.25, 0, 554.37, 0, 659.25, 0, 440.0, 0,
 ];
 
 const MODE_TEMPO_MS: Record<Exclude<MusicMode, 'silent'>, number> = {
-  title: 165,
-  camp: 158,
-  explore: 148,
-  combat: 122,
-  boss: 108,
+  title: 210, // Solemn ~71 BPM 8ths
+  camp: 168, // Cozy ~89 BPM
+  explore: 175, // Brooding ~86 BPM
+  combat: 120, // Urgent ~125 BPM
+  boss: 106, // Relentless ~141 BPM
 };
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private musicBus: GainNode | null = null;
+  private reverbNode: ConvolverNode | null = null;
+  private reverbSend: GainNode | null = null;
+  private masterComp: DynamicsCompressorNode | null = null;
   private muted: boolean = false;
   private musicMode: MusicMode = 'silent';
   private musicStep = 0;
@@ -83,21 +133,40 @@ class SoundEngine {
     return this.muted;
   }
 
+  public getMusicMode(): MusicMode {
+    return this.musicMode;
+  }
+
+  private createStoneReverbIR(ctx: AudioContext, durationSec = 2.1, decay = 2.8): AudioBuffer {
+    const length = Math.floor(ctx.sampleRate * durationSec);
+    const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = impulse.getChannelData(ch);
+      for (let i = 0; i < length; i++) {
+        const env = Math.pow(1 - i / length, decay);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+    }
+    return impulse;
+  }
+
   private getTargetMusicGain(): number {
     if (this.muted || this.musicMode === 'silent') return 0.0001;
     const base =
       this.musicMode === 'boss'
-        ? 0.21
+        ? 0.28
         : this.musicMode === 'combat'
-          ? 0.19
-          : this.musicMode === 'camp'
-            ? 0.15
-            : 0.16;
-    const ducked = performance.now() < this.duckUntilMs ? 0.32 : 1.0;
+          ? 0.25
+          : this.musicMode === 'title'
+            ? 0.24
+            : this.musicMode === 'camp'
+              ? 0.21
+              : 0.22;
+    const ducked = performance.now() < this.duckUntilMs ? 0.3 : 1.0;
     return base * ducked;
   }
 
-  private updateMusicBusGain(rampSec = 0.25) {
+  private updateMusicBusGain(rampSec = 0.4) {
     if (!this.ctx || !this.musicBus) return;
     const now = this.ctx.currentTime;
     const target = this.getTargetMusicGain();
@@ -114,19 +183,19 @@ class SoundEngine {
       // Ignore
     }
     if (this.ctx && this.musicBus) {
-      this.updateMusicBusGain(0.08);
+      this.updateMusicBusGain(0.1);
     }
     return this.muted;
   }
 
-  public duckMusic(durationSec = 0.6) {
+  public duckMusic(durationSec = 0.65) {
     this.duckUntilMs = Math.max(this.duckUntilMs, performance.now() + durationSec * 1000);
     if (!this.ctx || !this.musicBus) return;
     const now = this.ctx.currentTime;
-    const normal = this.muted || this.musicMode === 'silent' ? 0.0001 : 0.19;
+    const normal = this.muted || this.musicMode === 'silent' ? 0.0001 : this.getTargetMusicGain() / 0.3;
     this.musicBus.gain.cancelScheduledValues(now);
     this.musicBus.gain.setValueAtTime(Math.max(0.0001, this.musicBus.gain.value), now);
-    this.musicBus.gain.linearRampToValueAtTime(normal * 0.32, now + 0.05);
+    this.musicBus.gain.linearRampToValueAtTime(normal * 0.28, now + 0.06);
     this.musicBus.gain.linearRampToValueAtTime(normal, now + durationSec);
   }
 
@@ -137,7 +206,7 @@ class SoundEngine {
       if (this.muted || this.musicMode === 'silent') return;
       const ctx = this.ensureContext(true);
       if (ctx) {
-        this.updateMusicBusGain(0.25);
+        this.updateMusicBusGain(0.35);
         window.removeEventListener('pointerdown', unlock);
         window.removeEventListener('keydown', unlock);
         this.unlockBound = false;
@@ -155,7 +224,7 @@ class SoundEngine {
         window.clearInterval(this.musicTimer);
         this.musicTimer = null;
       }
-      this.updateMusicBusGain(0.2);
+      this.updateMusicBusGain(0.25);
       return;
     }
 
@@ -163,7 +232,7 @@ class SoundEngine {
     this.lastTickMs = performance.now();
     this.ensureMusicScheduler();
     this.bindUnlockListener();
-    this.updateMusicBusGain(0.35);
+    this.updateMusicBusGain(0.45);
   }
 
   private ensureMusicScheduler() {
@@ -181,9 +250,9 @@ class SoundEngine {
       while (this.stepAccumulatorMs >= stepMs) {
         this.stepAccumulatorMs -= stepMs;
         this.scheduleMusicStep(this.musicMode, this.musicStep, stepMs / 1000);
-        this.musicStep = (this.musicStep + 1) % 64;
+        this.musicStep = (this.musicStep + 1) % 128;
       }
-    }, 55);
+    }, 45);
   }
 
   private ensureContext(allowResumeMusic = false): AudioContext | null {
@@ -195,24 +264,133 @@ class SoundEngine {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
+
+      // Master dynamics compressor so layered strings, bells, drums & SFX stay lush and never clip
+      this.masterComp = this.ctx.createDynamicsCompressor();
+      this.masterComp.threshold.value = -14;
+      this.masterComp.knee.value = 18;
+      this.masterComp.ratio.value = 3.2;
+      this.masterComp.attack.value = 0.01;
+      this.masterComp.release.value = 0.18;
+      this.masterComp.connect(this.ctx.destination);
+
       this.musicBus = this.ctx.createGain();
       this.musicBus.gain.value = this.getTargetMusicGain();
-      this.musicBus.connect(this.ctx.destination);
+      this.musicBus.connect(this.masterComp);
+
+      // Shared stone-hall stereo convolution reverb send for music instruments
+      this.reverbNode = this.ctx.createConvolver();
+      this.reverbNode.buffer = this.createStoneReverbIR(this.ctx, 2.2, 2.7);
+      this.reverbSend = this.ctx.createGain();
+      this.reverbSend.gain.value = 0.42;
+      this.reverbSend.connect(this.reverbNode);
+      this.reverbNode.connect(this.musicBus);
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume().then(() => {
-        if (allowResumeMusic) this.updateMusicBusGain(0.2);
-      }).catch(() => {});
+      this.ctx.resume()
+        .then(() => {
+          if (allowResumeMusic) this.updateMusicBusGain(0.35);
+        })
+        .catch(() => {});
     }
     return this.ctx;
   }
 
-  private playMusicTone(
+  // Lush string/choir pad voice with gentle detune + swell + lowpass warmth
+  private playPadVoice(freq: number, duration: number, gainPeak: number, brightHz = 820) {
+    if (!this.ctx || !this.musicBus || freq <= 0) return;
+    const now = this.ctx.currentTime;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(brightHz * 0.65, now);
+    filter.frequency.linearRampToValueAtTime(brightHz, now + duration * 0.45);
+    filter.frequency.linearRampToValueAtTime(brightHz * 0.55, now + duration);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(gainPeak, now + Math.min(0.65, duration * 0.3));
+    env.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    for (const detune of [-5.5, 5.5]) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.detune.setValueAtTime(detune, now);
+      osc.connect(filter);
+      osc.start(now);
+      osc.stop(now + duration + 0.04);
+    }
+    filter.connect(env);
+    env.connect(this.musicBus);
+    if (this.reverbSend) env.connect(this.reverbSend);
+  }
+
+  // Plucked acoustic lute / harp voice with snappy attack + wooden resonance
+  private playPluckVoice(freq: number, duration: number, gainPeak: number, filterHz = 2400) {
+    if (!this.ctx || !this.musicBus || freq <= 0) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const oscHarm = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    oscHarm.type = 'sine';
+    oscHarm.frequency.setValueAtTime(freq * 2, now);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(filterHz * 1.45, now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(420, filterHz * 0.35), now + duration);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc.connect(filter);
+    oscHarm.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicBus);
+    if (this.reverbSend) gain.connect(this.reverbSend);
+    osc.start(now);
+    oscHarm.start(now);
+    osc.stop(now + duration + 0.03);
+    oscHarm.stop(now + duration + 0.03);
+  }
+
+  // Distant resonant bronze Stillbell chime voice (inharmonic metallic partials!)
+  private playDistantBellVoice(freq: number, duration: number, gainPeak: number) {
+    if (!this.ctx || !this.musicBus || freq <= 0) return;
+    const now = this.ctx.currentTime;
+    const partials: Array<[number, number]> = [
+      [1.0, gainPeak],
+      [2.0, gainPeak * 0.42],
+      [2.76, gainPeak * 0.25],
+      [4.07, gainPeak * 0.14],
+    ];
+    for (const [ratio, amp] of partials) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq * ratio, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(amp, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration / Math.pow(ratio, 0.35));
+      osc.connect(gain);
+      gain.connect(this.reverbSend ?? this.musicBus);
+      osc.start(now);
+      osc.stop(now + duration + 0.05);
+    }
+  }
+
+  // Expressive bowed lead / flute / brass voice with gentle vibrato
+  private playLeadVoice(
     freq: number,
     duration: number,
     type: OscillatorType,
     gainPeak: number,
-    filterHz = 2200
+    filterHz = 1900,
+    vibrato = true
   ) {
     if (!this.ctx || !this.musicBus || freq <= 0) return;
     const now = this.ctx.currentTime;
@@ -223,106 +401,217 @@ class SoundEngine {
     osc.type = type;
     osc.frequency.setValueAtTime(freq, now);
 
+    if (vibrato) {
+      const lfo = this.ctx.createOscillator();
+      const lfoGain = this.ctx.createGain();
+      lfo.frequency.value = 4.9;
+      lfoGain.gain.value = freq * 0.008;
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc.frequency);
+      lfo.start(now);
+      lfo.stop(now + duration + 0.04);
+    }
+
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(filterHz, now);
 
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.018);
+    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.045);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicBus);
+    if (this.reverbSend) gain.connect(this.reverbSend);
+    osc.start(now);
+    osc.stop(now + duration + 0.04);
+  }
+
+  private playBassVoice(freq: number, duration: number, gainPeak: number, aggressive = false) {
+    if (!this.ctx || !this.musicBus || freq <= 0) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc.type = aggressive ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(aggressive ? 520 : 320, now);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     osc.connect(filter);
     filter.connect(gain);
     gain.connect(this.musicBus);
     osc.start(now);
-    osc.stop(now + duration + 0.02);
+    osc.stop(now + duration + 0.03);
   }
 
-  private playMusicPerc(isKick: boolean) {
+  private playMusicPerc(kind: 'kick' | 'snare' | 'shaker') {
     if (!this.ctx || !this.musicBus) return;
     const now = this.ctx.currentTime;
-    if (isKick) {
+    if (kind === 'kick') {
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(112, now);
-      osc.frequency.exponentialRampToValueAtTime(42, now + 0.14);
-      gain.gain.setValueAtTime(0.24, now);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+      osc.frequency.setValueAtTime(125, now);
+      osc.frequency.exponentialRampToValueAtTime(38, now + 0.16);
+      gain.gain.setValueAtTime(0.28, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
       osc.connect(gain);
       gain.connect(this.musicBus);
       osc.start(now);
-      osc.stop(now + 0.18);
-    } else {
-      const bufferSize = Math.max(1, Math.floor(this.ctx.sampleRate * 0.06));
-      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.35));
-      }
-      const src = this.ctx.createBufferSource();
-      src.buffer = buffer;
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.value = 1850;
-      const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(0.09, now);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
-      src.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.musicBus);
-      src.start(now);
+      osc.stop(now + 0.2);
+      return;
     }
+
+    const dur = kind === 'snare' ? 0.11 : 0.045;
+    const bufferSize = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.3));
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = kind === 'snare' ? 'bandpass' : 'highpass';
+    filter.frequency.value = kind === 'snare' ? 1650 : 5200;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(kind === 'snare' ? 0.12 : 0.045, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicBus);
+    if (kind === 'snare' && this.reverbSend) gain.connect(this.reverbSend);
+    src.start(now);
   }
 
   private scheduleMusicStep(mode: Exclude<MusicMode, 'silent'>, step: number, stepSec: number) {
     const chords = CHORD_PROGRESSIONS[mode];
-    const chord = chords[Math.floor(step / 16) % chords.length];
+    const barIdx = Math.floor(step / 16) % chords.length;
+    const chord = chords[barIdx];
     const barStep = step % 16;
+    const phraseStep = step % 32;
 
-    // Stem 1: Warm Pad Chord on beat 0 of every bar
+    // 1. Lush Detuned String / Choir Pad on bar start
     if (barStep === 0) {
-      const padDur = stepSec * 15.2;
-      for (const note of chord.pad) {
-        this.playMusicTone(note, padDur, 'triangle', 0.065, mode === 'boss' ? 1400 : 950);
+      const padDur = stepSec * 16.5;
+      const padGain = mode === 'boss' ? 0.055 : mode === 'combat' ? 0.04 : 0.048;
+      const bright = mode === 'boss' ? 1200 : mode === 'camp' ? 880 : 760;
+      for (const n of chord.pad) {
+        this.playPadVoice(n, padDur, padGain, bright);
       }
+      // Subtle low cello/organ drone anchor
+      this.playBassVoice(chord.bass, padDur * 0.92, mode === 'title' ? 0.13 : 0.1, false);
     }
 
-    // Stem 2: Plucked Frontier Lute / Harp Arpeggio (title, camp, explore, and sparse combat)
-    if (mode !== 'boss' && (mode !== 'combat' || barStep % 2 === 0)) {
-      const arpNote = LUTE_ARP[(step + (mode === 'camp' ? 8 : 0)) % LUTE_ARP.length];
-      if (barStep % 2 === 0 || mode === 'camp' || mode === 'title') {
-        this.playMusicTone(
-          arpNote,
-          stepSec * 1.9,
-          'triangle',
-          mode === 'combat' ? 0.055 : 0.095,
-          2400
-        );
-      }
-    }
-
-    // Stem 3: Driving Bass Ostinato & War-Drum Percussion (combat & boss)
-    if (mode === 'combat' || mode === 'boss') {
+    // 2. Mode-Specific Arrangements
+    if (mode === 'title') {
+      // Shimmering slow harp arpeggio
       if (barStep % 2 === 0) {
-        const oct = barStep % 4 === 2 && mode === 'boss' ? 2 : 1;
-        this.playMusicTone(chord.bass * oct, stepSec * 1.4, 'sawtooth', 0.11, 460);
+        const arpIdx = (barStep / 2) % 4;
+        this.playPluckVoice(chord.arp[arpIdx], stepSec * 3.8, 0.085, 2200);
       }
-      if (barStep === 0 || barStep === 8 || (mode === 'boss' && barStep === 10)) {
-        this.playMusicPerc(true);
-      } else if (barStep === 4 || barStep === 12 || (mode === 'boss' && barStep % 4 === 2)) {
-        this.playMusicPerc(false);
+      // Haunting distant bronze Stillbell toll every 2 bars
+      if (step % 32 === 0) {
+        this.playDistantBellVoice(barIdx < 4 ? 293.66 : 220.0, 3.6, 0.095);
+      } else if (step % 32 === 24) {
+        this.playDistantBellVoice(440.0, 2.4, 0.045);
       }
-    } else if (barStep === 0 || barStep === 8) {
-      // Soft acoustic bass pulse outdoors & in camp
-      this.playMusicTone(chord.bass, stepSec * 3.5, 'sine', 0.11, 400);
+      // Poignant bowed/flute theme enters smoothly after bar 0
+      const mel = TITLE_MELODY[phraseStep];
+      if (mel > 0) {
+        this.playLeadVoice(mel, stepSec * 3.2, 'triangle', 0.085, 1650, true);
+      }
+      return;
     }
 
-    // Stem 4: Urgent Brass/Bell Counter-Melody (boss encounters only)
-    if (mode === 'boss') {
-      const leadNote = BOSS_MOTIF[barStep];
-      if (leadNote > 0) {
-        this.playMusicTone(leadNote, stepSec * 1.75, 'sawtooth', 0.085, 2100);
+    if (mode === 'camp') {
+      // Cozy fingerpicked lute pattern
+      const pat = [0, 2, 1, 3, 2, 1, 3, 2];
+      if (barStep % 2 === 0) {
+        const n = chord.arp[pat[(barStep / 2) % pat.length]];
+        this.playPluckVoice(n, stepSec * 2.5, 0.1, 2500);
       }
+      // Warm flute-like melody
+      const mel = CAMP_MELODY[phraseStep];
+      if (mel > 0) {
+        this.playLeadVoice(mel, stepSec * 2.2, 'sine', 0.085, 1900, true);
+      }
+      // Soft acoustic thumb pulse on beats 1 & 3
+      if (barStep === 0 || barStep === 8) {
+        this.playBassVoice(chord.bass, stepSec * 3.8, 0.11, false);
+      }
+      if (barStep === 4 || barStep === 12) {
+        this.playMusicPerc('shaker');
+      }
+      return;
+    }
+
+    if (mode === 'explore') {
+      // Sparse echoing ruin harp
+      if (barStep === 0 || barStep === 4 || barStep === 7 || barStep === 12) {
+        this.playPluckVoice(chord.arp[barStep % 4], stepSec * 3.6, 0.085, 1950);
+      }
+      // Distant resonant bell harmonic echoing in cavern mist
+      if (barStep === 2 && barIdx % 2 === 0) {
+        this.playDistantBellVoice(chord.arp[3], 2.8, 0.055);
+      }
+      if (barStep === 0 || barStep === 8) {
+        this.playBassVoice(chord.bass, stepSec * 3.2, 0.1, false);
+      }
+      return;
+    }
+
+    if (mode === 'combat') {
+      // Staccato driving bass ostinato
+      if (barStep % 2 === 0) {
+        const oct = barStep % 4 === 2 ? 2 : 1;
+        this.playBassVoice(chord.bass * oct, stepSec * 1.35, 0.115, true);
+      }
+      // Lute/string pulse
+      if (barStep % 2 === 1) {
+        this.playPluckVoice(chord.arp[Math.floor(barStep / 2) % 4], stepSec * 1.2, 0.065, 2400);
+      }
+      // Punchy percussion groove
+      if (barStep === 0 || barStep === 6 || barStep === 8 || barStep === 14) {
+        this.playMusicPerc('kick');
+      }
+      if (barStep === 4 || barStep === 12) {
+        this.playMusicPerc('snare');
+      } else {
+        this.playMusicPerc('shaker');
+      }
+      const mel = COMBAT_MELODY[phraseStep];
+      if (mel > 0) {
+        this.playLeadVoice(mel, stepSec * 1.75, 'sawtooth', 0.075, 1950, true);
+      }
+      return;
+    }
+
+    // BOSS — Iron Choir / Cathedral Fury
+    if (barStep % 2 === 0) {
+      const oct = barStep === 6 || barStep === 14 ? 2 : 1;
+      this.playBassVoice(chord.bass * oct, stepSec * 1.2, 0.135, true);
+    }
+    if (barStep === 0 || barStep === 3 || barStep === 8 || barStep === 10 || barStep === 12) {
+      this.playMusicPerc('kick');
+    }
+    if (barStep === 4 || barStep === 12) {
+      this.playMusicPerc('snare');
+    } else if (barStep % 2 === 1) {
+      this.playMusicPerc('shaker');
+    }
+    if (barStep === 0 && barIdx % 2 === 0) {
+      this.playDistantBellVoice(chord.bass * 4, 2.2, 0.085);
+    }
+    const mel = BOSS_MELODY[phraseStep];
+    if (mel > 0) {
+      this.playLeadVoice(mel, stepSec * 1.65, 'sawtooth', 0.095, 2350, true);
     }
   }
 
@@ -348,7 +637,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.masterComp ?? ctx.destination);
     osc.start(now);
     osc.stop(now + duration + 0.02);
   }
@@ -377,7 +666,7 @@ class SoundEngine {
 
     source.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.masterComp ?? ctx.destination);
     source.start(now);
   }
 
@@ -442,13 +731,11 @@ class SoundEngine {
 
   // Resonant bronze toll followed immediately by mortal-alloy fracture & shattering shards!
   public playBellTollAndShatter() {
-    // 1. Deep resonant bronze bell partials
     this.playTone(392, 386, 0.65, 'sine', 0.15, 0);
     this.playTone(784, 770, 0.55, 'triangle', 0.12, 0.01);
     this.playTone(1188, 1160, 0.45, 'sine', 0.1, 0.015);
     this.playTone(1760, 1710, 0.36, 'sine', 0.08, 0.02);
 
-    // 2. Sharp metallic crack & shattering bronze fragments scattering (0.16s after strike)
     this.playNoise(0.24, 0.16, 3600, 0.15);
     this.playTone(2350, 920, 0.18, 'sawtooth', 0.09, 0.16);
     const shardFreqs = [2637, 2093, 2960, 1760, 2489];
@@ -501,7 +788,6 @@ class SoundEngine {
   }
 
   public playUltimate() {
-    // Dramatic multi-layered Resonance Burst chord + sub-bass impact
     this.playTone(110, 55, 0.65, 'sawtooth', 0.16, 0);
     this.playNoise(0.38, 0.15, 1400, 0.04);
     const chord = [440, 554.37, 659.25, 880, 1318.5];
@@ -579,14 +865,12 @@ class SoundEngine {
   }
 
   public playPerfectDodge() {
-    // Crisp Bell-Step harmonic flash chime
     this.playTone(880, 1760, 0.24, 'sine', 0.13, 0);
     this.playTone(1318.5, 2093, 0.26, 'triangle', 0.1, 0.03);
     this.playNoise(0.14, 0.09, 3400, 0.01);
   }
 
   public playCounterRiposte() {
-    // Explosive Bell-Step counter-crit strike chord
     this.playNoise(0.16, 0.15, 2400, 0);
     this.playTone(587.33, 1174.66, 0.22, 'triangle', 0.14, 0);
     this.playTone(880, 1318.5, 0.26, 'sine', 0.12, 0.035);

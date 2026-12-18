@@ -1,9 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Settings2, Volume2, VolumeX } from 'lucide-react';
-import { HERO_ORDER, HERO_PROFILES } from '../game/data';
+import { STAGES } from '../game/data';
 import type { SaveData } from '../game/types';
-import { HeroPixelSprite } from './HeroPixelSprite';
-import { HeroPortrait } from './HeroPortrait';
 
 interface TitleScreenProps {
   existingSave: SaveData | null;
@@ -13,6 +11,12 @@ interface TitleScreenProps {
   onStartOrContinue: () => void;
   onQuickPlayStage1: () => void;
   onResetSave: () => void;
+}
+
+interface MenuItem {
+  id: 'continue' | 'raid' | 'controls' | 'reset';
+  label: string;
+  hint?: string;
 }
 
 export function TitleScreen({
@@ -25,195 +29,405 @@ export function TitleScreen({
   onResetSave,
 }: TitleScreenProps) {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const menuItems = useMemo<MenuItem[]>(() => {
+    const items: MenuItem[] = [
+      {
+        id: 'continue',
+        label: existingSave ? 'Enter Salvage Camp' : 'Begin Journey',
+      },
+      {
+        id: 'raid',
+        label: 'Quick Raid',
+        hint: 'Mossbound Tollhouse',
+      },
+      {
+        id: 'controls',
+        label: 'Controls & Saves',
+      },
+    ];
+    if (existingSave) {
+      items.push({ id: 'reset', label: 'Erase Save' });
+    }
+    return items;
+  }, [existingSave]);
+
+  const executeItem = (id: MenuItem['id']) => {
+    if (id === 'continue') onStartOrContinue();
+    else if (id === 'raid') onQuickPlayStage1();
+    else if (id === 'controls') onOpenControls('saves');
+    else if (id === 'reset') setConfirmReset(true);
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (confirmReset) {
+        if (e.code === 'Escape') setConfirmReset(false);
+        return;
+      }
+      if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+        e.preventDefault();
+        setActiveIdx((i) => (i + 1) % menuItems.length);
+      } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+        e.preventDefault();
+        setActiveIdx((i) => (i - 1 + menuItems.length) % menuItems.length);
+      } else if (e.code === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        executeItem(menuItems[activeIdx].id);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // Atmospheric Tactics Bell live canvas: rain streaks, misty mountains, drifting embers & rotating Brasswright ring
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let raf = 0;
+    let w = (canvas.width = window.innerWidth);
+    let h = (canvas.height = window.innerHeight);
+
+    const resize = () => {
+      w = canvas.width = window.innerWidth;
+      h = canvas.height = window.innerHeight;
+    };
+    window.addEventListener('resize', resize);
+
+    const rain = Array.from({ length: 115 }, () => ({
+      x: Math.random() * 1800,
+      y: Math.random() * 1000,
+      len: 14 + Math.random() * 22,
+      spd: 520 + Math.random() * 280,
+      a: 0.08 + Math.random() * 0.14,
+    }));
+
+    const embers = Array.from({ length: 34 }, () => ({
+      x: Math.random() * 1800,
+      y: Math.random() * 1000,
+      r: 1 + Math.random() * 2.1,
+      vy: 14 + Math.random() * 26,
+      vx: -6 + Math.random() * 18,
+      ph: Math.random() * Math.PI * 2,
+    }));
+
+    let last = performance.now();
+    let t = 0;
+
+    const draw = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      t += dt;
+
+      // Deep slate-indigo rain sky gradient
+      const sky = ctx.createLinearGradient(0, 0, 0, h);
+      sky.addColorStop(0, '#07090f');
+      sky.addColorStop(0.45, '#111524');
+      sky.addColorStop(0.78, '#1e1b24');
+      sky.addColorStop(1, '#120e0c');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle warm amber glow behind the central Stillbell crest
+      const cx = w * 0.5;
+      const cy = h * 0.34;
+      const halo = ctx.createRadialGradient(cx, cy, 12, cx, cy, Math.max(w, h) * 0.36);
+      halo.addColorStop(0, 'rgba(217, 164, 65, 0.22)');
+      halo.addColorStop(0.35, 'rgba(130, 88, 42, 0.09)');
+      halo.addColorStop(1, 'rgba(10, 12, 18, 0)');
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, w, h);
+
+      // Distant Alderbrook Ridge mountain silhouette
+      ctx.fillStyle = '#0d1019';
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      const ridgePts = [
+        [0, 0.72],
+        [0.12, 0.62],
+        [0.24, 0.68],
+        [0.37, 0.56],
+        [0.5, 0.63],
+        [0.64, 0.53],
+        [0.77, 0.66],
+        [0.9, 0.58],
+        [1, 0.7],
+      ];
+      for (const [rx, ry] of ridgePts) ctx.lineTo(rx * w, ry * h);
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Foreground low fog mist
+      const mist = ctx.createLinearGradient(0, h * 0.55, 0, h);
+      mist.addColorStop(0, 'rgba(30, 34, 48, 0)');
+      mist.addColorStop(0.6, 'rgba(38, 40, 52, 0.28)');
+      mist.addColorStop(1, 'rgba(12, 10, 9, 0.85)');
+      ctx.fillStyle = mist;
+      ctx.fillRect(0, h * 0.55, w, h * 0.45);
+
+      // Rotating Brasswright Five-Point Harmonic Cage ("FIVE TO HOLD TWO")
+      const rad = Math.min(w, h) * 0.22;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(t * 0.045);
+      ctx.strokeStyle = 'rgba(217, 164, 65, 0.16)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(217, 164, 65, 0.1)';
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 0.78, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Pentagram harmonic lattice
+      ctx.beginPath();
+      for (let i = 0; i <= 5; i++) {
+        const ang = (i * 2 * Math.PI * 2) / 5 - Math.PI / 2;
+        const px = Math.cos(ang) * rad * 0.78;
+        const py = Math.sin(ang) * rad * 0.78;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      // Outer compass ticks
+      for (let k = 0; k < 20; k++) {
+        const ang = (k / 20) * Math.PI * 2;
+        const inner = k % 5 === 0 ? rad * 0.91 : rad * 0.955;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ang) * inner, Math.sin(ang) * inner);
+        ctx.lineTo(Math.cos(ang) * rad * 1.03, Math.sin(ang) * rad * 1.03);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Faint iconic Stillbell silhouette resting inside the harmonic ring
+      ctx.save();
+      ctx.translate(cx, cy);
+      const bellPulse = 0.22 + Math.sin(t * 1.1) * 0.05;
+      ctx.fillStyle = `rgba(217, 164, 65, ${bellPulse * 0.26})`;
+      ctx.strokeStyle = `rgba(235, 196, 110, ${bellPulse})`;
+      ctx.lineWidth = 1.6;
+      const bs = rad * 0.42;
+      ctx.beginPath();
+      ctx.moveTo(-bs * 0.34, -bs * 0.75);
+      ctx.quadraticCurveTo(0, -bs * 1.05, bs * 0.34, -bs * 0.75);
+      ctx.quadraticCurveTo(bs * 0.42, -bs * 0.05, bs * 0.72, bs * 0.56);
+      ctx.quadraticCurveTo(0, bs * 0.72, -bs * 0.72, bs * 0.56);
+      ctx.quadraticCurveTo(-bs * 0.42, -bs * 0.05, -bs * 0.34, -bs * 0.75);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Clapper
+      ctx.beginPath();
+      ctx.arc(0, bs * 0.68, bs * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Diagonal drifting rain
+      ctx.strokeStyle = 'rgba(186, 208, 240, 0.22)';
+      ctx.lineWidth = 1;
+      for (const d of rain) {
+        d.y += d.spd * dt;
+        d.x -= d.spd * 0.18 * dt;
+        if (d.y > h + 30) {
+          d.y = -30;
+          d.x = Math.random() * (w + 260);
+        }
+        ctx.globalAlpha = d.a;
+        ctx.beginPath();
+        ctx.moveTo(d.x, d.y);
+        ctx.lineTo(d.x - d.len * 0.2, d.y + d.len);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // Rising warm bronze ember motes
+      for (const em of embers) {
+        em.y -= em.vy * dt;
+        em.x += (em.vx + Math.sin(t * 1.4 + em.ph) * 10) * dt;
+        if (em.y < -12) {
+          em.y = h + 12;
+          em.x = Math.random() * w;
+        }
+        const a = 0.22 + Math.sin(t * 2.5 + em.ph) * 0.16;
+        ctx.fillStyle = `rgba(251, 191, 36, ${Math.max(0.05, a)})`;
+        ctx.beginPath();
+        ctx.arc(em.x, em.y, em.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      raf = requestAnimationFrame(draw);
+    };
+
+    raf = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', resize);
+    };
+  }, []);
 
   return (
-    <div className="relative h-dvh w-screen overflow-y-auto bg-[#100d0b] text-[#f5efe6] flex flex-col justify-between">
-      {/* 16-bit twilight ruin sky gradient & subtle pixel scan grid */}
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_#2b202f_0%,_#151112_48%,_#0d0a08_100%)]" />
+    <div className="relative h-dvh w-screen overflow-hidden bg-[#07090f] text-[#f5efe6] flex flex-col justify-between select-none">
+      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
+
+      {/* Subtle cinematic vignette */}
       <div
-        className="absolute inset-0 opacity-20 pointer-events-none"
+        className="absolute inset-0 pointer-events-none"
         style={{
-          backgroundImage:
-            'repeating-linear-gradient(0deg, rgba(255,255,255,0.03) 0px, rgba(255,255,255,0.03) 1px, transparent 1px, transparent 3px)',
+          background:
+            'radial-gradient(ellipse at center, transparent 42%, rgba(5,6,10,0.72) 100%)',
         }}
       />
 
-      {/* Top minimal bar */}
-      <header className="relative z-10 flex items-center justify-between px-5 py-3.5 sm:px-8 sm:py-4 max-w-7xl w-full mx-auto">
-        <span className="font-display text-lg tracking-wide text-[#e5d5bc] whitespace-nowrap shrink-0">
-          Tactics Bell · Prologue&apos;s Prologue
-        </span>
-        <div className="flex items-center gap-6">
-          {existingSave && (
-            <div className="hidden sm:flex items-center gap-2 text-xs text-[#c8bba8] font-mono tabular-nums">
-              <span>Lv. {existingSave.level}</span>
-              <span aria-hidden="true">·</span>
-              <span>{existingSave.gold} Silver</span>
-              <span aria-hidden="true">·</span>
-              <span>{existingSave.relicsFound.length}/6 Relics</span>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => onOpenControls('saves')}
-            className="flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#e5d5bc] bg-[#1e1814]/85 border border-[#45392e] rounded-md hover:border-[#d9a441] transition-colors whitespace-nowrap shrink-0"
-          >
-            <Settings2 className="w-4 h-4 text-[#d9a441]" />
-            <span>Controls &amp; Saves</span>
-          </button>
-          <button
-            type="button"
-            onClick={onToggleMute}
-            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-            className="flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#e5d5bc] bg-[#1e1814]/85 border border-[#45392e] rounded-md hover:border-[#d9a441] transition-colors whitespace-nowrap shrink-0"
-          >
-            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            <span>{muted ? 'Audio Off' : 'Audio On'}</span>
-          </button>
-        </div>
+      {/* Minimal Top-Right Utility Controls */}
+      <header className="relative z-10 flex items-center justify-end gap-2 px-5 py-4 sm:px-8">
+        <button
+          type="button"
+          onClick={() => onOpenControls('saves')}
+          title="Controls, Gamepad & Save Slots"
+          className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono tracking-wide text-[#d6cab8] hover:text-[#fef3c7] bg-[#0e1018]/75 hover:bg-[#191d2b]/85 border border-[#3a3632]/75 hover:border-[#d9a441]/70 rounded transition-colors backdrop-blur-sm"
+        >
+          <Settings2 className="w-3.5 h-3.5 text-[#d9a441]" />
+          <span className="hidden sm:inline">Controls &amp; Saves</span>
+        </button>
+        <button
+          type="button"
+          onClick={onToggleMute}
+          aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+          className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono tracking-wide text-[#d6cab8] hover:text-[#fef3c7] bg-[#0e1018]/75 hover:bg-[#191d2b]/85 border border-[#3a3632]/75 hover:border-[#d9a441]/70 rounded transition-colors backdrop-blur-sm"
+        >
+          {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5 text-[#d9a441]" />}
+          <span className="hidden sm:inline">{muted ? 'Muted' : 'Audio'}</span>
+        </button>
       </header>
 
-      {/* Center Hero Layout */}
-      <main className="relative z-10 max-w-7xl w-full mx-auto px-5 py-3 sm:px-8 sm:py-4 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
-        <div className="lg:col-span-6 space-y-5">
-          <div className="flex flex-wrap items-center gap-2 text-xs tracking-wider text-[#d9a441] font-medium">
-            <span>HD-2D / 2.5D Action RPG</span>
-            <span aria-hidden="true">·</span>
-            <span>6 Ruins + 3 Frontier Skirmishes</span>
-            <span aria-hidden="true">·</span>
-            <span>Single-Use Artificial Bells</span>
+      {/* Centered Iconic Tactics Bell Wordmark & Clean Vertical JRPG Menu */}
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 text-center -mt-4">
+        <div className="space-y-2.5">
+          <div className="text-[10px] sm:text-[11px] font-mono tracking-[0.38em] uppercase text-[#c8a156]/90">
+            Aressia · Five to Hold Two
           </div>
 
           <h1
-            className="font-display text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-[#faf4ea] leading-[1.08]"
-            style={{ textWrap: 'balance' }}
+            className="font-display text-5xl sm:text-7xl lg:text-[5.25rem] font-bold tracking-[0.12em] uppercase text-[#f8f1e4] drop-shadow-[0_6px_30px_rgba(0,0,0,0.85)]"
           >
-            Ruin-Runners of Aressia
+            Tactics Bell
           </h1>
 
-          <p className="text-[#d6cab8] text-base leading-relaxed max-w-xl">
-            Before the rainy night Alina ever stepped into the hillside cave and touched the
-            Stillbell, she and her crew — Sareth, Ser Garren, and Vespera — worked Aressia&apos;s
-            forgotten border ruins. Expand your frontier Outpost with Charter Stamps, cast volatile
-            Artificial Bells that shatter on a single toll, chain 4-hero Link Arts, and fight your
-            way to Alderbrook Ridge.
+          {/* Refined Brass Divider Rule with Center Diamond Sigil */}
+          <div className="flex items-center justify-center gap-3 pt-1">
+            <div className="h-px w-20 sm:w-32 bg-gradient-to-r from-transparent to-[#d9a441]/80" />
+            <div className="w-2 h-2 rotate-45 bg-[#d9a441] shadow-[0_0_10px_rgba(217,164,65,0.8)]" />
+            <div className="h-px w-20 sm:w-32 bg-gradient-to-l from-transparent to-[#d9a441]/80" />
+          </div>
+
+          <p className="font-display text-sm sm:text-lg tracking-[0.26em] uppercase text-[#d8cbb5]/90 pt-0.5">
+            Ruin-Runners of Aressia
           </p>
+        </div>
 
-          {/* Primary Actions */}
-          <div className="flex flex-wrap items-center gap-4 pt-2">
-            <button
-              type="button"
-              onClick={onStartOrContinue}
-              className="px-7 py-3.5 text-sm font-semibold text-[#140f0b] bg-[#d9a441] hover:bg-[#e5b659] rounded-md transition-colors shadow-lg whitespace-nowrap shrink-0"
-            >
-              {existingSave ? 'Enter Salvage Camp' : 'Start Ruin Run'}
-            </button>
-
-            <button
-              type="button"
-              onClick={onQuickPlayStage1}
-              className="px-6 py-3.5 text-sm font-medium text-[#f5efe6] bg-[#211b17]/90 hover:bg-[#2c241e] border border-[#4a3d31] rounded-md transition-colors whitespace-nowrap shrink-0"
-            >
-              Raid Ruin I: Mossbound Tollhouse
-            </button>
-
-            {existingSave && !confirmReset && (
-              <button
-                type="button"
-                onClick={() => setConfirmReset(true)}
-                className="flex items-center gap-1.5 px-4 py-3 text-xs font-medium text-[#b5a693] hover:text-[#f87171] transition-colors whitespace-nowrap shrink-0"
-              >
+        {/* Clean Minimal Vertical JRPG Menu */}
+        <nav className="mt-10 sm:mt-12 w-full max-w-xs space-y-1.5" aria-label="Main Menu">
+          {!confirmReset ? (
+            menuItems.map((item, idx) => {
+              const active = idx === activeIdx;
+              const isReset = item.id === 'reset';
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onClick={() => executeItem(item.id)}
+                  className={`w-full group flex items-center justify-center gap-2.5 py-2.5 px-4 rounded transition-all ${
+                    active
+                      ? isReset
+                        ? 'text-[#fca5a5] bg-[#2a1212]/45 border border-[#7f1d1d]/70'
+                        : 'text-[#fef3c7] bg-[#1e1a14]/65 border border-[#d9a441]/60 shadow-[0_0_24px_rgba(217,164,65,0.12)]'
+                      : isReset
+                        ? 'text-[#9e8d7c] hover:text-[#f87171] border border-transparent'
+                        : 'text-[#cfc3ae] hover:text-[#faf4ea] border border-transparent'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rotate-45 transition-all ${
+                      active
+                        ? isReset
+                          ? 'bg-[#ef4444] opacity-100 scale-100'
+                          : 'bg-[#fbbf24] opacity-100 scale-100 shadow-[0_0_8px_rgba(251,191,36,0.9)]'
+                        : 'opacity-0 scale-50'
+                    }`}
+                  />
+                  <span className="font-display text-sm sm:text-base tracking-[0.14em] uppercase">
+                    {item.label}
+                  </span>
+                  {item.hint && (
+                    <span className="hidden sm:inline text-[10px] font-mono text-[#a89b88] tracking-normal normal-case">
+                      ({item.hint})
+                    </span>
+                  )}
+                  <span
+                    className={`w-1.5 h-1.5 rotate-45 transition-all ${
+                      active ? 'opacity-0' : 'opacity-0'
+                    }`}
+                  />
+                </button>
+              );
+            })
+          ) : (
+            <div className="p-4 rounded-lg bg-[#1d1212]/90 border border-[#7f1d1d] space-y-3 backdrop-blur-sm">
+              <div className="flex items-center justify-center gap-2 text-xs font-mono text-[#fca5a5]">
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset Save</span>
-              </button>
-            )}
-
-            {existingSave && confirmReset && (
-              <div className="flex items-center gap-2 bg-[#231815] border border-[#7f1d1d] px-3 py-2 rounded-md">
-                <span className="text-xs text-[#fca5a5]">Erase progress?</span>
+                <span>Erase current save slot?</span>
+              </div>
+              <div className="flex items-center justify-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     onResetSave();
                     setConfirmReset(false);
+                    setActiveIdx(0);
                   }}
-                  className="px-2.5 py-1 text-xs font-semibold bg-[#dc2626] text-white rounded hover:bg-[#ef4444]"
+                  className="px-4 py-1.5 text-xs font-semibold bg-[#dc2626] hover:bg-[#ef4444] text-white rounded transition-colors"
                 >
                   Confirm
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmReset(false)}
-                  className="px-2.5 py-1 text-xs text-[#d6cab8] hover:text-white"
+                  className="px-4 py-1.5 text-xs text-[#d6cab8] hover:text-white bg-[#241b1a] border border-[#4a3535] rounded transition-colors"
                 >
                   Cancel
                 </button>
               </div>
-            )}
-          </div>
-
-          {/* Controls Summary Strip */}
-          <div className="pt-5 border-t border-[#3b3128]/80 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
-            <div>
-              <div className="font-mono text-[#d9a441] font-medium">WASD · Space×2</div>
-              <div className="text-[#bfb29f] mt-0.5">2.5D Move &amp; Double Jump</div>
             </div>
-            <div>
-              <div className="font-mono text-[#d9a441] font-medium">Click/J · K · Shift</div>
-              <div className="text-[#bfb29f] mt-0.5">Combo · Skill · 8-Way Dash</div>
-            </div>
-            <div>
-              <div className="font-mono text-[#d9a441] font-medium">U · V (100%)</div>
-              <div className="text-[#bfb29f] mt-0.5">Custom AOE &amp; Ultimate</div>
-            </div>
-            <div>
-              <div className="font-mono text-[#d9a441] font-medium">R · B · Q / 1–4</div>
-              <div className="text-[#bfb29f] mt-0.5">Shatter Bell &amp; Link Arts</div>
-            </div>
-          </div>
-        </div>
-
-        {/* Right 4-Hero Roster: Portrait + Live 16-Bit Pixel Sprite Side by Side */}
-        <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          {HERO_ORDER.map((id) => {
-            const hero = HERO_PROFILES[id];
-            return (
-              <div
-                key={id}
-                className="bg-[#1b1612]/95 border border-[#3d332a] rounded-lg p-3.5 flex flex-col gap-2.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <HeroPortrait
-                      heroId={id}
-                      className="w-14 h-14 rounded-md border border-[#5c4a38]"
-                    />
-                    <div className="min-w-0">
-                      <div className="font-display text-base font-bold text-[#f5efe6] truncate">
-                        {hero.name}
-                      </div>
-                      <div className="text-[11px] text-[#d9a441] truncate">{hero.role}</div>
-                      <div className="text-[11px] text-[#c084fc] truncate">
-                        AOE: {hero.aoeName} · ULT: {hero.ultName}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="shrink-0 bg-[#120e0b] border border-[#342a21] rounded-md px-1 py-0.5 flex items-center justify-center">
-                    <HeroPixelSprite heroId={id} auraColor={hero.accentColor} scale={2} />
-                  </div>
-                </div>
-                <p className="text-xs text-[#b8aa97] leading-relaxed line-clamp-2">
-                  {hero.skillDesc}
-                </p>
-              </div>
-            );
-          })}
-        </div>
+          )}
+        </nav>
       </main>
 
-      <footer className="relative z-10 px-5 py-2.5 sm:px-8 sm:py-3 max-w-7xl w-full mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-[#9c8e7c]">
-        <span>Set in Aressia · Ends Outside the Hillside Cave Before the Stillbell</span>
-        <span>HD-2D Pixel Sprites &amp; 2.5D Lighting · Live XP Leveling · Loot &amp; Gear Progression</span>
+      {/* Quiet Bottom Whisper */}
+      <footer className="relative z-10 flex items-center justify-between gap-4 px-5 py-3.5 sm:px-8 text-[11px] font-mono text-[#8f8374]">
+        <div className="truncate">
+          {existingSave ? (
+            <span>
+              Party Lv.{existingSave.level} · {existingSave.gold.toLocaleString()} Silver ·{' '}
+              {existingSave.relicsFound.length}/{STAGES.length} Relics
+            </span>
+          ) : (
+            <span>Before Alderbrook Ridge</span>
+          )}
+        </div>
+        <div className="shrink-0 tracking-wider uppercase text-[#b8aa97]/80">
+          Enter to Begin
+        </div>
       </footer>
     </div>
   );

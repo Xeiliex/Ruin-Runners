@@ -1830,7 +1830,7 @@ export function TownHub({
                         }`}
                       >
                         <Swords className="w-3.5 h-3.5" />
-                        <span>Skirmishes ({CONTRACT_STAGES.length})</span>
+                        <span>Skirmishes &amp; Deep Vaults ({CONTRACT_STAGES.length})</span>
                       </button>
                     </div>
 
@@ -1968,6 +1968,19 @@ export function TownHub({
                                 <div className="text-[11px] font-mono text-[#fca5a5]">
                                   Target: {stage.bossName} ({stage.bossTitle})
                                 </div>
+                                <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                                  <span className="px-1.5 py-0.5 rounded bg-[#1d2b25] border border-[#345c4b] text-[#6ee7b7]">
+                                    Secret Vault + Brass Key
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-[#2a2114] border border-[#6e573b] text-[#fcd34d]">
+                                    3-Tier Verticality
+                                  </span>
+                                  {stage.isBossRush && (
+                                    <span className="px-1.5 py-0.5 rounded bg-[#3f1616] border border-[#991b1b] text-[#fca5a5]">
+                                      Boss Rush ×4
+                                    </span>
+                                  )}
+                                </div>
                                 <p className="text-xs text-[#c4b7a5] leading-relaxed">
                                   {stage.description}
                                 </p>
@@ -1985,7 +1998,7 @@ export function TownHub({
                                 }`}
                               >
                                 {locked
-                                  ? `Unlock ${STAGES[reqIdx]?.chapterLabel || 'Ruin II'} First`
+                                  ? `Clear ${STAGES[Math.max(0, reqIdx - 1)]?.chapterLabel || 'Ruin I'} First`
                                   : 'Launch Skirmish Bounty'}
                               </button>
                             </div>
