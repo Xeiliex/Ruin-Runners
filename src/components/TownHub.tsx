@@ -11,6 +11,7 @@ import {
   Flame,
   Hammer,
   Map,
+  RefreshCw,
   Shield,
   Snowflake,
   Sparkles,
@@ -349,7 +350,8 @@ export function TownHub({
   };
 
   const handleClaimCommission = (comm: OutpostCommission) => {
-    if ((save.completedCommissions || []).includes(comm.id)) return;
+    const isRepeatable = Boolean(comm.repeatable);
+    if (!isRepeatable && (save.completedCommissions || []).includes(comm.id)) return;
     const { ready } = getCommissionProgress(comm);
     if (!ready) return;
 
@@ -370,6 +372,7 @@ export function TownHub({
     const nextStamps = (save.outpostStamps || 0) + comm.stampsGranted;
     const upgradedOutpost = getOutpostLevel(nextStamps);
     const nextMaxRations = Math.max(save.maxRations, 5 + upgradedOutpost.maxRationsBonus);
+    const prevCount = (save.commissionCompletions || {})[comm.id] || 0;
 
     sound.playStamp();
     onUpdateSave({
@@ -383,7 +386,13 @@ export function TownHub({
         upgradedOutpost.level > outpost.level
           ? nextMaxRations
           : Math.min(nextMaxRations, save.rations),
-      completedCommissions: [...(save.completedCommissions || []), comm.id],
+      completedCommissions: isRepeatable
+        ? save.completedCommissions || []
+        : [...(save.completedCommissions || []), comm.id],
+      commissionCompletions: {
+        ...(save.commissionCompletions || {}),
+        [comm.id]: prevCount + 1,
+      },
     });
 
     if (upgradedOutpost.level > outpost.level) {
@@ -391,12 +400,31 @@ export function TownHub({
         `STAMP CARD UPGRADE! Outpost reached Lv.${upgradedOutpost.level}: ${upgradedOutpost.name}!`,
         `Wax seal pressed! Welcome to Lv.${upgradedOutpost.level}, ${upgradedOutpost.name}—every merchant in camp hears the bell!`
       );
+    } else if (isRepeatable) {
+      notify(
+        `Supply Run Delivered (#${prevCount + 1})! +${comm.stampsGranted} Stamp · +${comm.rewardGold}S.`,
+        `Marked down in the ledger—drop by again next time the board flips to my seal!`
+      );
     } else {
       notify(
         `Commission Stamped! +${comm.stampsGranted} Stamp · +${comm.rewardGold}S.`,
         `Clean work, Ruin-Runner! Here’s your wax stamp and Silver as promised.`
       );
     }
+  };
+
+  const handleRotateBoard = () => {
+    const nextRot = ((save.boardRotation ?? 0) + 1) % 3;
+    sound.playOrb();
+    onUpdateSave({
+      ...save,
+      boardRotation: nextRot,
+    });
+    const groupLabel = (['A', 'B', 'C'] as const)[nextRot];
+    notify(
+      `Noticeboard rotated to Supply Group ${groupLabel}!`,
+      `Fresh parchment pinned—take a look at the rotating supply contract posted under Group ${groupLabel}.`
+    );
   };
 
   const handleExchangeMaterial = (matId: MaterialId, echoCost: number, silverCost: number) => {
@@ -544,8 +572,21 @@ export function TownHub({
     (sum, id) => sum + (save.artificialBells[id] || 0),
     0
   );
-  const claimableCommissions = OUTPOST_COMMISSIONS.filter(
-    (c) => !(save.completedCommissions || []).includes(c.id) && getCommissionProgress(c).ready
+  const activeRotGroup = (['A', 'B', 'C'] as const)[(save.boardRotation ?? 0) % 3];
+  const visibleCommissions = OUTPOST_COMMISSIONS.filter((c) => {
+    const stageOk = (c.unlockStageReq ?? 0) <= save.unlockedStageIndex;
+    const outpostOk = (c.minOutpostLevel ?? 1) <= outpost.level;
+    const rotOk = !c.rotationGroup || c.rotationGroup === activeRotGroup;
+    return stageOk && outpostOk && rotOk;
+  });
+  const lockedCommissionsCount = OUTPOST_COMMISSIONS.filter(
+    (c) => (c.unlockStageReq ?? 0) > save.unlockedStageIndex || (c.minOutpostLevel ?? 1) > outpost.level
+  ).length;
+
+  const claimableCommissions = visibleCommissions.filter(
+    (c) =>
+      (Boolean(c.repeatable) || !(save.completedCommissions || []).includes(c.id)) &&
+      getCommissionProgress(c).ready
   ).length;
   const totalCampBadges = claimableCommissions + save.statPoints + save.skillPoints;
 
@@ -632,8 +673,11 @@ export function TownHub({
     save.gold >= selectedMeal.goldCost && hasMaterials(selectedMeal.materials);
 
   const selectedCommission =
-    OUTPOST_COMMISSIONS.find((c) => c.id === selectedCommissionId) ?? OUTPOST_COMMISSIONS[0];
-  const selectedCommDone = (save.completedCommissions || []).includes(selectedCommission.id);
+    visibleCommissions.find((c) => c.id === selectedCommissionId) ??
+    visibleCommissions[0] ??
+    OUTPOST_COMMISSIONS[0];
+  const selectedCommDone =
+    !selectedCommission.repeatable && (save.completedCommissions || []).includes(selectedCommission.id);
   const selectedCommProg = getCommissionProgress(selectedCommission);
 
   const selectedExchange =
@@ -1659,15 +1703,26 @@ export function TownHub({
                 <div className="space-y-3">
                   {/* Compact 12-Slot Stamp Card Track */}
                   <div className="bg-[#18130f] border border-[#3d3126] rounded-lg p-3 space-y-2">
-                    <div className="flex items-center justify-between text-xs font-mono">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
                       <span className="text-[#fbbf24] font-semibold">
                         Stamp Card ({save.outpostStamps}/12)
                       </span>
-                      <span className="text-[#9e9180]">
-                        {nextOutpost
-                          ? `${nextOutpost.stampsRequired - save.outpostStamps} to ${nextOutpost.name}`
-                          : 'Max Charter Rank'}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[#9e9180] hidden sm:inline">
+                          {nextOutpost
+                            ? `${nextOutpost.stampsRequired - save.outpostStamps} to ${nextOutpost.name}`
+                            : 'Max Charter Rank'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleRotateBoard}
+                          title="Cycle rotating tavern supply contract (Group A/B/C)"
+                          className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono font-semibold rounded bg-[#261f18] hover:bg-[#352a20] border border-[#5c4a38] text-[#fde68a] transition-colors"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>Rotate ({activeRotGroup})</span>
+                        </button>
+                      </div>
                     </div>
                     <div className="grid grid-cols-12 gap-1">
                       {Array.from({ length: 12 }).map((_, idx) => {
@@ -1690,8 +1745,10 @@ export function TownHub({
 
                   {outpostSubTab === 'errands' ? (
                     <div className="space-y-1.5">
-                      {OUTPOST_COMMISSIONS.map((comm) => {
-                        const done = (save.completedCommissions || []).includes(comm.id);
+                      {visibleCommissions.map((comm) => {
+                        const isRep = Boolean(comm.repeatable);
+                        const repCount = (save.commissionCompletions || {})[comm.id] || 0;
+                        const done = !isRep && (save.completedCommissions || []).includes(comm.id);
                         const { cur, ready } = getCommissionProgress(comm);
                         const selected = selectedCommission.id === comm.id;
                         return (
@@ -1711,8 +1768,17 @@ export function TownHub({
                             }`}
                           >
                             <div className="min-w-0">
-                              <div className="font-display text-sm font-bold text-[#faf4ea] truncate">
-                                {comm.title}
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-display text-sm font-bold text-[#faf4ea] truncate">
+                                  {comm.title}
+                                </span>
+                                {comm.category && (
+                                  <span className="hidden sm:inline shrink-0 text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#261f18] border border-[#4a3c2f] text-[#d9a441]">
+                                    {isRep && repCount > 0
+                                      ? `${comm.category} ×${repCount}`
+                                      : comm.category}
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[11px] text-[#b8aa97] truncate">
                                 {comm.clientName} · {comm.clientRole}
@@ -1730,12 +1796,20 @@ export function TownHub({
                               {done
                                 ? 'Stamped'
                                 : ready
-                                  ? 'Ready!'
+                                  ? isRep
+                                    ? 'Turn In!'
+                                    : 'Ready!'
                                   : `${Math.min(cur, comm.targetCount)}/${comm.targetCount}`}
                             </span>
                           </button>
                         );
                       })}
+                      {lockedCommissionsCount > 0 && (
+                        <div className="text-[11px] font-mono text-[#8c7e6d] px-2 pt-1">
+                          + {lockedCommissionsCount} higher-tier outpost request
+                          {lockedCommissionsCount === 1 ? '' : 's'} unlock as you clear more Ruins.
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="space-y-1.5">
