@@ -122,3 +122,8 @@ Automated headless Chrome screenshot capture was blocked in this environment bec
 | **`scavenger_brigand`** | Enemy (`brigand` + Boss `bossBrigand`) | `scavenger_brigand.blend` | `393.5 KB` | `2,156` (`12,000`) | `0.00000 m` | 19 bones · 5 clips (`Idle`/`Walk`/`Windup`/`Attack`/`Hurt`) · 2 sockets |
 | **`tollhouse_waystone_arch`** | Architecture | `tollhouse_waystone_arch.blend` | `165.0 KB` | `1,832` (`12,000`) | `0.00000 m` | 5 semantic meshes · 1 socket (`Socket_LanternLight`) |
 | **`mossbound_cypress_pine`** | Vegetation | `mossbound_cypress_pine.blend` | `70.6 KB` | `390` (`8,000`) | `0.00000 m` | 2 semantic meshes (gnarled bark + 5 needle tiers) |
+
+
+## Stabilization Pass Notes (Baseline `e0e1404`)
+- Verified `verifyVoxelFoundation.ts`, `verifyFoundryPipeline.ts`, and `verifyTollBellAndEnv.ts` (all green).
+- Full hardware profile and live browser capture status are tracked in [PERFORMANCE_BASELINE.md](PERFORMANCE_BASELINE.md).

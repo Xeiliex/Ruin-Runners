@@ -677,7 +677,17 @@ export interface WorldProp {
   wobbleTimer?: number;
   label?: string;
   loreId?: string;
+  /** Stable identifier linking a mechanism (e.g. Toll-Bell) to a specific entrance. */
+  doorId?: string;
+  /** Stable target door identifier unlocked by this mechanism prop. */
+  targetDoorId?: string;
   requiresKey?: boolean;
+  /** Entrance stays sealed by Brasswright resonance until its linked Toll-Bell is rung. */
+  requiresBell?: boolean;
+  /** Seal lifted (distinct from `opened` visual state and `discovered` progression credit). */
+  unlocked?: boolean;
+  /** Secret discovery credit awarded (guaranteed at most once per entrance). */
+  discovered?: boolean;
   roomKind?: 'alcove' | 'vault' | 'crypt';
   roomLabel?: string;
 }

@@ -1,4 +1,4 @@
-import type { WeatherKind } from '../types';
+import type { StageTheme, WeatherKind } from '../types';
 
 /**
  * Project Volumetric Pass III — Authoritative World-Owned Environmental State.
@@ -58,17 +58,52 @@ const CELL_SIZE_PX = 104; // 104 sim px = 2.0 Three.js meters
 
 export interface SerializedEnvironmentalState {
   version: 1;
+  weather?: WeatherKind;
   ambientMoisture: number;
   ambientSnow: number;
   cells: EnvCellState[];
+}
+
+/**
+ * Authoritative simulation default weather per biome theme.
+ * Owned by simulation (never queried back from the Three.js renderer).
+ */
+export function resolveDefaultWeatherForTheme(theme: StageTheme): WeatherKind {
+  switch (theme) {
+    case 'watchtower':
+      return 'snow';
+    case 'granary':
+    case 'abbey':
+      return 'mist';
+    case 'kiln':
+      return 'embers';
+    case 'caveApproach':
+      return 'rain';
+    default:
+      return 'breeze';
+  }
 }
 
 export class EnvironmentalState {
   private readonly cells = new Map<string, EnvCellState>();
   private readonly pendingImpacts: EnvImpactEvent[] = [];
   private nextEventId = 1;
+  private weather: WeatherKind = 'breeze';
   private ambientMoisture = 0.25;
   private ambientSnow = 0.0;
+
+  constructor(initialWeather: WeatherKind = 'breeze') {
+    this.weather = initialWeather;
+  }
+
+  /** Authoritative simulation weather (renderer consumes this; never the reverse). */
+  public getWeather(): WeatherKind {
+    return this.weather;
+  }
+
+  public setWeather(weather: WeatherKind) {
+    this.weather = weather;
+  }
 
   private key(cx: number, cz: number): string {
     return `${cx},${cz}`;
@@ -117,28 +152,41 @@ export class EnvironmentalState {
 
   /**
    * Advances persistent environmental simulation ONLY when called by an unpaused game tick
-   * (or turn step in turn-based mode).
+   * (or turn step in turn-based mode). Uses exponential integration with capped substeps so
+   * outcomes are frame-rate-independent (30/60/120 fps and large turn steps converge).
    */
-  public step(dt: number, weather: WeatherKind) {
+  public step(dt: number, weatherOverride?: WeatherKind) {
+    if (!(dt > 0)) return;
+    if (weatherOverride !== undefined) this.weather = weatherOverride;
+    const weather = this.weather;
     const targetMoisture = weather === 'rain' ? 0.92 : weather === 'snow' ? 0.55 : 0.2;
     const targetSnow = weather === 'snow' ? 0.85 : 0.0;
-    this.ambientMoisture += (targetMoisture - this.ambientMoisture) * Math.min(1, dt * 0.22);
-    this.ambientSnow += (targetSnow - this.ambientSnow) * Math.min(1, dt * 0.14);
+
+    let remaining = dt;
+    while (remaining > 1e-6) {
+      const h = Math.min(remaining, 0.05);
+      remaining -= h;
+      this.integrate(h, targetMoisture, targetSnow);
+    }
+  }
+
+  private integrate(h: number, targetMoisture: number, targetSnow: number) {
+    this.ambientMoisture += (targetMoisture - this.ambientMoisture) * (1 - Math.exp(-0.22 * h));
+    this.ambientSnow += (targetSnow - this.ambientSnow) * (1 - Math.exp(-0.14 * h));
+    const moistA = 1 - Math.exp(-0.18 * h);
+    const snowA = 1 - Math.exp(-0.12 * h);
 
     for (const [k, c] of this.cells.entries()) {
-      // Heat decays slowly back toward ambient
       if (c.temperature > 0.001) {
-        c.temperature = Math.max(0, c.temperature - dt * 0.085);
+        c.temperature = Math.max(0, c.temperature - h * 0.085);
       }
-      // Moisture equilibrates with weather unless heated
       const localTargetMoist = c.temperature > 0.3 ? 0 : this.ambientMoisture;
-      c.moisture += (localTargetMoist - c.moisture) * Math.min(1, dt * 0.18);
+      c.moisture += (localTargetMoist - c.moisture) * moistA;
 
-      // Snow melts around hot cells, accumulates in cold snow weather
       if (c.temperature > 0.25) {
-        c.snow = Math.max(0, c.snow - dt * 0.45);
+        c.snow = Math.max(0, c.snow - h * 0.45);
       } else {
-        c.snow += (this.ambientSnow - c.snow) * Math.min(1, dt * 0.12);
+        c.snow += (this.ambientSnow - c.snow) * snowA;
       }
 
       // Prune cells that returned fully to ambient baseline with no persistent scorch/damage
@@ -183,6 +231,7 @@ export class EnvironmentalState {
     }
     return {
       version: 1,
+      weather: this.weather,
       ambientMoisture: Math.round(this.ambientMoisture * 1000) / 1000,
       ambientSnow: Math.round(this.ambientSnow * 1000) / 1000,
       cells,
@@ -193,6 +242,7 @@ export class EnvironmentalState {
   public deserialize(data: SerializedEnvironmentalState | null | undefined) {
     this.reset();
     if (!data || data.version !== 1) return;
+    if (data.weather) this.weather = data.weather;
     this.ambientMoisture = Math.max(0, Math.min(1, data.ambientMoisture ?? 0.25));
     this.ambientSnow = Math.max(0, Math.min(1, data.ambientSnow ?? 0));
     for (const c of data.cells ?? []) {

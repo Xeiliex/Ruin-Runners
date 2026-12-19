@@ -335,12 +335,13 @@ export class CampEngine {
   }
 
   public setWeather(weather: WeatherKind) {
+    this.envState.setWeather(weather);
     this.renderer.setWeather(weather);
     this.emitPromptAndHud(true);
   }
 
   public getWeather(): WeatherKind {
-    return this.renderer.getWeather();
+    return this.envState.getWeather();
   }
 
   public setActiveHero(hero: HeroId) {
@@ -698,7 +699,7 @@ export class CampEngine {
       comboCount: this.practiceCombo,
       comboTimer: this.practiceComboTimer,
       lastMoveName: this.lastMoveName,
-      weather: this.renderer.getWeather(),
+      weather: this.envState.getWeather(),
     });
   }
 
@@ -1247,7 +1248,7 @@ export class CampEngine {
       envState: this.envState,
       heroEquipment: resolveEquipmentVisualFromSave(this.save, 'alina', stats.weaponAuraColor),
     };
-    this.envState.step(0.016, this.renderer.getWeather());
+    this.envState.step(0.016);
     this.renderer.renderFrame(state);
   }
 }

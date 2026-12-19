@@ -5718,8 +5718,12 @@ export class Hd2dSceneRenderer {
       }
     }
 
-    // 11b. Pass III: Consume Authoritative EnvironmentalState (weather moisture + impacts) & step destruction pool
+    // 11b. Pass III: Consume Authoritative EnvironmentalState (weather + moisture + impacts) & step destruction pool
     if (state.envState) {
+      const simWeather = state.envState.getWeather();
+      if (simWeather !== this.weather) {
+        this.setWeather(simWeather);
+      }
       const envMoisture = state.envState.getAmbientMoisture();
       this.volumetricBenchmarkRenderer?.setWeatherMoisture(envMoisture);
       this.voxelDestruction?.setWeatherMoisture(envMoisture);

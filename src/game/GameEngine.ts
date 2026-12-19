@@ -13,7 +13,19 @@ import {
   Hd2dSceneRenderer,
   type Hd2dBellShockwave,
 } from './Hd2dSceneRenderer';
-import { EnvironmentalState } from './rendering/EnvironmentalState';
+import {
+  EnvironmentalState,
+  resolveDefaultWeatherForTheme,
+} from './rendering/EnvironmentalState';
+import {
+  applyTollBellUnlock,
+  getSecretDoorPrompt,
+  getTollBellPrompt,
+  resolveSecretDoorInteraction,
+  TOLLHOUSE_CRYPT_DOOR_ID,
+  TOLLHOUSE_POSTERN_DOOR_ID,
+  TOLLHOUSE_VAULT_DOOR_ID,
+} from './TollBellProgression';
 import { resolveEquipmentVisualFromSave } from './rendering/character/ModularCharacter';
 import {
   COURTYARD_Z_MAX,
@@ -324,6 +336,8 @@ export class GameEngine {
       this.worldLength,
       this.platforms
     );
+    this.envState.setWeather(resolveDefaultWeatherForTheme(this.stage.theme));
+    this.renderer.setWeather(this.envState.getWeather());
     this.showBanner(`${stage.chapterLabel} · ${stage.name}`, 2.6);
     this.bindEvents();
     this.emitHud();
@@ -1013,7 +1027,10 @@ export class GameEngine {
       z: number;
       label?: string;
       loreId?: string;
+      doorId?: string;
+      targetDoorId?: string;
       requiresKey?: boolean;
+      requiresBell?: boolean;
       roomKind?: 'alcove' | 'vault' | 'crypt';
       roomLabel?: string;
     }> = [
@@ -1041,6 +1058,7 @@ export class GameEngine {
         y: 228,
         z: -64,
         label: 'Sealed Reliquary Vault',
+        doorId: TOLLHOUSE_VAULT_DOOR_ID,
         requiresKey: true,
         roomKind: 'vault',
         roomLabel: 'Sealed Reliquary Vault',
@@ -1058,6 +1076,7 @@ export class GameEngine {
     }
 
     // Secret Room 1: Hidden Brasswright Alcove nestled naturally into the rear stone wall at ground level!
+    // In Mossbound Tollhouse, sealed by Brasswright resonance until its linked Toll-Bell is rung.
     if (secretRoomCount >= 2) {
       propSpecs.push({
         kind: 'secretDoor',
@@ -1065,7 +1084,9 @@ export class GameEngine {
         y: GROUND_Y,
         z: -128,
         label: 'Concealed Postern Alcove',
+        doorId: TOLLHOUSE_POSTERN_DOOR_ID,
         requiresKey: false,
+        requiresBell: this.stage.theme === 'tollhouse',
         roomKind: 'alcove',
         roomLabel: 'Hidden Brasswright Alcove',
       });
@@ -1079,6 +1100,7 @@ export class GameEngine {
         y: 342,
         z: -64,
         label: 'Deep Under-Crypt Passage',
+        doorId: TOLLHOUSE_CRYPT_DOOR_ID,
         requiresKey: false,
         roomKind: 'crypt',
         roomLabel: 'Deep Under-Crypt',
@@ -1104,7 +1126,8 @@ export class GameEngine {
         x: Math.round(len * 0.425),
         y: GROUND_Y,
         z: -86,
-        label: 'Mossbound Toll-Bell [Strike / E]',
+        label: 'Mossbound Toll-Bell',
+        targetDoorId: TOLLHOUSE_POSTERN_DOOR_ID,
       });
     }
 
@@ -1130,7 +1153,12 @@ export class GameEngine {
         hitFlash: 0,
         label: p.label,
         loreId: p.loreId,
+        doorId: p.doorId,
+        targetDoorId: p.targetDoorId,
         requiresKey: p.requiresKey,
+        requiresBell: p.requiresBell,
+        unlocked: p.kind === 'secretDoor' ? !p.requiresKey && !p.requiresBell : undefined,
+        discovered: p.kind === 'secretDoor' ? false : undefined,
         roomKind: p.roomKind,
         roomLabel: p.roomLabel,
       });
@@ -2104,7 +2132,7 @@ export class GameEngine {
     this.updateAdaptiveMusic();
     this.updateShake(dt);
     // Pass III: Step authoritative world-owned environmental state ONLY while unpaused!
-    this.envState.step(dt, this.renderer.getWeather());
+    this.envState.step(dt);
 
     // Training Grounds: keep sparring partners alive, MP/Ult charged, and Hero healthy!
     if (this.stage.isTraining) {
@@ -4060,17 +4088,14 @@ export class GameEngine {
         return true;
       }
       if (prop.kind === 'secretDoor') {
-        const needsKey = prop.requiresKey !== false;
-        if (!prop.opened && needsKey && this.keysHeld <= 0) {
+        const result = resolveSecretDoorInteraction(prop, this.keysHeld);
+        if (result.action === 'blocked_bell' || result.action === 'blocked_key') {
           sound.playShieldClang();
-          this.showToast('Sealed Vault Locked! Climb the Sky-Balconies for the Brass Vault Key.', 2.6);
+          if (result.feedbackToast) this.showToast(result.feedbackToast, 2.8);
           return true;
         }
-        if (!prop.opened) {
-          if (needsKey) this.keysHeld -= 1;
-          this.secretsFound += 1;
-          prop.opened = true;
-        }
+        if (result.consumeKey) this.keysHeld -= 1;
+        if (result.awardDiscovery) this.secretsFound += 1;
         this.enterSecretRoom(prop);
         return true;
       }
@@ -4136,6 +4161,7 @@ export class GameEngine {
       ? { ...this.stage, name: roomInfo.name, theme: roomInfo.theme }
       : this.stage;
     this.renderer = new Hd2dSceneRenderer(this.mountEl, roomStage, this.worldLength, this.platforms);
+    this.renderer.setWeather(this.envState.getWeather());
     this.showBanner(roomInfo ? roomInfo.name.toUpperCase() : this.stage.name.toUpperCase(), 2.2);
   }
 
@@ -4240,7 +4266,13 @@ export class GameEngine {
         loot: [],
         props: roomProps,
         position: { x: 245, y: GROUND_Y, z: 0, grounded: true },
-        envSnapshot: { version: 1 as const, ambientMoisture: 0.25, ambientSnow: 0, cells: [] },
+        envSnapshot: {
+          version: 1 as const,
+          weather: resolveDefaultWeatherForTheme(roomTheme),
+          ambientMoisture: 0.25,
+          ambientSnow: 0,
+          cells: [],
+        },
       };
       this.secretRooms.set(doorProp.id, savedRoom);
     }
@@ -4664,24 +4696,13 @@ export class GameEngine {
       }
     }
 
-    // Exploration payoff: resonantly unseal the Concealed Postern Cave Alcove nearby!
-    let unsealedCave = false;
-    if (!prop.opened) {
-      prop.opened = true;
-      for (const other of this.props) {
-        if (other.kind === 'secretDoor' && !other.requiresKey && !other.opened) {
-          other.opened = true;
-          unsealedCave = true;
-          this.spawnParticles(other.x, other.y - 42, '#fbbf24', 24, 'spark', other.z ?? -128);
-          break;
-        }
-      }
-    }
-
-    if (unsealedCave) {
+    // Exploration payoff: unlock ONLY the linked Concealed Postern Cave (never marks discovered=true!)
+    const { linkedDoor, newlyUnlocked } = applyTollBellUnlock(prop, this.props);
+    if (newlyUnlocked && linkedDoor) {
+      this.spawnParticles(linkedDoor.x, linkedDoor.y - 42, '#fbbf24', 24, 'spark', linkedDoor.z ?? -128);
       this.zoneBanner = 'THE MOSSBOUND BELL TOLLS — POSTERN CAVE UNSEALED!';
       this.zoneBannerTimer = 3.6;
-      this.recentToast = 'Resonant Toll opened the Hidden Postern Cave nearby!';
+      this.recentToast = 'Resonant Toll unsealed the Hidden Postern Cave! Enter with [F / A].';
       this.recentToastTimer = 3.4;
     } else if (staggeredCount > 0) {
       this.recentToast = `Toll-Bell Resonance staggered ${staggeredCount} foe${staggeredCount > 1 ? 's' : ''}!`;
@@ -5587,16 +5608,10 @@ export class GameEngine {
         this.openProp(prop);
       } else if (prop.kind === 'loreTablet') {
         this.interactPrompt = `Press [F / A] to Read Inscription · ${prop.label ?? 'Ancient Brasswright Stele'}`;
+      } else if (prop.kind === 'tollBell') {
+        this.interactPrompt = getTollBellPrompt(prop, this.props);
       } else if (prop.kind === 'secretDoor') {
-        const needsKey = prop.requiresKey !== false;
-        const doorName = prop.roomLabel ?? 'Secret Vault';
-        this.interactPrompt = prop.opened
-          ? `Press [F / A] to Enter ${doorName}`
-          : !needsKey
-            ? `Press [F / A] to Enter ${doorName} (Secret Chamber!)`
-            : this.keysHeld > 0
-              ? `Press [F / A] to Unlock ${doorName}! (Consumes 1 Brass Key)`
-              : `Locked ${doorName} — Find the Brass Vault Key on the Sky-Balconies!`;
+        this.interactPrompt = getSecretDoorPrompt(prop, this.keysHeld);
       } else if (!prop.opened && prop.kind === 'bellCache') {
         this.interactPrompt = 'Attack or Press [F] to Crack Lead-Lined Artificial Bell Coffer';
       } else if (!prop.opened && prop.kind === 'chest') {

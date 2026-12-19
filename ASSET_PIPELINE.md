@@ -40,3 +40,15 @@ export interface VoxelAssetMetadata {
 ## 5. Provenance & Licensing
 - All 8 current Mossbound Tollhouse voxel assets are **Project Original** procedural assets authored in `src/game/rendering/voxel/VoxelAssets.ts` with zero third-party license risk.
 - Any future external `.vox` or `.glb` assets added to `public/assets/voxel/` must record author, source URL, and license (`CC0`, `CC-BY`, or custom) in `VoxelAssetMetadata.license` and a companion `ASSET_CREDITS.md` manifest.
+
+
+## Repository Asset Audit (Stabilization Pass)
+- **Active Runtime Foundry Exports (`public/assets/foundry/`, `1.1 MB` total):**
+  - `characters/alina_hero.glb` + `.meta.json` (`417.8 KB`, 30 bones, 3 clips, 7 sockets)
+  - `creatures/scavenger_brigand.glb` + `.meta.json` (`393.5 KB`, 19 bones, 5 clips, 2 sockets)
+  - `architecture/tollhouse_waystone_arch.glb` + `.meta.json` (`165.0 KB`, 5 semantic meshes, 1 socket)
+  - `vegetation/mossbound_cypress_pine.glb` + `.meta.json` (`70.6 KB`, 2 semantic meshes)
+  - `foundry_manifest.json`
+- **Retained Development / Fallback Files (`src/assets/chars/Alina-ulre7q7m/`, `3.4 MB` total — NOT deleted):**
+  - `AlinaRig.glb` is referenced as `fallbackUrl` in `FoundryAssetRegistry.ts`.
+  - `Alina.blend`, `Alina.glb`, `AlinaCombat.glb`, `AlinaCombatV2.glb`, `Front.png`, `Back.png`, and `report.json` are intermediate development artifacts retained for reversibility.
