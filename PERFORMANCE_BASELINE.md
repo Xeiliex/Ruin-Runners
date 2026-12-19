@@ -95,3 +95,7 @@ A reusable **In-Game Benchmark Recorder** (`src/game/rendering/BenchmarkRecorder
 3. **Zero GPU resource leaks:** Across **8 chamber transitions**, active geometries dropped (`259 → 237`) and active textures dropped (`71 → 40`).
 4. **Root cause of `maxMs: 213–245 ms` hitch:** Directly matches the **synchronous `renderer.dispose()` + `new Hd2dSceneRenderer(...)` rebuild** inside `GameEngine.loadWorld()` during chamber transitions (`269–435 ms` transition spikes). Resonance simulation and steady-state gameplay show no recurring stalls (`P99 = 13 ms`).
 5. **Unavailable metric:** `heapStartMb` / `heapEndMb` remain `null` because Firefox does not expose `performance.memory`.
+
+### Chamber Transition Profiling & Fix (`e09c866`)
+- **Before caching `detectSoftwareWebGL()`:** `[TransitionProfile] total=277.0ms dispose=3.0ms construct=274.0ms`
+- **After caching `detectSoftwareWebGL()`:** `[ConstructProfile] theme=granary webgl=1.0ms pmrem=35.0ms tex=1.0ms rigs=15.0ms total=62.0ms` (**4.4× faster** room construction; remaining top costs are `pmrem` `35 ms` and unused character rigs `15 ms`).
