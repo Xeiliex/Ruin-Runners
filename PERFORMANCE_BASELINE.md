@@ -48,3 +48,17 @@ Automated browser driving could not attach to Chrome (`DevToolsActivePort` not e
 2. Enter **Mossbound Tollhouse** — the built-in telemetry bar displays live **FPS, median ms, p95 ms, draw calls, triangles, geometries, textures, voxel count, debris cap, and path bend**.
 3. Open DevTools Console and query `window.__VOLUMETRIC_DEBUG__.getTelemetry()` to snapshot JSON metrics across each scenario.
 4. For automated capture via Chrome DevTools, enable `chrome://inspect/#remote-debugging` and re-run the browser benchmark pass.
+
+
+## 4. Built-In In-Game Benchmark Recorder (Phase A Added)
+A reusable **In-Game Benchmark Recorder** (`src/game/rendering/BenchmarkRecorder.ts`) is now integrated directly into the **Mossbound Tollhouse** HUD telemetry bar (no Chrome remote debugging required):
+1. Open `http://localhost:3000/` and enter **Mossbound Tollhouse**.
+2. Pick any of the 10 scenarios from the top-right dropdown (`Outdoor idle`, `Continuous traversal`, `Dense vegetation`, `Active combat`, `Multiple enemies`, `Environmental destruction`, `Toll-Bell activation`, `Hidden chamber`, `Chamber transitions`, `Extended gameplay`).
+3. Click **`REC`** to start recording, play the scenario, and click **`STOP (N)`** to save it.
+4. Click **`JSON`** or **`CSV`** to download the full report (avg FPS, median FPS, 1% low FPS, median/P95/P99/max ms, draw calls, triangles, geometry/texture counts, JS heap delta, initial load ms, chamber transition ms, WebGL renderer/vendor, resolution & DPR).
+5. The same API is also exposed on `window.__VOLUMETRIC_DEBUG__.benchmark` (`start`, `stop`, `clear`, `getReport`, `exportJson`, `exportCsv`).
+
+### Phase B Gate Status
+- **Volume V — Resonance** implementation is **paused cleanly** pending either:
+  1. Your exported JSON/CSV live benchmark capture + brief audiovisual check, OR
+  2. Explicit authorization to proceed into Volume V Phase I (*The Material World*).

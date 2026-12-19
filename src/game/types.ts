@@ -437,6 +437,10 @@ export interface HudSnapshot {
     envActiveCells?: number;
     envScorchedCells?: number;
     sparkBursts?: number;
+    benchRecording?: boolean;
+    benchScenario?: string;
+    benchSamples?: number;
+    benchSavedCount?: number;
   } | null;
   training?: {
     drills: Array<{ id: string; title: string; kbHint: string; gpHint: string; done: boolean }>;

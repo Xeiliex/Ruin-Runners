@@ -46,3 +46,9 @@
 **READY WITH DOCUMENTED MINOR LIMITATIONS**
 
 All code-level correctness defects identified during review (Toll-Bell unlock/discovery separation, unrelated door protection, simulation-owned frame-rate-independent weather) are resolved and backed by automated regression suites, TypeScript checks, voxel/Foundry verification, and a clean production build. The sole remaining acceptance gap is **live hardware-accelerated browser gameplay FPS / screenshot / 90–180s video capture**, which is blocked in this headless sandbox environment and documented with exact capture steps in `PERFORMANCE_BASELINE.md` and `KNOWN_ISSUES.md`.
+
+
+## Phase A Update — Reusable Benchmark Recorder & Volume V Gate
+- Added `src/game/rendering/BenchmarkRecorder.ts` wired across `GameEngine`, `Hd2dSceneRenderer` (persisting across chamber transitions), `App.tsx`, and `CombatHud.tsx` (`REC` / `STOP` / `JSON` / `CSV` + all 10 named scenarios).
+- **Unit & Integration Check:** `BenchmarkRecorder` verified via `npx tsx` (`avgFps=60.1`, `low1Fps=45.5`, `p95=16.5`, CSV export valid). `npm run lint` (`0` errors), `verifyTollBellAndEnv.ts` (all green), and `vite build` (`319 ms`, `0` errors) all pass.
+- **Volume V Gate Decision:** Per Phase B criteria (*"If these conditions remain blocked, deliver the runtime findings and stop before Volume V implementation"*), **Volume V Phase I is held ready and has NOT been started** until the live browser benchmark JSON/CSV and audiovisual check are reviewed (or explicitly waived).

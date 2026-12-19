@@ -521,6 +521,13 @@ export default function App() {
             onToggleInspectCamera={() => engineRef.current?.toggleInspectCamera()}
             onUpdateInspectStudio={(patch) => engineRef.current?.updateInspectStudio(patch)}
             onToggleGroundingDebug={() => engineRef.current?.toggleGroundingDebug()}
+            onToggleBenchmarkRecord={(scenario) => {
+              const eng = engineRef.current;
+              if (!eng) return;
+              if (hud.volumetricBenchmark?.benchRecording) eng.stopBenchmark();
+              else eng.startBenchmark(scenario);
+            }}
+            onExportBenchmark={(fmt) => engineRef.current?.exportBenchmark(fmt)}
             onAction={handleHudAction}
           />
         )}

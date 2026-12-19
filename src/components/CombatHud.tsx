@@ -7,6 +7,7 @@ import {
   HERO_PROFILES,
 } from '../game/data';
 import type { HeroId, HudSnapshot } from '../game/types';
+import { BENCHMARK_SCENARIOS } from '../game/rendering/BenchmarkRecorder';
 import { ArtificialBellSprite } from './HeroPixelSprite';
 import { HeroPortrait } from './HeroPortrait';
 
@@ -42,6 +43,8 @@ interface CombatHudProps {
     slowCombat?: boolean; previewAnim?: 'live' | 'idle' | 'run' | 'attack' | 'heavy1' | 'heavy2' | 'heavyFinisher' | 'dodge';
   }) => void;
   onToggleGroundingDebug?: () => void;
+  onToggleBenchmarkRecord?: (scenario: string) => void;
+  onExportBenchmark?: (format: 'json' | 'csv') => void;
   onAction: (
     action:
       | 'attack'
@@ -74,6 +77,8 @@ export function CombatHud({
   onToggleInspectCamera,
   onUpdateInspectStudio,
   onToggleGroundingDebug,
+  onToggleBenchmarkRecord,
+  onExportBenchmark,
   onAction,
 }: CombatHudProps) {
   const activeHero = hud.activeHero;
@@ -403,6 +408,63 @@ export function CombatHud({
                   {hud.volumetricBenchmark.pathBendDeg}°
                 </span>
               )}
+            {onToggleBenchmarkRecord && (
+              <div className="flex items-center gap-1 pl-1 border-l border-[#45382c]">
+                <select
+                  aria-label="Benchmark scenario"
+                  defaultValue={hud.volumetricBenchmark.benchScenario ?? BENCHMARK_SCENARIOS[0]}
+                  onChange={(e) => {
+                    if (hud.volumetricBenchmark?.benchRecording) {
+                      onToggleBenchmarkRecord(e.target.value);
+                    }
+                    e.currentTarget.dataset.scenario = e.target.value;
+                  }}
+                  data-scenario={hud.volumetricBenchmark.benchScenario ?? BENCHMARK_SCENARIOS[0]}
+                  className="bg-[#1c1713] border border-[#4a3c2f] rounded px-1 py-0.5 text-[9px] text-[#e5d5bc]"
+                  id="rr-bench-scenario"
+                >
+                  {BENCHMARK_SCENARIOS.map((sc) => (
+                    <option key={sc} value={sc}>
+                      {sc}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = document.getElementById('rr-bench-scenario') as HTMLSelectElement | null;
+                    onToggleBenchmarkRecord(el?.value ?? BENCHMARK_SCENARIOS[0]);
+                  }}
+                  className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
+                    hud.volumetricBenchmark.benchRecording
+                      ? 'bg-[#ef4444] text-white hover:bg-[#f87171]'
+                      : 'bg-[#241e18] text-[#fca5a5] border border-[#5c3030] hover:border-[#ef4444]'
+                  }`}
+                >
+                  {hud.volumetricBenchmark.benchRecording
+                    ? `STOP (${hud.volumetricBenchmark.benchSamples ?? 0})`
+                    : 'REC'}
+                </button>
+                {onExportBenchmark && (hud.volumetricBenchmark.benchSavedCount ?? 0) > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onExportBenchmark('json')}
+                      className="px-1.5 py-0.5 rounded bg-[#1e293b] text-[#7dd3fc] border border-[#334155] hover:border-[#7dd3fc]"
+                    >
+                      JSON ({hud.volumetricBenchmark.benchSavedCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onExportBenchmark('csv')}
+                      className="px-1.5 py-0.5 rounded bg-[#1e293b] text-[#a7f3d0] border border-[#334155] hover:border-[#a7f3d0]"
+                    >
+                      CSV
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

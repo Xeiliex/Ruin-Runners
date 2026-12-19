@@ -18,6 +18,10 @@ import {
   resolveDefaultWeatherForTheme,
 } from './rendering/EnvironmentalState';
 import {
+  BenchmarkRecorder,
+  triggerTextDownload,
+} from './rendering/BenchmarkRecorder';
+import {
   applyTollBellUnlock,
   getSecretDoorPrompt,
   getTollBellPrompt,
@@ -103,6 +107,7 @@ export class GameEngine {
   private mountEl: HTMLElement;
   private renderer: Hd2dSceneRenderer;
   private envState = new EnvironmentalState();
+  private benchmarkRecorder = new BenchmarkRecorder();
   private physics = new PhysicsWorld();
   private stage: StageConfig;
   private worldLength: number;
@@ -330,6 +335,7 @@ export class GameEngine {
     this.cameraX = 0;
 
     this.buildStageLayout();
+    const initT0 = performance.now();
     this.renderer = new Hd2dSceneRenderer(
       this.mountEl,
       this.stage,
@@ -338,6 +344,8 @@ export class GameEngine {
     );
     this.envState.setWeather(resolveDefaultWeatherForTheme(this.stage.theme));
     this.renderer.setWeather(this.envState.getWeather());
+    this.renderer.attachBenchmarkRecorder(this.benchmarkRecorder);
+    this.benchmarkRecorder.recordInitialLoadMs(performance.now() - initT0);
     this.showBanner(`${stage.chapterLabel} · ${stage.name}`, 2.6);
     this.bindEvents();
     this.emitHud();
@@ -4156,12 +4164,15 @@ export class GameEngine {
     this.interactPrompt = null;
     this.currentRoomName = roomInfo ? roomInfo.name : null;
     this.cameraX = Math.max(0, Math.min(this.worldLength - CAMERA_VIEW_W, this.player.x - CAMERA_VIEW_W * 0.45));
+    const transT0 = performance.now();
     this.renderer.dispose();
     const roomStage: StageConfig = roomInfo
       ? { ...this.stage, name: roomInfo.name, theme: roomInfo.theme }
       : this.stage;
     this.renderer = new Hd2dSceneRenderer(this.mountEl, roomStage, this.worldLength, this.platforms);
     this.renderer.setWeather(this.envState.getWeather());
+    this.renderer.attachBenchmarkRecorder(this.benchmarkRecorder);
+    this.benchmarkRecorder.recordChamberTransitionMs(performance.now() - transT0);
     this.showBanner(roomInfo ? roomInfo.name.toUpperCase() : this.stage.name.toUpperCase(), 2.2);
   }
 
@@ -5899,6 +5910,40 @@ export class GameEngine {
     this.recentToastTimer = 2.4;
     this.emitHud();
     return next;
+  }
+
+  public startBenchmark(scenario?: string) {
+    this.renderer.startBenchmarkRecording(scenario);
+    this.emitHud();
+  }
+
+  public stopBenchmark() {
+    const res = this.benchmarkRecorder.stop();
+    if (res) {
+      this.recentToast = `Saved "${res.scenario}": ${res.avgFps} avg FPS · 1% low ${res.low1Fps} · med ${res.medianMs}ms`;
+      this.recentToastTimer = 3.2;
+    }
+    this.emitHud();
+  }
+
+  public exportBenchmark(format: 'json' | 'csv') {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    if (format === 'json') {
+      triggerTextDownload(
+        `ruin-runners-benchmark-${stamp}.json`,
+        this.benchmarkRecorder.exportJson(),
+        'application/json'
+      );
+    } else {
+      triggerTextDownload(
+        `ruin-runners-benchmark-${stamp}.csv`,
+        this.benchmarkRecorder.exportCsv(),
+        'text/csv'
+      );
+    }
+    this.recentToast = `Exported ${this.benchmarkRecorder.getResults().length} scenario(s) as ${format.toUpperCase()}`;
+    this.recentToastTimer = 2.4;
+    this.emitHud();
   }
 
   public toggleInspectCamera(): boolean {

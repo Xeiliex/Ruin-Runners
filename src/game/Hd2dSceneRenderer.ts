@@ -59,9 +59,10 @@ import type {
 } from './rendering/character/ModularCharacter';
 import type { EnvironmentalState } from './rendering/EnvironmentalState';
 import {
-  persistVolumetricEnabled,
   resolveInitialVolumetricEnabled,
+  persistVolumetricEnabled,
 } from './rendering/RenderQuality';
+import type { BenchmarkRecorder } from './rendering/BenchmarkRecorder';
 import {
   drawHd2dAimReticle,
   drawPixelFloatingNumber,
@@ -675,6 +676,7 @@ export class Hd2dSceneRenderer {
   private lastFramePerfMs = 0;
   private lastRenderCalls = 0;
   private lastRenderTriangles = 0;
+  private benchmarkRecorder: BenchmarkRecorder | null = null;
 
   // Ambient 3D floating dust / leaves / snow / mist / embers + Slanted Rain Streaks & Splash Ripples
   private ambientPoints: THREE.Points;
@@ -5786,6 +5788,20 @@ export class Hd2dSceneRenderer {
     this.lastRenderCalls = this.renderer.info.render.calls;
     this.lastRenderTriangles = this.renderer.info.render.triangles;
 
+    if (this.benchmarkRecorder && this.benchmarkRecorder.isRecording() && this.lastFramePerfMs > 0) {
+      const sampleMs = this.perfFrameSamples.length > 0 ? this.perfFrameSamples[this.perfFrameSamples.length - 1] : 0;
+      const perfMem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+      const heapUsedMb = perfMem ? perfMem.usedJSHeapSize / (1024 * 1024) : null;
+      this.benchmarkRecorder.sample({
+        frameMs: sampleMs,
+        drawCalls: this.lastRenderCalls,
+        triangles: this.lastRenderTriangles,
+        geometries: this.renderer.info.memory.geometries,
+        textures: this.renderer.info.memory.textures,
+        heapUsedMb,
+      });
+    }
+
     // 13. Render Crisp Unblurred 2D Overlay (Aiming Reticle, Slash Arcs, Enemy HP, Loot Labels, Damage Numbers)
     this.render2dOverlay(state);
   }
@@ -5981,6 +5997,14 @@ export class Hd2dSceneRenderer {
         cycleAlinaMode: () => this.cycleAlinaComparisonMode(),
         setAlinaMode: (m: CharacterRenderMode) => this.setAlinaComparisonMode(m),
         toggleInspectCamera: () => this.toggleInspectCamera(),
+        benchmark: {
+          start: (scenario?: string) => this.startBenchmarkRecording(scenario),
+          stop: () => this.benchmarkRecorder?.stop() ?? null,
+          clear: () => this.benchmarkRecorder?.clear(),
+          getReport: () => this.benchmarkRecorder?.buildReport() ?? null,
+          exportJson: () => this.benchmarkRecorder?.exportJson() ?? '{}',
+          exportCsv: () => this.benchmarkRecorder?.exportCsv() ?? '',
+        },
         updateInspectStudio: (patch: {
           active?: boolean;
           distance?: number;
@@ -6210,6 +6234,37 @@ export class Hd2dSceneRenderer {
     }
   }
 
+  public attachBenchmarkRecorder(recorder: BenchmarkRecorder) {
+    this.benchmarkRecorder = recorder;
+    try {
+      const gl = this.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const webglRenderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : 'WebGL';
+      const webglVendor = dbg ? String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || '') : '';
+      const nav = typeof navigator !== 'undefined' ? (navigator as unknown as { hardwareConcurrency?: number; deviceMemory?: number; userAgent?: string; platform?: string }) : {};
+      recorder.setEnvironment({
+        userAgent: nav.userAgent ?? 'unknown',
+        platform: nav.platform ?? 'unknown',
+        hardwareConcurrency: nav.hardwareConcurrency ?? null,
+        deviceMemoryGb: nav.deviceMemory ?? null,
+        webglRenderer,
+        webglVendor,
+        resolution: `${this.viewW}x${this.viewH}`,
+        devicePixelRatio: this.renderer.getPixelRatio(),
+        volumetricEnabled: this.volumetricBenchmarkEnabled,
+        alinaMode: this.alinaMode,
+      });
+    } catch {
+      // Ignore WebGL debug extension restriction
+    }
+  }
+
+  public startBenchmarkRecording(scenario?: string) {
+    if (!this.benchmarkRecorder) return;
+    this.attachBenchmarkRecorder(this.benchmarkRecorder);
+    this.benchmarkRecorder.start(scenario);
+  }
+
   public isVolumetricBenchmarkAvailable(): boolean {
     return this.volumetricBenchmarkAvailable;
   }
@@ -6293,6 +6348,10 @@ export class Hd2dSceneRenderer {
       envActiveCells: this.lastEnvStats.activeCells,
       envScorchedCells: this.lastEnvStats.scorchedCells,
       sparkBursts: dStats?.sparkBurstCount ?? 0,
+      benchRecording: this.benchmarkRecorder?.isRecording() ?? false,
+      benchScenario: this.benchmarkRecorder?.getActiveScenario() ?? 'Outdoor idle',
+      benchSamples: this.benchmarkRecorder?.getSampleCount() ?? 0,
+      benchSavedCount: this.benchmarkRecorder?.getResults().length ?? 0,
     };
   }
 
