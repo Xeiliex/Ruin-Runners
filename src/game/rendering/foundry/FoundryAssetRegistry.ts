@@ -113,9 +113,9 @@ export const BUILTIN_FOUNDRY_ASSETS: Record<string, FoundryAssetDescriptor> = {
   alina_hero: {
     assetId: 'alina_hero',
     category: 'characters',
-    url: '/assets/foundry/characters/alina_hero.glb',
+    url: '/src/assets/chars/Alina-ulre7q7m/AlinaCombatV2.glb',
     metaUrl: '/assets/foundry/characters/alina_hero.meta.json',
-    fallbackUrl: '/src/assets/chars/Alina-ulre7q7m/AlinaRig.glb',
+    fallbackUrl: '/assets/foundry/characters/alina_hero.glb',
   },
   scavenger_brigand: {
     assetId: 'scavenger_brigand',

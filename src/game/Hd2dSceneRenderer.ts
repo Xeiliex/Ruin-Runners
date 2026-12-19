@@ -1208,6 +1208,7 @@ export class Hd2dSceneRenderer {
     // 11. Post-Processing: UnrealBloomPass + Tilt-Shift Miniature DOF + OutputPass (GPU only)
     this.handleResize();
     if (!this.isSoftwareGl) {
+      this.renderer.info.autoReset = false;
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
 
@@ -5780,6 +5781,7 @@ export class Hd2dSceneRenderer {
     }
     this.lastFramePerfMs = nowPerf;
 
+    this.renderer.info.reset();
     if (this.composer && !this.isSoftwareGl) {
       this.composer.render();
     } else {

@@ -1,9 +1,8 @@
 import * as THREE from 'three';
-import { CharacterAnimator, type ArticulatedJoints } from './CharacterAnimator';
-import {
-  CHARACTER_MOVEMENT_PROFILES,
-  type CharacterEquipmentVisual,
-  type CharacterSurfaceState,
+import type { AnimationStepEvents } from './CharacterAnimator';
+import type {
+  CharacterEquipmentVisual,
+  CharacterSurfaceState,
 } from './ModularCharacter';
 import type { AlinaHybridRig } from './AlinaHybridCharacter';
 import {
@@ -14,17 +13,19 @@ import {
 import type { PlayerEntity } from '../../types';
 
 /**
- * Project Foundry — Phase 5 Character Benchmark: Alina (Mode E).
+ * Project Foundry — Mode E: Alina Combat Rig (`AlinaCombatV2.glb` — 30 bones, 10 authored clips).
  *
- * Preserves the user's 30-bone FoundryAlina rig, dual-layer AnimationMixer +
- * spring-damped braid/cape secondary motion, while upgrading loading & ownership
- * through the shared cached `FoundryAssetRegistry`:
- * - Loads validated `/assets/foundry/characters/alina_hero.glb` (with automatic fallback
- *   to `/src/assets/chars/Alina-ulre7q7m/AlinaRig.glb`!)
- * - Preserves UV-textured PBR fabric detail + vertex color shading from Blender
- * - Exposes named equipment sockets (`SwordGrip`, `Socket_OffHand`, `Socket_BackMount`,
- *   `Socket_Cloak`, `Socket_Headgear`, `Socket_LeftPauldron`, `Socket_RightPauldron`)
- * - Clean reference-counted disposal on stage transitions
+ * Root-Cause Fix (Twisted Limbs / Broken Pose):
+ * Previously, `FoundryAlina` ran `AnimationMixer` AND then overwrote 13 bones every frame using
+ * `CharacterAnimator` procedural rotations transformed by `bindWorldQuat^-1 * delta * bindWorldQuat`,
+ * which conflicted with parent bone animations and caused twisted arms/legs/torso.
+ *
+ * Now, the authored Blender `AnimationMixer` drives all 30 bones directly with clean crossfades
+ * across all 10 combat & locomotion clips:
+ *   Idle, Run, BellStep, Light1, Light2, Light3, EmberPommelRend, CinderCyclone,
+ *   SunburstExecution, Slash.
+ * Procedural code only handles smooth root facing yaw, equipment socket alignment (`SwordGrip`),
+ * cosmetic moisture/soot weathering, and footstep/landing events.
  */
 export class FoundryAlina {
   readonly root = new THREE.Group();
@@ -34,16 +35,16 @@ export class FoundryAlina {
 
   private disposed = false;
   private instance: FoundryAssetInstance | null = null;
-  private joints!: ArticulatedJoints;
-  private animator = new CharacterAnimator(CHARACTER_MOVEMENT_PROFILES.alina, {
-    hipOffsetY: 0,
-    thighLength: 0.265,
-    shinToSoleLength: 0.395,
-  });
   private clothMat: THREE.MeshStandardMaterial | null = null;
-  private ownsClothMat = false;
   private sword?: THREE.Object3D;
   private grip = new THREE.Group();
+  private mixer: THREE.AnimationMixer | null = null;
+  private actions = new Map<string, THREE.AnimationAction>();
+  private activeClip = '';
+  private currentFacingYaw = Math.PI * 0.5;
+  private wasGrounded = true;
+  private runPhase = 0;
+  private lastStrideSign = 0;
   private stats = { triangleCount: 0, meshCount: 0, lastAnimUpdateMs: 0 };
 
   constructor(private hybrid: AlinaHybridRig, private shadows: boolean) {
@@ -69,190 +70,125 @@ export class FoundryAlina {
       .catch((error) => console.error('Foundry rig unavailable. Using fallback.', error));
   }
 
-  private bones = new Map<string, THREE.Bone>();
-  private rest = new Map<string, THREE.Quaternion>();
-  private axes = new Map<string, THREE.Quaternion>();
-  private mixer!: THREE.AnimationMixer;
-  private idle!: THREE.AnimationAction;
-  private run!: THREE.AnimationAction;
-  private slash!: THREE.AnimationAction;
-  private speed = 0;
-  private swing = 0;
-  private lag = new Float32Array(7);
-  private velocity = new Float32Array(7);
-  private rotation = new THREE.Quaternion();
-  private offset = new THREE.Quaternion();
-  private angles = new THREE.Euler();
-
   private bind(scene: THREE.Object3D, clips: THREE.AnimationClip[]) {
     scene.updateMatrixWorld(true);
+    let swordGripBone: THREE.Bone | null = null;
+    let boneCount = 0;
+
     scene.traverse((o) => {
       if (o instanceof THREE.Bone) {
-        this.bones.set(o.name, o);
-        this.rest.set(o.name, o.quaternion.clone());
-        this.axes.set(o.name, o.getWorldQuaternion(new THREE.Quaternion()));
+        boneCount++;
+        if (o.name === 'SwordGrip') {
+          swordGripBone = o;
+        }
       }
       if (o.name === 'SwordGrip' || o.name.startsWith('Socket_')) {
         this.sockets.set(o.name, o);
       }
       if (o instanceof THREE.SkinnedMesh) {
-        // Clone the exported PBR material per instance so moisture/soot weathering is isolated
-        // while keeping the Blender-baked UV fabric grain texture + vertex colors intact!
-        const srcMat = Array.isArray(o.material) ? o.material[0] : o.material;
-        if (srcMat instanceof THREE.MeshStandardMaterial) {
-          this.clothMat = srcMat.clone();
-          this.clothMat.vertexColors = true;
-          this.clothMat.roughness = 0.84;
-          this.ownsClothMat = true;
-        } else {
-          this.clothMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
-          this.ownsClothMat = true;
-        }
+        // Use clean vertex colors matching canonical Blender shading without double-multiplying maps.
+        this.clothMat = new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.84,
+          metalness: 0.04,
+          side: THREE.DoubleSide,
+        });
         o.material = this.clothMat;
         o.castShadow = this.shadows;
         o.receiveShadow = true;
         o.frustumCulled = false;
         this.stats.meshCount++;
-        this.stats.triangleCount +=
-          (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3;
+        this.stats.triangleCount += Math.round(
+          (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3
+        );
       }
     });
 
-    if (!this.stats.meshCount || this.bones.size < 20) {
-      throw new Error(`Incomplete Alina skeleton (bones=${this.bones.size})`);
+    if (!this.stats.meshCount || boneCount < 20) {
+      throw new Error(`Incomplete Alina skeleton (bones=${boneCount})`);
     }
 
-    const socket = this.bones.get('SwordGrip')!;
-    this.grip.quaternion.copy(this.axes.get('SwordGrip')!).invert();
-    socket.add(this.grip);
+    if (swordGripBone) {
+      const gripBone = swordGripBone as THREE.Bone;
+      const worldQ = gripBone.getWorldQuaternion(new THREE.Quaternion());
+      this.grip.quaternion.copy(worldQ).invert();
+      this.grip.scale.setScalar(0.84);
+      gripBone.add(this.grip);
+    }
 
     this.mixer = new THREE.AnimationMixer(scene);
-    const action = (name: string) =>
-      this.mixer.clipAction(THREE.AnimationClip.findByName(clips, name)!).play();
-    this.idle = action('Idle');
-    this.run = action('Run');
-    this.slash = action('Slash');
-    this.slash.paused = true;
-    this.slash.setLoop(THREE.LoopOnce, 1);
-    this.slash.clampWhenFinished = true;
+    const loopOnceSet = new Set([
+      'BellStep',
+      'Light1',
+      'Light2',
+      'Light3',
+      'EmberPommelRend',
+      'CinderCyclone',
+      'SunburstExecution',
+      'Slash',
+    ]);
 
-    // Existing combat poses drive a control skeleton in game coordinates.
-    const control = () => new THREE.Group();
-    this.joints = {
-      pelvis: control(),
-      spine: control(),
-      head: control(),
-      cloak: control(),
-      braidLeft: control(),
-      braidRight: control(),
-      hairBack: control(),
-      leftShoulder: control(),
-      leftElbow: control(),
-      leftWrist: control(),
-      rightShoulder: control(),
-      rightElbow: control(),
-      rightWrist: control(),
-      leftHip: control(),
-      leftKnee: control(),
-      rightHip: control(),
-      rightKnee: control(),
-    };
-    this.joints.spine.position.y = 0.1;
+    for (const clip of clips) {
+      const act = this.mixer.clipAction(clip);
+      if (loopOnceSet.has(clip.name)) {
+        act.setLoop(THREE.LoopOnce, 1);
+        act.clampWhenFinished = true;
+      }
+      this.actions.set(clip.name, act);
+    }
+
+    this.switchClip('Idle', 0.01);
     this.root.add(scene);
     this.syncWeapon();
     this.ready = true;
   }
 
-  // Convert game-space rotation deltas into each Blender bone's rest frame.
-  private pose(name: string, delta: THREE.Quaternion, authored = 0) {
-    const axis = this.axes.get(name);
-    const restQ = this.rest.get(name);
-    const bone = this.bones.get(name);
-    if (!axis || !restQ || !bone) return;
-    const target = this.rotation
-      .copy(axis)
-      .invert()
-      .multiply(delta)
-      .multiply(axis)
-      .premultiply(restQ);
-    bone.quaternion.slerp(target, 1 - authored);
+  private resolveDesiredClip(p: PlayerEntity): { clip: string; oneShot: boolean } {
+    const pick = (preferred: string, fallback = 'Slash') =>
+      this.actions.has(preferred) ? preferred : this.actions.has(fallback) ? fallback : 'Idle';
+
+    switch (p.action) {
+      case 'run':
+        return { clip: pick('Run', 'Idle'), oneShot: false };
+      case 'dash':
+        return { clip: pick('BellStep', 'Run'), oneShot: true };
+      case 'attack1':
+        return { clip: pick('Light1'), oneShot: true };
+      case 'attack2':
+        return { clip: pick('Light2'), oneShot: true };
+      case 'attack3':
+        return { clip: pick('Light3'), oneShot: true };
+      case 'heavy1':
+        return { clip: pick('EmberPommelRend'), oneShot: true };
+      case 'heavy2':
+      case 'aoeCast':
+        return { clip: pick('CinderCyclone'), oneShot: true };
+      case 'heavyFinisher':
+      case 'ultCast':
+        return { clip: pick('SunburstExecution'), oneShot: true };
+      case 'dashAttack':
+      case 'counterStrike':
+      case 'launcher':
+      case 'airAttack':
+      case 'plunge':
+      case 'skill':
+      case 'bellCast':
+        return { clip: pick('Slash'), oneShot: true };
+      default:
+        return { clip: 'Idle', oneShot: false };
+    }
   }
 
-  private bend(name: string, x: number, y: number, z: number, mix = 0) {
-    this.pose(name, this.offset.setFromEuler(this.angles.set(x, y, z)), mix);
-  }
-
-  private spring(i: number, target: number, dt: number) {
-    const omega = 18 - (i % 4) * 2;
-    for (let left = Math.min(dt, 0.06); left > 0; left -= 0.008) {
-      const h = Math.min(left, 0.008);
-      this.velocity[i] += h * (omega * omega * (target - this.lag[i]) - 1.52 * omega * this.velocity[i]);
-      this.lag[i] += h * this.velocity[i];
+  private switchClip(nextName: string, fadeSec: number) {
+    if (this.activeClip === nextName) return;
+    const next = this.actions.get(nextName);
+    if (!next) return;
+    const prev = this.actions.get(this.activeClip);
+    next.reset().setEffectiveWeight(1).setEffectiveTimeScale(1).play();
+    if (prev && prev !== next) {
+      prev.crossFadeTo(next, fadeSec, false);
     }
-    return this.lag[i];
-  }
-
-  private animate(p: PlayerEntity, t: number, dt: number) {
-    const j = this.joints;
-    const phase =
-      p.actionDuration > 0 ? THREE.MathUtils.clamp(1 - p.actionTimer / p.actionDuration, 0, 1) : 0;
-    const cut = ['attack1', 'heavy1', 'dashAttack', 'counterStrike', 'airAttack'].includes(p.action);
-    this.speed = THREE.MathUtils.damp(
-      this.speed,
-      p.grounded ? Math.min(1, Math.abs(p.vx) / 220) : 0,
-      10,
-      dt
-    );
-    this.swing = THREE.MathUtils.damp(this.swing, cut ? Math.sin(Math.PI * phase) : 0, 26, dt);
-    this.idle.weight = (1 - this.speed) * (1 - this.swing);
-    this.run.weight = this.speed * (1 - this.swing);
-    this.run.timeScale = 0.65 + 0.65 * this.speed;
-    this.slash.weight = this.swing;
-    this.slash.time = Math.min(0.999, phase) * this.slash.getClip().duration;
-    this.mixer.update(dt);
-
-    const pelvisBone = this.bones.get('Pelvis');
-    const spineBone = this.bones.get('Spine');
-    if (pelvisBone) pelvisBone.position.y = j.pelvis.position.y;
-    if (spineBone) spineBone.position.y = j.spine.position.y;
-
-    this.pose('Pelvis', j.pelvis.quaternion);
-    this.pose('Spine', j.spine.quaternion, 0.12);
-    this.pose('Head', j.head.quaternion);
-    this.pose('ThighL', j.leftHip.quaternion);
-    this.pose('ThighR', j.rightHip.quaternion);
-    this.pose('ShinL', j.leftKnee.quaternion);
-    this.pose('ShinR', j.rightKnee.quaternion);
-    this.pose('ArmL', j.leftShoulder.quaternion, 0.15 * this.speed);
-    this.pose('ForearmL', j.leftElbow.quaternion);
-    this.pose('HandL', j.leftWrist!.quaternion);
-    this.pose('ArmR', j.rightShoulder.quaternion, 0.22 * this.swing + 0.08 * this.speed);
-    this.pose('ForearmR', j.rightElbow.quaternion, 0.19 * this.swing);
-    this.pose('HandR', j.rightWrist!.quaternion, 0.32 * this.swing);
-
-    const turn = j.cloak.rotation.z;
-    const wind = this.speed * 0.26 + Math.min(0.17, Math.abs(p.vy) * 0.00032);
-    let follow = turn * 0.42 - j.spine.rotation.y * 0.14;
-    for (let i = 0; i < 4; i++) {
-      follow = this.spring(i, follow, dt);
-      this.bend(
-        'Braid' + i,
-        -0.025 - 0.045 * this.speed + 0.033 * Math.sin(t * 6 - i * 0.8),
-        follow * 0.4,
-        follow + 0.035 * Math.sin(t * 4.3 - i * 0.71),
-        0.24
-      );
-    }
-
-    let pitch = j.cloak.rotation.x * 0.48 + wind;
-    for (let i = 0; i < 3; i++) {
-      pitch = this.spring(4 + i, pitch * (i === 0 ? 1 : 0.55), dt);
-      for (const side of ['L', 'C', 'R']) {
-        const edge = side === 'L' ? -1 : side === 'R' ? 1 : 0;
-        const ripple = (0.026 + wind * 0.18) * Math.sin(t * 5.2 - i * 0.87 + edge * 0.7);
-        this.bend('Cape' + side + i, pitch + ripple, turn * 0.18, turn * 0.42 + edge * wind * 0.09, 0.22);
-      }
-    }
+    this.activeClip = nextName;
   }
 
   private syncWeapon() {
@@ -270,16 +206,77 @@ export class FoundryAlina {
 
   updateSurfaceState(s: Partial<CharacterSurfaceState>, _dt: number) {
     if (!this.clothMat) return;
-    this.clothMat.color.setScalar(1 - 0.22 * (s.moisture ?? 0) - 0.28 * (s.soot ?? 0));
-    this.clothMat.roughness = 0.84 - 0.38 * (s.moisture ?? 0);
+    this.clothMat.color.setScalar(1 - 0.22 * (s.moisture ?? 0) - 0.26 * (s.soot ?? 0));
+    this.clothMat.roughness = 0.84 - 0.36 * (s.moisture ?? 0);
   }
 
-  update(p: PlayerEntity, t: number, yaw: number, dt: number, override?: number | null) {
+  update(
+    p: PlayerEntity,
+    _t: number,
+    pathYaw: number,
+    dt: number,
+    overrideYawRad?: number | null
+  ): AnimationStepEvents {
     const start = performance.now();
-    const events = this.animator.update(this.root, this.joints, p, t, dt, yaw, override);
-    this.animate(p, t, dt);
+    const safeDt = Math.min(0.05, Math.max(0.001, dt));
+
+    // Smooth facing yaw along curvilinear stage path (or turntable override in F8 Studio)
+    const targetFacingYaw = p.facing > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+    this.currentFacingYaw = THREE.MathUtils.damp(this.currentFacingYaw, targetFacingYaw, 18, safeDt);
+    this.root.rotation.y =
+      overrideYawRad !== undefined && overrideYawRad !== null
+        ? pathYaw + overrideYawRad
+        : pathYaw + this.currentFacingYaw;
+
+    // Drive authored Blender clips directly — zero bone fighting!
+    let slashActive = false;
+    if (this.ready && this.mixer) {
+      const { clip, oneShot } = this.resolveDesiredClip(p);
+      this.switchClip(clip, oneShot ? 0.06 : 0.14);
+
+      const act = this.actions.get(this.activeClip);
+      if (act && oneShot && p.actionDuration > 0.02) {
+        const phase = THREE.MathUtils.clamp(1 - p.actionTimer / p.actionDuration, 0, 1);
+        act.paused = true;
+        act.time = Math.min(0.999, phase) * act.getClip().duration;
+        slashActive = phase > 0.22 && phase < 0.62 && clip !== 'BellStep';
+      } else if (act && this.activeClip === 'Run') {
+        act.paused = false;
+        const speedRatio = Math.max(0.55, Math.min(1.5, Math.hypot(p.vx, p.vz || 0) / 220));
+        act.setEffectiveTimeScale(speedRatio);
+      } else if (act) {
+        act.paused = false;
+        act.setEffectiveTimeScale(1);
+      }
+
+      this.mixer.update(safeDt);
+    }
+
+    // Emit grounded footstep & landing events for foley audio and debris kicking
+    const landed = p.grounded && !this.wasGrounded;
+    this.wasGrounded = p.grounded;
+    let footstep = false;
+    if (p.grounded && p.action === 'run' && Math.hypot(p.vx, p.vz || 0) > 40) {
+      this.runPhase += safeDt * 11.5;
+      const sign = Math.sin(this.runPhase) >= 0 ? 1 : -1;
+      if (this.lastStrideSign !== 0 && sign !== this.lastStrideSign) {
+        footstep = true;
+      }
+      this.lastStrideSign = sign;
+    } else {
+      this.lastStrideSign = 0;
+    }
+
     this.stats.lastAnimUpdateMs = Math.round((performance.now() - start) * 1000) / 1000;
-    return events;
+    return {
+      footstep,
+      landed,
+      landStrength: landed ? 0.65 : 0,
+      slashActive,
+      leftSoleLocalY: 0,
+      rightSoleLocalY: 0,
+      pelvisLocalY: 0.66,
+    };
   }
 
   getStats() {
@@ -294,9 +291,11 @@ export class FoundryAlina {
     this.disposed = true;
     this.grip.clear(); // Weapon geometry belongs to the hybrid rig.
     this.mixer?.stopAllAction();
+    this.mixer = null;
+    this.actions.clear();
     this.instance?.release();
     this.instance = null;
-    if (this.ownsClothMat && this.clothMat) {
+    if (this.clothMat) {
       this.clothMat.dispose();
       this.clothMat = null;
     }

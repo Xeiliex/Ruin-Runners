@@ -62,3 +62,19 @@ A reusable **In-Game Benchmark Recorder** (`src/game/rendering/BenchmarkRecorder
 - **Volume V — Resonance** implementation is **paused cleanly** pending either:
   1. Your exported JSON/CSV live benchmark capture + brief audiovisual check, OR
   2. Explicit authorization to proceed into Volume V Phase I (*The Material World*).
+
+
+## 5. First Real Browser Telemetry Capture (User-Submitted JSON — Firefox 161, Metal)
+- **Browser / Backend:** Firefox `161.0` (`macOS`, `12` cores), `ANGLE (Apple, ANGLE Metal Renderer: Apple M1), or similar`, `1381×908`, `DPR 2`, `volumetricEnabled: true`, `alinaMode: "foundry"`.
+- **Initial Load Time:** **`215 ms – 292 ms`**
+- **Chamber Transitions:** **`66 ms – 461 ms`** (`[66, 429]` and `[268, 425, 461, 279, 279, 273]`)
+
+| Scenario | Duration | Samples | Avg FPS | Median FPS | 1% Low FPS | Median ms | P95 / P99 ms | Max ms | Geo Start→End | Tex Start→End |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Outdoor idle (run 1) | `3.1s` | 369 | **119.0** | 125 | 55.6 | 8.0 | 9 / 14 | 25 | 164 → 165 | 59 → 59 |
+| Outdoor idle (run 2) | `11.9s` | 1,423 | **119.8** | 125 | 82.0 | 8.0 | 9 / 10 | 17 | 289 → 289 | 76 → 76 |
+| Extended gameplay (run 1) | `57.6s` | 6,517 | **119.3** | 125 | 61.1 | 8.0 | 9 / 12 | 49 | 289 → 159 | 76 → 42 |
+| Extended gameplay (run 2) | `43.8s` | 5,112 | **118.8** | 125 | 50.4 | 8.0 | 9 / 12 | 213 | 165 → 289 | 59 → 77 |
+
+> **Telemetry Fix Applied:** Earlier captures reported `avgDrawCalls: 1, avgTriangles: 1` because `EffectComposer`'s final `OutputPass` auto-reset `renderer.info.render` on every pass. `Hd2dSceneRenderer` now sets `renderer.info.autoReset = false` and calls `renderer.info.reset()` once before `composer.render()` so future exports report true full-scene draw calls and triangles.
+> **Note:** Firefox does not expose `performance.memory`, so `heapStartMb`/`heapEndMb` remain `null` (Chrome/Chromium required for JS heap deltas).
