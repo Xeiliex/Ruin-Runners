@@ -4,7 +4,8 @@
 - *None known in code or automated verification.*
 
 ## P1 — Material Verification Gaps / Follow-ups
-- **Live Browser WebGL Telemetry & Visual Capture Pending:** Automated headless Chrome capture is unavailable in this environment (remote debugging disabled). Live FPS, 1% low, P95/P99 frame times, JS heap stability, screenshots, and a 90–180s gameplay recording with audio should be recorded interactively on Apple M4 Pro before locking Volume V performance budgets.
+- **UI Overhaul Roadmap (Alchemy Drawer, Material Inspection & Controller HUD):** Replace the functional Phase III-B Alchemy popover and verbose text-heavy material prompts with a cohesive, diegetic Brasswright-styled UI (clear iconography, progressive disclosure, keyboard/controller navigation, and readable non-color-only state badges).
+- **Live Browser WebGL Telemetry & Visual Capture:** Phase II `164.1 s` Firefox 161.0 / Metal capture is complete (`119.0 avg FPS`, `P95 9 ms`, `P99 13 ms`, `792` avg draw calls, `249,882` avg tris, `0` GPU leaks). A matching 10-minute Phase III-B capture (plus JS heap via Chromium) remains to be logged.
 - **Audio Transition Polish (Verify by Ear):** Verify mountain wind ambience volume balance against `playWaystoneBellStrike()` and chamber enter/exit transitions on speakers/headphones.
 
 ## P2 — Minor Polish & Housekeeping
