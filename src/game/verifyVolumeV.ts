@@ -474,4 +474,41 @@ function seedAllSixMaterials(sim: ResonanceSimulation) {
   );
 }
 
+// 16. Part A Acceptance: Iron->Bronze resolves material-specific 'amplifying' (not 'brittle') & incompatible prep preserved
+{
+  const econ = new AlchemyEconomy();
+  econ.recoverSalvage('pa_a1', 'cinder_ash', 1);
+  econ.recoverSalvage('pa_c1', 'copper_filings', 1);
+  econ.craftPreparation('pa_salve', 'stabilizing_salve');
+
+  // Stabilizing Salve must NOT be consumed on durationless Timber embrittle!
+  const simT = new ResonanceSimulation(3);
+  simT.seedTollhousePrototypeTargets();
+  simT.executeCommand(
+    { commandId: 'pa_t1', targetId: TOLLHOUSE_TIMBER_TARGET_ID, preparationId: 'stabilizing_salve', issuedAtSimTime: 0 },
+    null,
+    econ
+  );
+  const salveAfterTimber = econ.getPreparationCount('stabilizing_salve');
+
+  // Iron conducting into Bronze via Conductive Oil must set Bronze -> 'amplifying', NEVER 'brittle'!
+  econ.recoverSalvage('pa_c2', 'copper_filings', 1);
+  econ.recoverSalvage('pa_r2', 'heartwood_resin', 1);
+  econ.craftPreparation('pa_oil', 'conductive_oil');
+  const simI = new ResonanceSimulation(3);
+  simI.seedTollhousePrototypeTargets();
+  simI.applyStandardAttack(TOLLHOUSE_TIMBER_TARGET_ID, 4); // fracture Timber so Bronze is next target
+  const condRes = simI.executeCommand(
+    { commandId: 'pa_i1', targetId: TOLLHOUSE_IRON_TARGET_ID, preparationId: 'conductive_oil', issuedAtSimTime: 0 },
+    null,
+    econ
+  );
+  assert(
+    salveAfterTimber === 1 &&
+      condRes.secondaryEvent?.targetId === TOLLHOUSE_BRONZE_TARGET_ID &&
+      simI.getTarget(TOLLHOUSE_BRONZE_TARGET_ID)?.state === 'amplifying',
+    '16. Iron->Bronze resolves to amplifying (never brittle); Stabilizing Salve preserved on durationless embrittle'
+  );
+}
+
 console.log(`\nALL ${passed} VOLUME V PHASE III VERIFICATION CHECKS PASSED!`);

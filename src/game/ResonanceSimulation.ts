@@ -927,14 +927,19 @@ export class ResonanceSimulation {
     const rule = getMaterialInteractionRule(target.materialId);
     const processCost = rule?.baseResourceCost ?? 0;
 
-    // Resolve optional armed experimental preparation modifiers (consumed ONLY on success).
+    // Resolve optional armed experimental preparation modifiers (consumed ONLY when applicable!).
     const prepRecipe =
       cmd.preparationId && alchemy && alchemy.getPreparationCount(cmd.preparationId) > 0
         ? PREPARATION_RECIPES[cmd.preparationId]
         : null;
+    const processHasDuration =
+      evalRes.process === 'conduct' ||
+      evalRes.process === 'amplify' ||
+      evalRes.process === 'desiccate' ||
+      evalRes.process === 'store';
     const prepRadiusBonus =
       evalRes.process === 'conduct' ? (prepRecipe?.conductionRadiusBonusPx ?? 0) : 0;
-    const prepDurationBonus = prepRecipe?.durationBonusSec ?? 0;
+    const prepDurationBonus = processHasDuration ? (prepRecipe?.durationBonusSec ?? 0) : 0;
     const prepDamageBonus =
       evalRes.process === 'embrittle' || evalRes.process === 'fracture'
         ? (prepRecipe?.damageMultiplierBonus ?? 0)
@@ -1041,28 +1046,58 @@ export class ResonanceSimulation {
         );
         const secEval = evaluateMaterialProcess(sec, secEnv);
         if (secEval.eligibility === 'eligible' && secEval.process !== 'none') {
-          sec.state = 'brittle';
-          sec.damageMultiplier = +(secEval.damageMultiplier * bronzeBoost).toFixed(2);
-          sec.transmutedAtSimTime = this.simTimeSec;
-          sec.pulseTimer = 0.85;
-          target.lastSecondaryTargetId = sec.targetId;
-          secondaryTargetId = sec.targetId;
-          secondaryOutcome = `${secEval.process}:${sec.damageMultiplier}x`;
-          secondaryEvent = this.pushEvent({
-            kind: 'conduction_pulse',
-            commandId: cmd.commandId,
-            sourceActor: actor,
-            sourceMaterial: target.materialId,
-            targetId: sec.targetId,
-            materialId: sec.materialId,
-            process: secEval.process,
-            previousState: secPrev,
-            resultingState: sec.state,
-            resourceSpent: 0,
-            remainingHp: sec.hp,
-            modifiers: [...appliedModifiers, ...secEval.modifiers, 'conducted_single_hop'],
-            reason: `Conducted from ${target.targetId}`,
-          });
+          const secRule = getMaterialInteractionRule(sec.materialId);
+          // Resolve secondary state strictly through its material-specific process!
+          if (secEval.process === 'amplify') {
+            sec.state = 'amplifying';
+            sec.conductTimer = secRule?.durationSec ?? EXPERIMENTAL_AMPLIFY_DURATION_SEC;
+            sec.amplificationFactor = secRule?.amplificationFactor ?? 1.25;
+            secondaryOutcome = `amplify:${sec.amplificationFactor}x`;
+          } else if (secEval.process === 'desiccate') {
+            sec.state = 'desiccated';
+            sec.conductTimer = secRule?.durationSec ?? EXPERIMENTAL_DESICCATE_DURATION_SEC;
+            sec.damageMultiplier = +(secEval.damageMultiplier * bronzeBoost).toFixed(2);
+            if (envState) envState.adjustCellMoisture(sec.simX, sec.simZ, -0.5);
+            secondaryOutcome = `desiccate:${sec.damageMultiplier}x`;
+          } else if (secEval.process === 'store') {
+            const cap = secRule?.storageCapacity ?? EXPERIMENTAL_CRYSTAL_CAPACITY;
+            const cur = sec.storedCharges ?? 0;
+            if (cur >= cap) {
+              // Incompatible/full crystal: skip secondary mutation without resource duplication.
+              secondaryOutcome = undefined;
+            } else {
+              sec.state = 'charged';
+              sec.storedCharges = cur + 1;
+              sec.conductTimer = secRule?.durationSec ?? EXPERIMENTAL_CRYSTAL_DURATION_SEC;
+              secondaryOutcome = `store:${sec.storedCharges}/${cap}`;
+            }
+          } else {
+            // Timber (embrittle) or vulnerable Stone (fracture)
+            sec.state = 'brittle';
+            sec.damageMultiplier = +(secEval.damageMultiplier * bronzeBoost).toFixed(2);
+            secondaryOutcome = `${secEval.process}:${sec.damageMultiplier}x`;
+          }
+          if (secondaryOutcome) {
+            sec.transmutedAtSimTime = this.simTimeSec;
+            sec.pulseTimer = 0.85;
+            target.lastSecondaryTargetId = sec.targetId;
+            secondaryTargetId = sec.targetId;
+            secondaryEvent = this.pushEvent({
+              kind: 'conduction_pulse',
+              commandId: cmd.commandId,
+              sourceActor: actor,
+              sourceMaterial: target.materialId,
+              targetId: sec.targetId,
+              materialId: sec.materialId,
+              process: secEval.process,
+              previousState: secPrev,
+              resultingState: sec.state,
+              resourceSpent: 0,
+              remainingHp: sec.hp,
+              modifiers: [...appliedModifiers, ...secEval.modifiers, 'conducted_single_hop'],
+              reason: `Conducted from ${target.targetId}`,
+            });
+          }
         }
       }
     } else if (evalRes.process === 'amplify') {

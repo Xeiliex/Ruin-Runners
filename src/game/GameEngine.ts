@@ -4332,12 +4332,10 @@ export class GameEngine {
     this.orbs = world.orbs;
     this.groundLoot = world.loot;
     this.envState.deserialize(world.envSnapshot);
-    if (world.resonanceSnapshot) {
-      this.resonanceSim.restore(world.resonanceSnapshot);
-    }
-    if (world.alchemySnapshot) {
-      this.alchemyEconomy.restore(world.alchemySnapshot);
-    }
+    // Encounter-level inventory (`alchemyEconomy` and `resonanceSim`) stays authoritatively owned by the
+    // running encounter across secret-chamber visits so leaving a chamber never rolls back spent items
+    // or duplicates collected reagents/preparations!
+    this.syncResonanceProps();
     Object.assign(this.player, world.position, {
       vx: 0, vy: 0, vz: 0, action: 'idle', actionTimer: 0, comboWindow: 0,
     });
