@@ -93,6 +93,7 @@ export interface ResonanceEvent {
 export interface TransmutationResult {
   status:
     | 'applied'
+    | 'rejected_paused'
     | 'rejected_duplicate'
     | 'rejected_unknown_target'
     | 'rejected_already_transmuted'
@@ -113,6 +114,7 @@ export interface SerializedResonanceState {
   borrowedResonance: number;
   nextEventSeq: number;
   appliedCommandIds: string[];
+  queuedCommands?: TransmutationCommand[];
   targets: ResonanceTargetState[];
   events: ResonanceEvent[];
 }
@@ -155,6 +157,7 @@ export function evaluateEmbrittleEligibility(
 export class ResonanceSimulation {
   private readonly targets = new Map<string, ResonanceTargetState>();
   private readonly appliedCommandIds = new Set<string>();
+  private readonly queuedCommands: TransmutationCommand[] = [];
   private readonly events: ResonanceEvent[] = [];
   private borrowedResonance: number;
   private simTimeSec = 0;
@@ -305,11 +308,38 @@ export class ResonanceSimulation {
     };
   }
 
+  public getQueuedCommands(): readonly TransmutationCommand[] {
+    return this.queuedCommands;
+  }
+
+  /** Queues a command during tactical pause (or live play) for strict revalidation on execution. */
+  public queueCommand(cmd: TransmutationCommand) {
+    this.queuedCommands.push({ ...cmd });
+  }
+
+  /** Revalidates and executes queued commands in FIFO order when unpaused. */
+  public flushQueuedCommands(): TransmutationResult[] {
+    if (this.paused || this.queuedCommands.length === 0) return [];
+    const batch = this.queuedCommands.splice(0, this.queuedCommands.length);
+    return batch.map((cmd) => this.executeCommand(cmd));
+  }
+
   /**
-   * Executes a validated, atomic transmutation command with duplicate protection.
+   * Executes a validated, atomic transmutation command with pause & duplicate protection.
    * Guarantees resources are expended strictly once on success and never on rejection.
    */
   public executeCommand(cmd: TransmutationCommand): TransmutationResult {
+    if (this.paused) {
+      return {
+        status: 'rejected_paused',
+        resourceSpent: 0,
+        remainingResource: this.borrowedResonance,
+        target: this.getTarget(cmd.targetId) ?? null,
+        event: null,
+        message: 'Simulation is paused — direct mutations rejected (inspection and queueing remain available).',
+      };
+    }
+
     if (this.appliedCommandIds.has(cmd.commandId)) {
       return {
         status: 'rejected_duplicate',
@@ -463,6 +493,7 @@ export class ResonanceSimulation {
    * Brittle targets take 2× damage (Timber breaks in 2 hits instead of 4!).
    */
   public applyStandardAttack(targetId: string, baseDamage = 1): ResonanceEvent | null {
+    if (this.paused) return null;
     const target = this.targets.get(targetId);
     if (!target || target.state === 'fractured') return null;
     if (!target.transmutable) return null;
@@ -514,6 +545,7 @@ export class ResonanceSimulation {
       borrowedResonance: this.borrowedResonance,
       nextEventSeq: this.nextEventSeq,
       appliedCommandIds: Array.from(this.appliedCommandIds),
+      queuedCommands: this.queuedCommands.map((c) => ({ ...c })),
       targets: this.getAllTargets(),
       events: this.events.map((e) => ({ ...e })),
     };
@@ -525,6 +557,8 @@ export class ResonanceSimulation {
     this.nextEventSeq = data.nextEventSeq;
     this.appliedCommandIds.clear();
     for (const id of data.appliedCommandIds) this.appliedCommandIds.add(id);
+    this.queuedCommands.length = 0;
+    for (const q of data.queuedCommands ?? []) this.queuedCommands.push({ ...q });
     this.targets.clear();
     for (const t of data.targets) this.targets.set(t.targetId, { ...t });
     this.events.length = 0;

@@ -422,6 +422,9 @@ export class GameEngine {
     const wasPaused = this.paused;
     this.paused = p;
     this.resonanceSim.setPaused(p);
+    if (!p && wasPaused) {
+      this.resonanceSim.flushQueuedCommands();
+    }
     if (p) {
       this.keys.clear();
       this.gpMoveX = 0;
