@@ -30,6 +30,7 @@ import {
   TOLLHOUSE_POSTERN_DOOR_ID,
   TOLLHOUSE_VAULT_DOOR_ID,
 } from './TollBellProgression';
+import { ResonanceSimulation } from './ResonanceSimulation';
 import { resolveEquipmentVisualFromSave } from './rendering/character/ModularCharacter';
 import {
   COURTYARD_Z_MAX,
@@ -107,6 +108,8 @@ export class GameEngine {
   private mountEl: HTMLElement;
   private renderer: Hd2dSceneRenderer;
   private envState = new EnvironmentalState();
+  private resonanceSim = new ResonanceSimulation();
+  private nextResonanceCmdSeq = 1;
   private benchmarkRecorder = new BenchmarkRecorder();
   private physics = new PhysicsWorld();
   private stage: StageConfig;
@@ -418,6 +421,7 @@ export class GameEngine {
   public setPaused(p: boolean) {
     const wasPaused = this.paused;
     this.paused = p;
+    this.resonanceSim.setPaused(p);
     if (p) {
       this.keys.clear();
       this.gpMoveX = 0;
@@ -1037,6 +1041,9 @@ export class GameEngine {
       loreId?: string;
       doorId?: string;
       targetDoorId?: string;
+      targetId?: string;
+      materialId?: number;
+      materialState?: 'intact' | 'brittle' | 'fractured';
       requiresKey?: boolean;
       requiresBell?: boolean;
       roomKind?: 'alcove' | 'vault' | 'crypt';
@@ -1137,6 +1144,24 @@ export class GameEngine {
         label: 'Mossbound Toll-Bell',
         targetDoorId: TOLLHOUSE_POSTERN_DOOR_ID,
       });
+
+      // Volume V — Resonance Phase I: Three controlled material targets (Eligible Timber, Resistant Stone, Invalid Iron).
+      this.resonanceSim = new ResonanceSimulation();
+      this.nextResonanceCmdSeq = 1;
+      const baseResX = Math.round(len * 0.16);
+      this.resonanceSim.seedTollhousePrototypeTargets(baseResX, GROUND_Y, -34);
+      for (const rt of this.resonanceSim.getAllTargets()) {
+        propSpecs.push({
+          kind: 'resonanceTarget',
+          x: rt.simX,
+          y: rt.simY,
+          z: rt.simZ,
+          label: rt.label,
+          targetId: rt.targetId,
+          materialId: rt.materialId,
+          materialState: rt.state,
+        });
+      }
     }
 
     this.totalChests = 0;
@@ -1154,8 +1179,18 @@ export class GameEngine {
         x: p.x,
         y: p.y,
         z: p.z,
-        hp: p.kind === 'ore' || p.kind === 'bellCache' ? 3 : 2,
-        maxHp: p.kind === 'ore' || p.kind === 'bellCache' ? 3 : 2,
+        hp:
+          p.kind === 'resonanceTarget' && p.targetId
+            ? (this.resonanceSim.getTarget(p.targetId)?.hp ?? 4)
+            : p.kind === 'ore' || p.kind === 'bellCache'
+              ? 3
+              : 2,
+        maxHp:
+          p.kind === 'resonanceTarget' && p.targetId
+            ? (this.resonanceSim.getTarget(p.targetId)?.maxHp ?? 4)
+            : p.kind === 'ore' || p.kind === 'bellCache'
+              ? 3
+              : 2,
         opened: false,
         glowPhase: Math.random() * 6,
         hitFlash: 0,
@@ -1163,6 +1198,9 @@ export class GameEngine {
         loreId: p.loreId,
         doorId: p.doorId,
         targetDoorId: p.targetDoorId,
+        targetId: p.targetId,
+        materialId: p.materialId,
+        materialState: p.materialState,
         requiresKey: p.requiresKey,
         requiresBell: p.requiresBell,
         unlocked: p.kind === 'secretDoor' ? !p.requiresKey && !p.requiresBell : undefined,
@@ -2139,8 +2177,9 @@ export class GameEngine {
 
     this.updateAdaptiveMusic();
     this.updateShake(dt);
-    // Pass III: Step authoritative world-owned environmental state ONLY while unpaused!
+    // Pass III & Volume V: Step authoritative world-owned environmental & resonance simulations ONLY while unpaused!
     this.envState.step(dt);
+    this.resonanceSim.step(dt);
 
     // Training Grounds: keep sparring partners alive, MP/Ult charged, and Hero healthy!
     if (this.stage.isTraining) {
@@ -4071,6 +4110,43 @@ export class GameEngine {
         this.triggerTollBell(prop);
         return true;
       }
+      if (prop.kind === 'resonanceTarget' && prop.targetId) {
+        const res = this.resonanceSim.executeCommand({
+          commandId: `cmd_${this.nextResonanceCmdSeq++}_${prop.targetId}`,
+          targetId: prop.targetId,
+          process: 'embrittle',
+          issuedAtSimTime: this.resonanceSim.getSimTimeSec(),
+        });
+        prop.hitFlash = 0.22;
+        if (res.target) {
+          prop.materialState = res.target.state;
+          prop.hp = res.target.hp;
+          prop.opened = res.target.state === 'fractured';
+        }
+        if (res.status === 'applied') {
+          sound.playLoreDiscovery();
+          this.envState.recordImpact({
+            simX: prop.x,
+            simY: prop.y,
+            simZ: prop.z ?? -32,
+            radiusPx: 140,
+            impulseX: 0,
+            impulseY: 0,
+            impulseZ: 0,
+            kind: 'bell',
+          });
+          this.spawnParticles(prop.x, prop.y - 34, '#38bdf8', 20, 'spark', prop.z);
+          this.spawnFloatingNumber(prop.x, prop.y - 58, 'BRITTLE! (2× Dmg)', '#38bdf8', true, prop.z);
+        } else {
+          sound.playShieldClang();
+          this.spawnParticles(prop.x, prop.y - 30, '#cbd5e1', 8, 'spark', prop.z);
+        }
+        this.showToast(
+          `${res.message} [${this.resonanceSim.getBorrowedResonance()} Borrowed Resonance left]`,
+          3.1
+        );
+        return true;
+      }
       if (prop.kind === 'loreTablet' && prop.loreId) {
         const tablet = getLoreTabletById(prop.loreId);
         if (tablet) {
@@ -4133,6 +4209,7 @@ export class GameEngine {
       props: this.props, projectiles: this.projectiles, orbs: this.orbs, loot: this.groundLoot,
       position: { x: this.player.x, y: this.player.y, z: this.player.z, grounded: this.player.grounded },
       envSnapshot: this.envState.serialize(),
+      resonanceSnapshot: this.resonanceSim.serialize(),
     };
   }
 
@@ -4149,6 +4226,9 @@ export class GameEngine {
     this.orbs = world.orbs;
     this.groundLoot = world.loot;
     this.envState.deserialize(world.envSnapshot);
+    if (world.resonanceSnapshot) {
+      this.resonanceSim.restore(world.resonanceSnapshot);
+    }
     Object.assign(this.player, world.position, {
       vx: 0, vy: 0, vz: 0, action: 'idle', actionTimer: 0, comboWindow: 0,
     });
@@ -4284,6 +4364,7 @@ export class GameEngine {
           ambientSnow: 0,
           cells: [],
         },
+        resonanceSnapshot: this.resonanceSim.serialize(),
       };
       this.secretRooms.set(doorProp.id, savedRoom);
     }
@@ -4409,6 +4490,61 @@ export class GameEngine {
         ) {
           p.hitIdsThisSwing.add(prop.id + 10000);
           this.triggerTollBell(prop);
+          continue;
+        }
+      }
+      if (prop.kind === 'resonanceTarget' && prop.targetId && !prop.opened && !p.hitIdsThisSwing.has(prop.id + 10000)) {
+        if (
+          Math.abs(prop.x - hitX) <= reach * 0.78 &&
+          Math.abs(prop.y - 32 - hitY) <= 84 &&
+          Math.abs((prop.z ?? -32) - p.z) <= 88
+        ) {
+          p.hitIdsThisSwing.add(prop.id + 10000);
+          const ev = this.resonanceSim.applyStandardAttack(prop.targetId, 1);
+          const updated = this.resonanceSim.getTarget(prop.targetId);
+          prop.hitFlash = 0.16;
+          if (!ev || !updated) {
+            sound.playShieldClang();
+            this.spawnParticles(prop.x, prop.y - 26, '#94a3b8', 7, 'spark', prop.z);
+            this.spawnFloatingNumber(prop.x, prop.y - 48, 'INVALID', '#94a3b8', false, prop.z);
+            continue;
+          }
+          prop.hp = updated.hp;
+          prop.materialState = updated.state;
+          const isBrittle = updated.state === 'brittle' || (ev.damageApplied ?? 1) >= 2;
+          sound.playHit(isBrittle);
+          this.spawnParticles(
+            prop.x,
+            prop.y - 28,
+            isBrittle ? '#7dd3fc' : '#d9a441',
+            isBrittle ? 16 : 9,
+            'spark',
+            prop.z
+          );
+          this.spawnFloatingNumber(
+            prop.x,
+            prop.y - 52,
+            ev.kind === 'target_fractured'
+              ? 'SHATTERED!'
+              : `-${ev.damageApplied ?? 1}${isBrittle ? ' BRITTLE' : ''} (${updated.hp} HP)`,
+            isBrittle ? '#38bdf8' : '#fde047',
+            isBrittle,
+            prop.z
+          );
+          if (ev.kind === 'target_fractured') {
+            prop.opened = true;
+            this.envState.recordImpact({
+              simX: prop.x,
+              simY: prop.y,
+              simZ: prop.z ?? -32,
+              radiusPx: 110,
+              impulseX: p.facing * 200,
+              impulseY: 160,
+              impulseZ: 0,
+              kind: 'heavy',
+            });
+            this.showToast(`${prop.label ?? 'Target'} fractured!`, 2.2);
+          }
           continue;
         }
       }
@@ -5621,6 +5757,19 @@ export class GameEngine {
         this.interactPrompt = `Press [F / A] to Read Inscription · ${prop.label ?? 'Ancient Brasswright Stele'}`;
       } else if (prop.kind === 'tollBell') {
         this.interactPrompt = getTollBellPrompt(prop, this.props);
+      } else if (prop.kind === 'resonanceTarget' && prop.targetId) {
+        const report = this.resonanceSim.inspectTarget(prop.targetId);
+        if (report) {
+          const actionHint =
+            report.state === 'fractured'
+              ? 'Fractured'
+              : report.state === 'brittle'
+                ? 'Attack to Shatter!'
+                : report.eligibility === 'eligible'
+                  ? `Press [F / A] to Embrittle (Cost: ${report.resourceCost} · Have: ${this.resonanceSim.getBorrowedResonance()})`
+                  : `Press [F / A] to Inspect (${report.eligibility.toUpperCase()} · 0 Cost)`;
+          this.interactPrompt = `${report.label} [${report.materialName} · H:${report.hardness.toFixed(2)} FR:${report.fractureResistance.toFixed(2)}] — ${report.expectedOutcome} · ${actionHint}`;
+        }
       } else if (prop.kind === 'secretDoor') {
         this.interactPrompt = getSecretDoorPrompt(prop, this.keysHeld);
       } else if (!prop.opened && prop.kind === 'bellCache') {

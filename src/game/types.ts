@@ -669,7 +669,8 @@ export interface WorldProp {
     | 'trailGate'
     | 'sideQuestKey'
     | 'secretDoor'
-    | 'loreTablet';
+    | 'loreTablet'
+    | 'resonanceTarget';
   x: number;
   y: number;
   z?: number;
@@ -685,6 +686,12 @@ export interface WorldProp {
   doorId?: string;
   /** Stable target door identifier unlocked by this mechanism prop. */
   targetDoorId?: string;
+  /** Volume V: stable target ID in ResonanceSimulation. */
+  targetId?: string;
+  /** Volume V: canonical VoxelMaterialId backing this target. */
+  materialId?: number;
+  /** Volume V: live transmutation state mirrored from ResonanceSimulation. */
+  materialState?: 'intact' | 'brittle' | 'fractured';
   requiresKey?: boolean;
   /** Entrance stays sealed by Brasswright resonance until its linked Toll-Bell is rung. */
   requiresBell?: boolean;

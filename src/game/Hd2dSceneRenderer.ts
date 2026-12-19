@@ -4217,6 +4217,57 @@ export class Hd2dSceneRenderer {
       glyph.position.set(0, 2.16, 0.04);
       group.add(glyph);
       visual.glowMesh = glyph;
+    } else if (prop.kind === 'resonanceTarget') {
+      // Volume V — Resonance Phase I: Distinct visual silhouettes per material class
+      // (4 = Timber Barricade, 1 = Resistant Waystone Pylon, 5 = Invalid Iron Survey Marker)
+      const isTimber = prop.materialId === 4;
+      const isStone = prop.materialId === 1;
+      const baseColor = isTimber ? 0x7b5230 : isStone ? 0x6f6c63 : 0x434a54;
+      const tMat = new THREE.MeshStandardMaterial({
+        color: baseColor,
+        roughness: isTimber ? 0.86 : isStone ? 0.9 : 0.36,
+        metalness: isTimber || isStone ? 0.04 : 0.82,
+        emissive: new THREE.Color(0x0ea5e9),
+        emissiveIntensity: 0,
+      });
+      this.disposableMats.push(tMat);
+
+      const coreGeo = isTimber
+        ? new THREE.BoxGeometry(1.15, 1.35, 0.42)
+        : isStone
+          ? new THREE.CylinderGeometry(0.32, 0.46, 1.65, 6)
+          : new THREE.CylinderGeometry(0.16, 0.24, 1.48, 8);
+      this.disposableGeos.push(coreGeo);
+      const coreMesh = new THREE.Mesh(coreGeo, tMat);
+      coreMesh.position.y = isTimber ? 0.675 : isStone ? 0.825 : 0.74;
+      coreMesh.castShadow = !this.isSoftwareGl;
+      coreMesh.receiveShadow = !this.isSoftwareGl;
+      group.add(coreMesh);
+      visual.glowMesh = coreMesh;
+
+      if (isTimber) {
+        // Crossbar planks + iron bracket hints so it unmistakably reads as a destructible timber barricade
+        const plankGeo = new THREE.BoxGeometry(1.24, 0.16, 0.48);
+        this.disposableGeos.push(plankGeo);
+        for (const py of [0.38, 0.98]) {
+          const plank = new THREE.Mesh(plankGeo, tMat);
+          plank.position.y = py;
+          plank.rotation.z = py > 0.6 ? -0.14 : 0.12;
+          group.add(plank);
+        }
+      } else if (isStone) {
+        const capGeo = new THREE.BoxGeometry(0.76, 0.2, 0.76);
+        this.disposableGeos.push(capGeo);
+        const cap = new THREE.Mesh(capGeo, tMat);
+        cap.position.y = 1.68;
+        group.add(cap);
+      } else {
+        const ringGeo = new THREE.TorusGeometry(0.3, 0.05, 6, 12);
+        this.disposableGeos.push(ringGeo);
+        const ring = new THREE.Mesh(ringGeo, tMat);
+        ring.position.y = 1.46;
+        group.add(ring);
+      }
     } else if (prop.kind === 'tollBell') {
       // Vertical Slice Environmental Interaction: Hanging Aressian Bronze Toll-Bell in Timber-and-Stone Belfry!
       const plinthGeo = new THREE.BoxGeometry(1.55, 0.24, 0.78);
@@ -5479,6 +5530,24 @@ export class Hd2dSceneRenderer {
         vis.glowMesh.rotation.y = t * 1.8;
         vis.glowMesh.position.y = 2.16 + Math.sin(t * 3.0 + prop.glowPhase) * 0.1;
         vis.glowMesh.scale.setScalar(prop.opened ? 0.65 : 1.0);
+      }
+      if (prop.kind === 'resonanceTarget' && vis.glowMesh instanceof THREE.Mesh) {
+        const rMat = vis.glowMesh.material as THREE.MeshStandardMaterial;
+        const isTimber = prop.materialId === 4;
+        if (prop.materialState === 'fractured' || prop.opened) {
+          vis.group.scale.set(1.08, 0.18, 1.08);
+          rMat.color.setHex(0x64748b);
+          rMat.emissiveIntensity = 0;
+        } else if (prop.materialState === 'brittle') {
+          vis.group.scale.set(1, 1, 1);
+          rMat.color.setHex(0xbde7f5);
+          rMat.emissive.setHex(0x38bdf8);
+          rMat.emissiveIntensity = 0.28 + Math.sin(t * 5.2 + prop.id) * 0.1 + (prop.hitFlash > 0 ? 0.55 : 0);
+        } else {
+          vis.group.scale.set(1, 1, 1);
+          rMat.color.setHex(isTimber ? 0x7b5230 : prop.materialId === 1 ? 0x6f6c63 : 0x434a54);
+          rMat.emissiveIntensity = prop.hitFlash > 0 ? 0.45 : 0;
+        }
       }
       if (prop.kind === 'tollBell' && vis.pivotGroup) {
         const strikeAmp = prop.hitFlash > 0 ? Math.min(0.62, prop.hitFlash * 0.28) : 0.04;
