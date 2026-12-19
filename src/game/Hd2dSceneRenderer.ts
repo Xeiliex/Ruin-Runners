@@ -4218,17 +4218,30 @@ export class Hd2dSceneRenderer {
       group.add(glyph);
       visual.glowMesh = glyph;
     } else if (prop.kind === 'resonanceTarget') {
-      // Volume V — Resonance Phase I: Distinct visual silhouettes per material class
-      // (4 = Timber Barricade, 1 = Resistant Waystone Pylon, 5 = Invalid Iron Survey Marker)
+      // Volume V — Phase III: Distinct visual silhouettes for all 6 material classes
+      // (4=Timber, 1=Stone, 5=Iron, 6=Bronze, 11=Vegetation, 13=Crystal)
       const isTimber = prop.materialId === 4;
       const isStone = prop.materialId === 1;
-      const baseColor = isTimber ? 0x7b5230 : isStone ? 0x6f6c63 : 0x434a54;
+      const isBronze = prop.materialId === 6;
+      const isVeg = prop.materialId === 11;
+      const isCrystal = prop.materialId === 13;
+      const baseColor = isTimber
+        ? 0x7b5230
+        : isStone
+          ? 0x6f6c63
+          : isBronze
+            ? 0xb8863b
+            : isVeg
+              ? 0x3b7a3d
+              : isCrystal
+                ? 0x38bdf8
+                : 0x434a54;
       const tMat = new THREE.MeshStandardMaterial({
         color: baseColor,
-        roughness: isTimber ? 0.86 : isStone ? 0.9 : 0.36,
-        metalness: isTimber || isStone ? 0.04 : 0.82,
-        emissive: new THREE.Color(0x0ea5e9),
-        emissiveIntensity: 0,
+        roughness: isCrystal ? 0.18 : isBronze ? 0.28 : isTimber || isVeg ? 0.86 : isStone ? 0.9 : 0.36,
+        metalness: isBronze ? 0.86 : isCrystal ? 0.22 : isTimber || isStone || isVeg ? 0.04 : 0.82,
+        emissive: new THREE.Color(isBronze ? 0xf59e0b : isCrystal ? 0x22d3ee : 0x0ea5e9),
+        emissiveIntensity: isCrystal ? 0.22 : 0,
       });
       this.disposableMats.push(tMat);
 
@@ -4236,17 +4249,23 @@ export class Hd2dSceneRenderer {
         ? new THREE.BoxGeometry(1.15, 1.35, 0.42)
         : isStone
           ? new THREE.CylinderGeometry(0.32, 0.46, 1.65, 6)
-          : new THREE.CylinderGeometry(0.16, 0.24, 1.48, 8);
+          : isBronze
+            ? new THREE.CylinderGeometry(0.46, 0.5, 0.18, 12)
+            : isVeg
+              ? new THREE.DodecahedronGeometry(0.55, 0)
+              : isCrystal
+                ? new THREE.OctahedronGeometry(0.46, 0)
+                : new THREE.CylinderGeometry(0.16, 0.24, 1.48, 8);
       this.disposableGeos.push(coreGeo);
       const coreMesh = new THREE.Mesh(coreGeo, tMat);
-      coreMesh.position.y = isTimber ? 0.675 : isStone ? 0.825 : 0.74;
+      coreMesh.position.y = isTimber ? 0.675 : isStone ? 0.825 : isBronze ? 1.05 : isVeg ? 0.55 : isCrystal ? 1.12 : 0.74;
+      if (isBronze) coreMesh.rotation.x = Math.PI * 0.5;
       coreMesh.castShadow = !this.isSoftwareGl;
       coreMesh.receiveShadow = !this.isSoftwareGl;
       group.add(coreMesh);
       visual.glowMesh = coreMesh;
 
       if (isTimber) {
-        // Crossbar planks + iron bracket hints so it unmistakably reads as a destructible timber barricade
         const plankGeo = new THREE.BoxGeometry(1.24, 0.16, 0.48);
         this.disposableGeos.push(plankGeo);
         for (const py of [0.38, 0.98]) {
@@ -4261,7 +4280,19 @@ export class Hd2dSceneRenderer {
         const cap = new THREE.Mesh(capGeo, tMat);
         cap.position.y = 1.68;
         group.add(cap);
-      } else {
+      } else if (isBronze) {
+        const standGeo = new THREE.BoxGeometry(0.18, 1.05, 0.24);
+        this.disposableGeos.push(standGeo);
+        const stand = new THREE.Mesh(standGeo, stoneMat);
+        stand.position.y = 0.525;
+        group.add(stand);
+      } else if (isCrystal) {
+        const baseGeo = new THREE.CylinderGeometry(0.28, 0.36, 0.55, 6);
+        this.disposableGeos.push(baseGeo);
+        const base = new THREE.Mesh(baseGeo, stoneMat);
+        base.position.y = 0.275;
+        group.add(base);
+      } else if (!isVeg) {
         const ringGeo = new THREE.TorusGeometry(0.3, 0.05, 6, 12);
         this.disposableGeos.push(ringGeo);
         const ring = new THREE.Mesh(ringGeo, tMat);
@@ -5535,6 +5566,9 @@ export class Hd2dSceneRenderer {
         const rMat = vis.glowMesh.material as THREE.MeshStandardMaterial;
         const isTimber = prop.materialId === 4;
         const isStone = prop.materialId === 1;
+        const isBronze = prop.materialId === 6;
+        const isVeg = prop.materialId === 11;
+        const isCrystal = prop.materialId === 13;
         if (prop.materialState === 'fractured' || prop.opened) {
           vis.group.scale.set(1.08, 0.18, 1.08);
           rMat.color.setHex(0x64748b);
@@ -5544,6 +5578,22 @@ export class Hd2dSceneRenderer {
           rMat.color.setHex(0x93c5fd);
           rMat.emissive.setHex(0x3b82f6);
           rMat.emissiveIntensity = 0.42 + Math.sin(t * 9.0 + prop.id) * 0.18 + (prop.hitFlash > 0 ? 0.5 : 0);
+        } else if (prop.materialState === 'amplifying') {
+          vis.group.scale.set(1.06, 1.06, 1.06);
+          rMat.color.setHex(0xfde68a);
+          rMat.emissive.setHex(0xf59e0b);
+          rMat.emissiveIntensity = 0.46 + Math.sin(t * 7.5 + prop.id) * 0.16;
+        } else if (prop.materialState === 'desiccated') {
+          vis.group.scale.set(0.92, 0.9, 0.92);
+          rMat.color.setHex(0x9c7f41);
+          rMat.emissive.setHex(0xb45309);
+          rMat.emissiveIntensity = 0.14;
+        } else if (prop.materialState === 'charged') {
+          vis.group.scale.set(1.08, 1.08, 1.08);
+          vis.glowMesh.rotation.y = t * 2.4;
+          rMat.color.setHex(0x7dd3fc);
+          rMat.emissive.setHex(0x22d3ee);
+          rMat.emissiveIntensity = 0.65 + Math.sin(t * 6.0 + prop.id) * 0.22;
         } else if (prop.materialState === 'brittle') {
           vis.group.scale.set(1, 1, 1);
           rMat.color.setHex(isStone ? 0xcbd5e1 : 0xbde7f5);
@@ -5551,9 +5601,12 @@ export class Hd2dSceneRenderer {
           rMat.emissiveIntensity = 0.28 + Math.sin(t * 5.2 + prop.id) * 0.1 + (prop.hitFlash > 0 ? 0.55 : 0);
         } else {
           vis.group.scale.set(1, 1, 1);
+          if (isCrystal) vis.glowMesh.rotation.y = t * 0.9;
           const defaultIron = prop.transmutable === false ? 0x373c44 : 0x526072;
-          rMat.color.setHex(isTimber ? 0x7b5230 : isStone ? 0x6f6c63 : defaultIron);
-          rMat.emissiveIntensity = prop.hitFlash > 0 ? 0.45 : 0;
+          rMat.color.setHex(
+            isTimber ? 0x7b5230 : isStone ? 0x6f6c63 : isBronze ? 0xb8863b : isVeg ? 0x3b7a3d : isCrystal ? 0x38bdf8 : defaultIron
+          );
+          rMat.emissiveIntensity = isCrystal ? 0.22 : prop.hitFlash > 0 ? 0.45 : 0;
         }
       }
       if (prop.kind === 'tollBell' && vis.pivotGroup) {

@@ -31,6 +31,7 @@ import {
   TOLLHOUSE_VAULT_DOOR_ID,
 } from './TollBellProgression';
 import { ResonanceSimulation } from './ResonanceSimulation';
+import { AlchemyEconomy } from './AlchemyEconomy';
 import { resolveEquipmentVisualFromSave } from './rendering/character/ModularCharacter';
 import {
   COURTYARD_Z_MAX,
@@ -109,6 +110,7 @@ export class GameEngine {
   private renderer: Hd2dSceneRenderer;
   private envState = new EnvironmentalState();
   private resonanceSim = new ResonanceSimulation();
+  private alchemyEconomy = new AlchemyEconomy();
   private nextResonanceCmdSeq = 1;
   private benchmarkRecorder = new BenchmarkRecorder();
   private physics = new PhysicsWorld();
@@ -4119,6 +4121,17 @@ export class GameEngine {
         return true;
       }
       if (prop.kind === 'resonanceTarget' && prop.targetId) {
+        const currentTarget = this.resonanceSim.getTarget(prop.targetId);
+        // Controlled Crystal discharge when already charged at capacity (or shift-free toggle on interact).
+        if (currentTarget && currentTarget.materialId === 13 && (currentTarget.storedCharges ?? 0) >= 2) {
+          const dis = this.resonanceSim.dischargeCrystal(prop.targetId, this.player.hero);
+          this.syncResonanceProps();
+          sound.playLoreDiscovery();
+          this.spawnParticles(prop.x, prop.y - 36, '#22d3ee', 20, 'spark', prop.z);
+          this.spawnFloatingNumber(prop.x, prop.y - 58, `+${dis.released} RESONANCE`, '#22d3ee', true, prop.z);
+          this.showToast(`Crystal discharged +${dis.released} Borrowed Resonance! [${dis.remainingResource} available]`, 2.8);
+          return true;
+        }
         const res = this.resonanceSim.executeCommand(
           {
             commandId: `cmd_${this.nextResonanceCmdSeq++}_${prop.targetId}`,
@@ -4288,13 +4301,22 @@ export class GameEngine {
     this.cameraX = Math.max(0, Math.min(this.worldLength - CAMERA_VIEW_W, this.player.x - CAMERA_VIEW_W * 0.45));
     const transT0 = performance.now();
     this.renderer.dispose();
+    const disposeMs = performance.now() - transT0;
+    const constructT0 = performance.now();
     const roomStage: StageConfig = roomInfo
       ? { ...this.stage, name: roomInfo.name, theme: roomInfo.theme }
       : this.stage;
     this.renderer = new Hd2dSceneRenderer(this.mountEl, roomStage, this.worldLength, this.platforms);
     this.renderer.setWeather(this.envState.getWeather());
     this.renderer.attachBenchmarkRecorder(this.benchmarkRecorder);
-    this.benchmarkRecorder.recordChamberTransitionMs(performance.now() - transT0);
+    const constructMs = performance.now() - constructT0;
+    const totalMs = disposeMs + constructMs;
+    this.benchmarkRecorder.recordChamberTransitionMs(totalMs);
+    if (typeof console !== 'undefined') {
+      console.info(
+        `[TransitionProfile] total=${totalMs.toFixed(1)}ms dispose=${disposeMs.toFixed(1)}ms construct=${constructMs.toFixed(1)}ms`
+      );
+    }
     this.showBanner(roomInfo ? roomInfo.name.toUpperCase() : this.stage.name.toUpperCase(), 2.2);
   }
 
@@ -5811,9 +5833,15 @@ export class GameEngine {
                 ? 'Attack to Shatter!'
                 : report.state === 'conducting'
                   ? 'Conducting Active'
-                  : report.eligibility === 'eligible'
-                    ? `[F / A] ${report.process} (Cost: ${report.resourceCost} · Have: ${this.resonanceSim.getBorrowedResonance()})`
-                    : `[F / A] Inspect (0 Cost)`;
+                  : report.state === 'amplifying'
+                    ? 'Amplifying (1.25×)'
+                    : report.state === 'desiccated'
+                      ? 'Desiccated (1.5× Dmg)'
+                      : report.state === 'charged'
+                        ? `[F / A] ${(this.resonanceSim.getTarget(prop.targetId)?.storedCharges ?? 0) >= 2 ? 'Discharge Crystal' : 'Store 1 Charge'}`
+                        : report.eligibility === 'eligible'
+                          ? `[F / A] ${report.process} (Cost: ${report.resourceCost} · Have: ${this.resonanceSim.getBorrowedResonance()})`
+                          : `[F / A] Inspect (0 Cost)`;
           this.interactPrompt = `${report.label} ${stateBadge} [${report.materialName} · HP:${report.hp}/${report.maxHp} · ${envBadge}] — ${report.expectedOutcome} · ${actionHint}`;
         }
       } else if (prop.kind === 'secretDoor') {
