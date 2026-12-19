@@ -152,18 +152,26 @@ export interface Hd2dRenderState {
 }
 
 // ==================== SOFTWARE WEBGL DETECTION & PACING ====================
+let cachedIsSoftwareGl: boolean | null = null;
+
 function detectSoftwareWebGL(): boolean {
+  if (cachedIsSoftwareGl !== null) return cachedIsSoftwareGl;
   try {
     const probe = document.createElement('canvas');
     const gl = probe.getContext('webgl2') || probe.getContext('webgl');
-    if (!gl) return true;
+    if (!gl) {
+      cachedIsSoftwareGl = true;
+      return true;
+    }
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const rendererStr = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : '';
     const isSoft = /SwiftShader|llvmpipe|Software|Mesa OffScreen|Basic Render/i.test(rendererStr);
     const lose = gl.getExtension('WEBGL_lose_context');
     if (lose) lose.loseContext();
+    cachedIsSoftwareGl = isSoft;
     return isSoft;
   } catch {
+    cachedIsSoftwareGl = false;
     return false;
   }
 }
@@ -800,6 +808,7 @@ export class Hd2dSceneRenderer {
     this.worldLen3d = worldLength * WORLD_SCALE;
     this.atm = THEME_ATMOSPHERES[stage.theme];
     this.weather = this.atm.defaultWeather;
+    const profT0 = performance.now();
     this.isSoftwareGl = detectSoftwareWebGL();
 
     // 1. Mount WebGL Renderer
@@ -808,6 +817,7 @@ export class Hd2dSceneRenderer {
       powerPreference: 'high-performance',
       alpha: false,
     });
+    const profWebglMs = performance.now() - profT0;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
@@ -840,10 +850,12 @@ export class Hd2dSceneRenderer {
     this.scene.background = new THREE.Color(this.atm.fogColor);
     this.scene.fog = new THREE.FogExp2(this.atm.fogColor, this.atm.fogDensity);
 
+    const profPmremT0 = performance.now();
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.envRenderTarget = this.pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     this.scene.environment = this.envRenderTarget.texture;
     this.scene.environmentIntensity = 0.2;
+    const profPmremMs = performance.now() - profPmremT0;
 
     // 4. Curvilinear Stage Spine + Tilted Isometric-Style Diorama Camera (16:9 widescreen, exact 1120px sim span at z = 0)
     this.stagePath = new StagePathCurve(
@@ -858,12 +870,14 @@ export class Hd2dSceneRenderer {
     const maxAniso = this.isSoftwareGl
       ? 1
       : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    const profTexT0 = performance.now();
     this.textures = createThemeTextureSet(stage.theme, maxAniso);
     this.softGlowTex = createSoftGlowTexture();
     this.skyTex = createSkyBackdropTexture(this.atm);
     this.rayTex = createLightShaftTexture(this.atm.rayColor);
     this.fogBaseTex = createFogRibbonTexture();
     this.snowField = new SnowField(worldLength);
+    const profTexMs = performance.now() - profTexT0;
 
     // 6. Shared Dynamic Geometries
     this.unitPlaneGeo = new THREE.PlaneGeometry(1, 1);
@@ -1058,6 +1072,7 @@ export class Hd2dSceneRenderer {
 
     // 9b. Volume IV-B Alina Character Benchmark Rigs (Approach C: Refined Voxel, Approach D: Handcrafted Hybrid)
     // Default renderer remains Classic (Mode A) until user reviews A/B/C/D via F10 or HUD selector!
+    const profRigT0 = performance.now();
     this.alinaVoxelRig = new AlinaVoxelRig(!this.isSoftwareGl);
     this.alinaVoxelRig.root.visible = false;
     this.scene.add(this.alinaVoxelRig.root);
@@ -1067,6 +1082,12 @@ export class Hd2dSceneRenderer {
     this.scene.add(this.alinaHybridRig.root);
     this.foundry = new FoundryAlina(this.alinaHybridRig, !this.isSoftwareGl);
     this.scene.add(this.foundry.root);
+    const profRigMs = performance.now() - profRigT0;
+    if (typeof console !== 'undefined') {
+      console.info(
+        `[ConstructProfile] theme=${stage.theme} webgl=${profWebglMs.toFixed(1)}ms pmrem=${profPmremMs.toFixed(1)}ms tex=${profTexMs.toFixed(1)}ms rigs=${profRigMs.toFixed(1)}ms total=${(performance.now() - profT0).toFixed(1)}ms`
+      );
+    }
 
     // Volume IV-B (P0): Optional F7 Character Grounding Debug Overlay
     this.groundingDebug = new CharacterGroundingDebug();
