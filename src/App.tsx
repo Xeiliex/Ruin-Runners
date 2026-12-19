@@ -528,6 +528,8 @@ export default function App() {
               else eng.startBenchmark(scenario);
             }}
             onExportBenchmark={(fmt) => engineRef.current?.exportBenchmark(fmt)}
+            onCraftAlchemy={(recipeId, cancelled) => engineRef.current?.craftAlchemyPreparation(recipeId, cancelled)}
+            onArmAlchemy={(recipeId) => engineRef.current?.armAlchemyPreparation(recipeId)}
             onAction={handleHudAction}
           />
         )}

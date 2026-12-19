@@ -391,6 +391,12 @@ export interface HudSnapshot {
     telegraphKind?: 'gold' | 'crimson';
   } | null;
   interactPrompt: string | null;
+  alchemyState?: {
+    borrowedResonance: number;
+    reagents: { heartwood_resin: number; cinder_ash: number; copper_filings: number };
+    preparations: { fracturing_charge: number; conductive_oil: number; stabilizing_salve: number };
+    armedPreparation: 'fracturing_charge' | 'conductive_oil' | 'stabilizing_salve' | null;
+  };
   level: number;
   xp: number;
   xpToNext: number;
@@ -670,7 +676,8 @@ export interface WorldProp {
     | 'sideQuestKey'
     | 'secretDoor'
     | 'loreTablet'
-    | 'resonanceTarget';
+    | 'resonanceTarget'
+    | 'reagentPickup';
   x: number;
   y: number;
   z?: number;
@@ -694,6 +701,9 @@ export interface WorldProp {
   materialState?: 'intact' | 'brittle' | 'conducting' | 'amplifying' | 'desiccated' | 'charged' | 'fractured';
   /** Volume V Phase II: marks conductive iron vs non-transmutable marker visually. */
   transmutable?: boolean;
+  /** Volume V Phase III-B: reagent pickup identifier & kind. */
+  pickupId?: string;
+  reagentId?: 'heartwood_resin' | 'cinder_ash' | 'copper_filings';
   requiresKey?: boolean;
   /** Entrance stays sealed by Brasswright resonance until its linked Toll-Bell is rung. */
   requiresBell?: boolean;

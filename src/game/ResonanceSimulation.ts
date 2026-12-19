@@ -5,6 +5,11 @@ import {
 } from './rendering/voxel/MaterialRegistry';
 import { VoxelMaterialId } from './rendering/voxel/VoxelTypes';
 import type { EnvResidueKind, EnvironmentalState } from './rendering/EnvironmentalState';
+import {
+  PREPARATION_RECIPES,
+  type AlchemyEconomy,
+  type PreparationId,
+} from './AlchemyEconomy';
 
 /**
  * Project Volumetric — Volume V: Resonance (Phase II — Material Affinity & Environmental Resonance)
@@ -122,6 +127,8 @@ export interface TransmutationCommand {
   targetId: string;
   process?: TransmutationProcess;
   sourceActor?: string;
+  /** Optional armed experimental preparation to consume atomically on success. */
+  preparationId?: PreparationId;
   issuedAtSimTime: number;
 }
 
@@ -642,10 +649,11 @@ export class ResonanceSimulation {
    */
   public findConductionTarget(
     source: ResonanceTargetState,
-    envState?: EnvironmentalState | null
+    envState?: EnvironmentalState | null,
+    bonusRadiusPx = 0
   ): ResonanceTargetState | null {
     const rule = getMaterialInteractionRule(source.materialId);
-    const maxR = rule?.maxConductionRadiusPx ?? 260;
+    const maxR = (rule?.maxConductionRadiusPx ?? 260) + Math.max(0, bonusRadiusPx);
 
     let best: ResonanceTargetState | null = null;
     let bestDist = Infinity;
@@ -753,11 +761,12 @@ export class ResonanceSimulation {
 
   /**
    * Executes a validated, atomic transmutation command with pause & duplicate protection.
-   * Guarantees resources are expended strictly once on success and never on rejection.
+   * Consumes optional `preparationId` atomically ONLY on success.
    */
   public executeCommand(
     cmd: TransmutationCommand,
-    envState?: EnvironmentalState | null
+    envState?: EnvironmentalState | null,
+    alchemy?: AlchemyEconomy | null
   ): TransmutationResult {
     const actor = cmd.sourceActor ?? 'alina';
 
@@ -918,8 +927,21 @@ export class ResonanceSimulation {
     const rule = getMaterialInteractionRule(target.materialId);
     const processCost = rule?.baseResourceCost ?? 0;
 
+    // Resolve optional armed experimental preparation modifiers (consumed ONLY on success).
+    const prepRecipe =
+      cmd.preparationId && alchemy && alchemy.getPreparationCount(cmd.preparationId) > 0
+        ? PREPARATION_RECIPES[cmd.preparationId]
+        : null;
+    const prepRadiusBonus =
+      evalRes.process === 'conduct' ? (prepRecipe?.conductionRadiusBonusPx ?? 0) : 0;
+    const prepDurationBonus = prepRecipe?.durationBonusSec ?? 0;
+    const prepDamageBonus =
+      evalRes.process === 'embrittle' || evalRes.process === 'fracture'
+        ? (prepRecipe?.damageMultiplierBonus ?? 0)
+        : 0;
+
     if (evalRes.process === 'conduct') {
-      const recipient = this.findConductionTarget(target, envState);
+      const recipient = this.findConductionTarget(target, envState, prepRadiusBonus);
       if (!recipient) {
         target.pulseTimer = 0.35;
         const ev = this.pushEvent({
@@ -978,15 +1000,37 @@ export class ResonanceSimulation {
     target.transmutedAtSimTime = this.simTimeSec;
     target.pulseTimer = 0.85;
 
+    const appliedModifiers: string[] = [...evalRes.modifiers];
+    let prepConsumed = false;
+    if (prepRecipe && alchemy && (prepRadiusBonus > 0 || prepDurationBonus > 0 || prepDamageBonus > 0)) {
+      prepConsumed = alchemy.consumePreparation(prepRecipe.id);
+      if (prepConsumed) appliedModifiers.push(`prep:${prepRecipe.id}`);
+    }
+
+    // Consume one active Bronze amplification strictly once on a compatible non-amplify/non-store event!
+    let bronzeBoost = 1;
+    if (evalRes.process !== 'amplify' && evalRes.process !== 'store') {
+      for (const other of this.targets.values()) {
+        if (other.targetId !== target.targetId && other.state === 'amplifying' && other.conductTimer > 0) {
+          bronzeBoost = other.amplificationFactor ?? 1.25;
+          other.state = 'intact';
+          other.conductTimer = 0;
+          other.amplificationFactor = 1;
+          appliedModifiers.push(`bronze_amplified_${bronzeBoost}x`);
+          break; // Strictly non-recursive: consume at most ONE Bronze amplifier!
+        }
+      }
+    }
+
     let secondaryEvent: ResonanceEvent | null = null;
     let secondaryTargetId: string | undefined;
     let secondaryOutcome: string | undefined;
 
     if (evalRes.process === 'conduct') {
       target.state = 'conducting';
-      target.conductTimer = rule?.durationSec ?? EXPERIMENTAL_CONDUCT_DURATION_SEC;
+      target.conductTimer = (rule?.durationSec ?? EXPERIMENTAL_CONDUCT_DURATION_SEC) + prepDurationBonus;
       // Bounded single-hop conduction to strictly ONE compatible nearby target!
-      const sec = this.findConductionTarget(target, envState);
+      const sec = this.findConductionTarget(target, envState, prepRadiusBonus);
       if (sec) {
         const secPrev = sec.state;
         const secEnv = readEnvConditions(
@@ -998,7 +1042,7 @@ export class ResonanceSimulation {
         const secEval = evaluateMaterialProcess(sec, secEnv);
         if (secEval.eligibility === 'eligible' && secEval.process !== 'none') {
           sec.state = 'brittle';
-          sec.damageMultiplier = secEval.damageMultiplier;
+          sec.damageMultiplier = +(secEval.damageMultiplier * bronzeBoost).toFixed(2);
           sec.transmutedAtSimTime = this.simTimeSec;
           sec.pulseTimer = 0.85;
           target.lastSecondaryTargetId = sec.targetId;
@@ -1016,19 +1060,22 @@ export class ResonanceSimulation {
             resultingState: sec.state,
             resourceSpent: 0,
             remainingHp: sec.hp,
-            modifiers: [...evalRes.modifiers, ...secEval.modifiers, 'conducted_single_hop'],
+            modifiers: [...appliedModifiers, ...secEval.modifiers, 'conducted_single_hop'],
             reason: `Conducted from ${target.targetId}`,
           });
         }
       }
     } else if (evalRes.process === 'amplify') {
       target.state = 'amplifying';
-      target.conductTimer = rule?.durationSec ?? EXPERIMENTAL_AMPLIFY_DURATION_SEC;
+      target.conductTimer = (rule?.durationSec ?? EXPERIMENTAL_AMPLIFY_DURATION_SEC) + prepDurationBonus;
       target.amplificationFactor = rule?.amplificationFactor ?? 1.25;
     } else if (evalRes.process === 'desiccate') {
       target.state = 'desiccated';
-      target.conductTimer = rule?.durationSec ?? EXPERIMENTAL_DESICCATE_DURATION_SEC;
-      target.damageMultiplier = evalRes.damageMultiplier;
+      target.conductTimer = (rule?.durationSec ?? EXPERIMENTAL_DESICCATE_DURATION_SEC) + prepDurationBonus;
+      target.damageMultiplier = +(evalRes.damageMultiplier * bronzeBoost).toFixed(2);
+      if (envState) {
+        envState.adjustCellMoisture(target.simX, target.simZ, -0.5);
+      }
     } else if (evalRes.process === 'store') {
       const cap = rule?.storageCapacity ?? EXPERIMENTAL_CRYSTAL_CAPACITY;
       const current = target.storedCharges ?? 0;
@@ -1048,10 +1095,10 @@ export class ResonanceSimulation {
       }
       target.storedCharges = current + processCost;
       target.state = 'charged';
-      target.conductTimer = rule?.durationSec ?? EXPERIMENTAL_CRYSTAL_DURATION_SEC;
+      target.conductTimer = (rule?.durationSec ?? EXPERIMENTAL_CRYSTAL_DURATION_SEC) + prepDurationBonus;
     } else {
       target.state = 'brittle';
-      target.damageMultiplier = evalRes.damageMultiplier;
+      target.damageMultiplier = +((evalRes.damageMultiplier + prepDamageBonus) * bronzeBoost).toFixed(2);
     }
 
     const ev = this.pushEvent({
@@ -1068,7 +1115,7 @@ export class ResonanceSimulation {
       remainingHp: target.hp,
       secondaryTargetId,
       secondaryOutcome,
-      modifiers: evalRes.modifiers,
+      modifiers: appliedModifiers,
       reason: evalRes.process,
     });
 

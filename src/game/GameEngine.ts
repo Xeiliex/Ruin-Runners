@@ -31,7 +31,7 @@ import {
   TOLLHOUSE_VAULT_DOOR_ID,
 } from './TollBellProgression';
 import { ResonanceSimulation } from './ResonanceSimulation';
-import { AlchemyEconomy } from './AlchemyEconomy';
+import { AlchemyEconomy, type PreparationId, type ReagentId } from './AlchemyEconomy';
 import { resolveEquipmentVisualFromSave } from './rendering/character/ModularCharacter';
 import {
   COURTYARD_Z_MAX,
@@ -111,6 +111,8 @@ export class GameEngine {
   private envState = new EnvironmentalState();
   private resonanceSim = new ResonanceSimulation();
   private alchemyEconomy = new AlchemyEconomy();
+  private armedPreparation: PreparationId | null = null;
+  private nextAlchemyCraftSeq = 1;
   private nextResonanceCmdSeq = 1;
   private benchmarkRecorder = new BenchmarkRecorder();
   private physics = new PhysicsWorld();
@@ -1051,6 +1053,8 @@ export class GameEngine {
       materialId?: number;
       materialState?: 'intact' | 'brittle' | 'conducting' | 'amplifying' | 'desiccated' | 'charged' | 'fractured';
       transmutable?: boolean;
+      pickupId?: string;
+      reagentId?: ReagentId;
       requiresKey?: boolean;
       requiresBell?: boolean;
       roomKind?: 'alcove' | 'vault' | 'crypt';
@@ -1154,6 +1158,9 @@ export class GameEngine {
 
       // Volume V — Resonance Phase I: Three controlled material targets (Eligible Timber, Resistant Stone, Invalid Iron).
       this.resonanceSim = new ResonanceSimulation();
+      this.alchemyEconomy = new AlchemyEconomy();
+      this.armedPreparation = null;
+      this.nextAlchemyCraftSeq = 1;
       this.nextResonanceCmdSeq = 1;
       const baseResX = Math.round(len * 0.16);
       this.resonanceSim.seedTollhousePrototypeTargets(baseResX, GROUND_Y, -34);
@@ -1168,6 +1175,24 @@ export class GameEngine {
           materialId: rt.materialId,
           materialState: rt.state,
           transmutable: rt.transmutable,
+        });
+      }
+
+      // Volume V Phase III-B: Three recoverable reagent pickups (each claimed strictly once).
+      const reagentSpots: Array<{ pickupId: string; reagentId: ReagentId; label: string; dx: number; dz: number }> = [
+        { pickupId: 'tollhouse_reagent_resin_01', reagentId: 'heartwood_resin', label: 'Heartwood Resin', dx: -165, dz: 14 },
+        { pickupId: 'tollhouse_reagent_ash_01', reagentId: 'cinder_ash', label: 'Cinder Ash', dx: -95, dz: 24 },
+        { pickupId: 'tollhouse_reagent_copper_01', reagentId: 'copper_filings', label: 'Copper Filings', dx: -25, dz: 18 },
+      ];
+      for (const rs of reagentSpots) {
+        propSpecs.push({
+          kind: 'reagentPickup',
+          x: baseResX + rs.dx,
+          y: GROUND_Y,
+          z: rs.dz,
+          label: rs.label,
+          pickupId: rs.pickupId,
+          reagentId: rs.reagentId,
         });
       }
     }
@@ -1210,6 +1235,8 @@ export class GameEngine {
         materialId: p.materialId,
         materialState: p.materialState,
         transmutable: p.transmutable,
+        pickupId: p.pickupId,
+        reagentId: p.reagentId,
         requiresKey: p.requiresKey,
         requiresBell: p.requiresBell,
         unlocked: p.kind === 'secretDoor' ? !p.requiresKey && !p.requiresBell : undefined,
@@ -4120,10 +4147,28 @@ export class GameEngine {
         this.triggerTollBell(prop);
         return true;
       }
+      if (prop.kind === 'reagentPickup' && prop.pickupId && prop.reagentId && !prop.opened) {
+        const sr = this.alchemyEconomy.recoverSalvage(prop.pickupId, prop.reagentId, 1);
+        if (sr.status === 'recovered') {
+          prop.opened = true;
+          sound.playPhozon();
+          this.spawnParticles(prop.x, prop.y - 24, '#fde047', 12, 'spark', prop.z);
+          this.spawnFloatingNumber(prop.x, prop.y - 46, `+1 ${prop.label ?? prop.reagentId}`, '#fde047', false, prop.z);
+          this.showToast(sr.message, 2.4);
+        } else {
+          this.showToast(sr.message, 2.2);
+        }
+        return true;
+      }
       if (prop.kind === 'resonanceTarget' && prop.targetId) {
         const currentTarget = this.resonanceSim.getTarget(prop.targetId);
-        // Controlled Crystal discharge when already charged at capacity (or shift-free toggle on interact).
-        if (currentTarget && currentTarget.materialId === 13 && (currentTarget.storedCharges ?? 0) >= 2) {
+        // Controlled Crystal discharge supports ANY stored quantity (>= 1), including partial discharge when pool is 0!
+        if (
+          currentTarget &&
+          currentTarget.materialId === 13 &&
+          (currentTarget.storedCharges ?? 0) >= 1 &&
+          ((currentTarget.storedCharges ?? 0) >= 2 || this.resonanceSim.getBorrowedResonance() === 0)
+        ) {
           const dis = this.resonanceSim.dischargeCrystal(prop.targetId, this.player.hero);
           this.syncResonanceProps();
           sound.playLoreDiscovery();
@@ -4137,10 +4182,15 @@ export class GameEngine {
             commandId: `cmd_${this.nextResonanceCmdSeq++}_${prop.targetId}`,
             targetId: prop.targetId,
             sourceActor: this.player.hero,
+            preparationId: this.armedPreparation ?? undefined,
             issuedAtSimTime: this.resonanceSim.getSimTimeSec(),
           },
-          this.envState
+          this.envState,
+          this.alchemyEconomy
         );
+        if (res.status === 'applied' && this.armedPreparation && this.alchemyEconomy.getPreparationCount(this.armedPreparation) === 0) {
+          this.armedPreparation = null;
+        }
         prop.hitFlash = 0.22;
         this.syncResonanceProps();
         if (res.status === 'applied') {
@@ -4265,6 +4315,7 @@ export class GameEngine {
       position: { x: this.player.x, y: this.player.y, z: this.player.z, grounded: this.player.grounded },
       envSnapshot: this.envState.serialize(),
       resonanceSnapshot: this.resonanceSim.serialize(),
+      alchemySnapshot: this.alchemyEconomy.serialize(),
     };
   }
 
@@ -4283,6 +4334,9 @@ export class GameEngine {
     this.envState.deserialize(world.envSnapshot);
     if (world.resonanceSnapshot) {
       this.resonanceSim.restore(world.resonanceSnapshot);
+    }
+    if (world.alchemySnapshot) {
+      this.alchemyEconomy.restore(world.alchemySnapshot);
     }
     Object.assign(this.player, world.position, {
       vx: 0, vy: 0, vz: 0, action: 'idle', actionTimer: 0, comboWindow: 0,
@@ -4429,6 +4483,7 @@ export class GameEngine {
           cells: [],
         },
         resonanceSnapshot: this.resonanceSim.serialize(),
+        alchemySnapshot: this.alchemyEconomy.serialize(),
       };
       this.secretRooms.set(doorProp.id, savedRoom);
     }
@@ -5821,6 +5876,8 @@ export class GameEngine {
         this.interactPrompt = `Press [F / A] to Read Inscription · ${prop.label ?? 'Ancient Brasswright Stele'}`;
       } else if (prop.kind === 'tollBell') {
         this.interactPrompt = getTollBellPrompt(prop, this.props);
+      } else if (prop.kind === 'reagentPickup' && !prop.opened) {
+        this.interactPrompt = `Press [F / A] to Recover ${prop.label ?? 'Reagent'} (+1)`;
       } else if (prop.kind === 'resonanceTarget' && prop.targetId) {
         const report = this.resonanceSim.inspectTarget(prop.targetId, this.envState);
         if (report) {
@@ -6069,6 +6126,20 @@ export class GameEngine {
           }
         : null,
       interactPrompt: this.interactPrompt,
+      alchemyState: {
+        borrowedResonance: this.resonanceSim.getBorrowedResonance(),
+        reagents: {
+          heartwood_resin: this.alchemyEconomy.getReagentCount('heartwood_resin'),
+          cinder_ash: this.alchemyEconomy.getReagentCount('cinder_ash'),
+          copper_filings: this.alchemyEconomy.getReagentCount('copper_filings'),
+        },
+        preparations: {
+          fracturing_charge: this.alchemyEconomy.getPreparationCount('fracturing_charge'),
+          conductive_oil: this.alchemyEconomy.getPreparationCount('conductive_oil'),
+          stabilizing_salve: this.alchemyEconomy.getPreparationCount('stabilizing_salve'),
+        },
+        armedPreparation: this.armedPreparation,
+      },
       level: this.save.level,
       xp: this.save.xp,
       xpToNext: xpForNextLevel(this.save.level),
@@ -6118,6 +6189,32 @@ export class GameEngine {
     this.recentToastTimer = 2.6;
     this.emitHud();
     return next;
+  }
+
+  public craftAlchemyPreparation(recipeId: PreparationId, cancelled = false) {
+    const res = this.alchemyEconomy.craftPreparation(
+      `craft_${this.nextAlchemyCraftSeq++}_${recipeId}`,
+      recipeId,
+      cancelled
+    );
+    if (res.status === 'crafted') {
+      sound.playForge();
+    } else if (res.status !== 'cancelled') {
+      sound.playShieldClang();
+    }
+    this.showToast(res.message, 2.5);
+    this.emitHud();
+    return res;
+  }
+
+  public armAlchemyPreparation(recipeId: PreparationId | null) {
+    if (recipeId && this.alchemyEconomy.getPreparationCount(recipeId) <= 0) {
+      this.showToast(`No ${recipeId} available to arm.`, 2.0);
+      return;
+    }
+    this.armedPreparation = recipeId;
+    this.showToast(recipeId ? `Armed ${recipeId} for next compatible transmutation.` : 'Disarmed preparation.', 2.0);
+    this.emitHud();
   }
 
   public toggleAlinaVoxelComparison(): string {

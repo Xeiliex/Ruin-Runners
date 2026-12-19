@@ -4238,6 +4238,27 @@ export class Hd2dSceneRenderer {
       glyph.position.set(0, 2.16, 0.04);
       group.add(glyph);
       visual.glowMesh = glyph;
+    } else if (prop.kind === 'reagentPickup') {
+      const rColor =
+        prop.reagentId === 'heartwood_resin'
+          ? 0xd97706
+          : prop.reagentId === 'cinder_ash'
+            ? 0x94a3b8
+            : 0xc27848;
+      const pouchGeo = new THREE.OctahedronGeometry(0.28, 0);
+      const pouchMat = new THREE.MeshStandardMaterial({
+        color: rColor,
+        emissive: new THREE.Color(rColor),
+        emissiveIntensity: 0.32,
+        roughness: 0.42,
+        metalness: prop.reagentId === 'copper_filings' ? 0.72 : 0.08,
+      });
+      this.disposableGeos.push(pouchGeo);
+      this.disposableMats.push(pouchMat);
+      const mesh = new THREE.Mesh(pouchGeo, pouchMat);
+      mesh.position.y = 0.42;
+      group.add(mesh);
+      visual.glowMesh = mesh;
     } else if (prop.kind === 'resonanceTarget') {
       // Volume V — Phase III: Distinct visual silhouettes for all 6 material classes
       // (4=Timber, 1=Stone, 5=Iron, 6=Bronze, 11=Vegetation, 13=Crystal)
@@ -5582,6 +5603,11 @@ export class Hd2dSceneRenderer {
         vis.glowMesh.rotation.y = t * 1.8;
         vis.glowMesh.position.y = 2.16 + Math.sin(t * 3.0 + prop.glowPhase) * 0.1;
         vis.glowMesh.scale.setScalar(prop.opened ? 0.65 : 1.0);
+      }
+      if (prop.kind === 'reagentPickup' && vis.glowMesh) {
+        vis.group.visible = !prop.opened;
+        vis.glowMesh.rotation.y = t * 2.1 + prop.id;
+        vis.glowMesh.position.y = 0.42 + Math.sin(t * 3.4 + prop.id) * 0.08;
       }
       if (prop.kind === 'resonanceTarget' && vis.glowMesh instanceof THREE.Mesh) {
         const rMat = vis.glowMesh.material as THREE.MeshStandardMaterial;

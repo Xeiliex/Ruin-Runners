@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ArrowRight, CheckCircle2, Flame, Pause, RefreshCw, Shield, Sparkles, Volume2, VolumeX, Zap } from 'lucide-react';
 import {
   ARTIFICIAL_BELLS,
@@ -45,6 +46,13 @@ interface CombatHudProps {
   onToggleGroundingDebug?: () => void;
   onToggleBenchmarkRecord?: (scenario: string) => void;
   onExportBenchmark?: (format: 'json' | 'csv') => void;
+  onCraftAlchemy?: (
+    recipeId: 'fracturing_charge' | 'conductive_oil' | 'stabilizing_salve',
+    cancelled?: boolean
+  ) => void;
+  onArmAlchemy?: (
+    recipeId: 'fracturing_charge' | 'conductive_oil' | 'stabilizing_salve' | null
+  ) => void;
   onAction: (
     action:
       | 'attack'
@@ -79,8 +87,11 @@ export function CombatHud({
   onToggleGroundingDebug,
   onToggleBenchmarkRecord,
   onExportBenchmark,
+  onCraftAlchemy,
+  onArmAlchemy,
   onAction,
 }: CombatHudProps) {
+  const [alchemyOpen, setAlchemyOpen] = useState(false);
   const activeHero = hud.activeHero;
   const activeProfile = HERO_PROFILES[activeHero];
   const roster = partyRoster ?? playableHeroes(completedFinale);
@@ -1022,8 +1033,91 @@ export function CombatHud({
               >
                 ×{hud.rations} <kbd className="text-[10px] font-mono">{keyHeal}</kbd>
               </button>
+              {hud.alchemyState && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setAlchemyOpen((v) => !v);
+                  }}
+                  title="Experimental Alchemy & Preparations"
+                  className={`px-2 py-1.5 border rounded-lg whitespace-nowrap ${
+                    alchemyOpen || hud.alchemyState.armedPreparation
+                      ? 'bg-[#123244] border-[#38bdf8] text-[#7dd3fc]'
+                      : 'bg-[#1e1b24] hover:bg-[#2a2434] border-[#4b435c] text-[#cbd5e1]'
+                  }`}
+                >
+                  Alch · {hud.alchemyState.borrowedResonance}R
+                </button>
+              )}
             </div>
           </div>
+          {alchemyOpen && hud.alchemyState && (
+            <div className="pointer-events-auto mt-1.5 w-[340px] max-w-[92vw] self-end rounded-xl border border-[#3a4b5c] bg-[#12161d]/95 p-2.5 text-[11px] text-[#e2e8f0] shadow-xl">
+              <div className="flex items-center justify-between border-b border-[#293544] pb-1.5 mb-2">
+                <span className="font-semibold text-[#7dd3fc]">
+                  Alchemy (Resonance: {hud.alchemyState.borrowedResonance})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAlchemyOpen(false)}
+                  className="text-[10px] text-[#94a3b8] hover:text-white"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="flex gap-2 text-[10px] text-[#cbd5e1] mb-2">
+                <span>Resin: {hud.alchemyState.reagents.heartwood_resin}</span>
+                <span>Ash: {hud.alchemyState.reagents.cinder_ash}</span>
+                <span>Copper: {hud.alchemyState.reagents.copper_filings}</span>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {([
+                  ['fracturing_charge', 'Fracturing (+0.5×)', '1 Resin + 1 Ash'],
+                  ['conductive_oil', 'Conductive (+80px)', '1 Copper + 1 Resin'],
+                  ['stabilizing_salve', 'Stabilizing (+4s)', '1 Ash + 1 Copper'],
+                ] as const).map(([id, label, cost]) => {
+                  const count = hud.alchemyState!.preparations[id];
+                  const armed = hud.alchemyState!.armedPreparation === id;
+                  return (
+                    <div key={id} className="flex items-center justify-between gap-1.5 rounded-lg bg-[#1b222c] px-2 py-1">
+                      <div className="min-w-0">
+                        <div className="font-medium text-[#f8fafc] truncate">{label} ×{count}</div>
+                        <div className="text-[9px] text-[#94a3b8]">{cost}</div>
+                      </div>
+                      <div className="flex gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onCraftAlchemy?.(id, false)}
+                          className="rounded bg-[#1e3a5f] hover:bg-[#254b7a] px-1.5 py-0.5 text-[10px] text-[#bae6fd]"
+                        >
+                          Craft
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onCraftAlchemy?.(id, true)}
+                          className="rounded bg-[#2b2626] hover:bg-[#3b3333] px-1.5 py-0.5 text-[10px] text-[#cbd5e1]"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onArmAlchemy?.(armed ? null : id)}
+                          className={`rounded px-1.5 py-0.5 text-[10px] ${
+                            armed
+                              ? 'bg-[#0369a1] text-white'
+                              : 'bg-[#26323f] hover:bg-[#334155] text-[#cbd5e1]'
+                          }`}
+                        >
+                          {armed ? 'Armed' : 'Arm'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -366,4 +366,112 @@ function seedAllSixMaterials(sim: ResonanceSimulation) {
   );
 }
 
+// 12. Phase III-B: Production seedTollhousePrototypeTargets() — Bronze consumption on next compatible event
+{
+  const sim = new ResonanceSimulation(3);
+  sim.seedTollhousePrototypeTargets(); // production initialization (no test-only targets!)
+  sim.executeCommand({ commandId: 'pb_b1', targetId: TOLLHOUSE_BRONZE_TARGET_ID, issuedAtSimTime: 0 });
+  const boostedTimber = sim.executeCommand({
+    commandId: 'pb_b2',
+    targetId: TOLLHOUSE_TIMBER_TARGET_ID,
+    issuedAtSimTime: 0,
+  });
+  assert(
+    boostedTimber.status === 'applied' &&
+      boostedTimber.target?.damageMultiplier === 2.5 &&
+      (boostedTimber.event?.modifiers ?? []).includes('bronze_amplified_1.25x') &&
+      sim.getTarget(TOLLHOUSE_BRONZE_TARGET_ID)?.state === 'intact',
+    '12. Production Bronze consumes amplification strictly once on Timber (2.0 * 1.25 = 2.5x)'
+  );
+}
+
+// 13. Phase III-B: Vegetation desiccation mutates authoritative EnvironmentalState cell moisture
+{
+  const env = new EnvironmentalState('rain');
+  env.step(12); // raise ambient moisture
+  const sim = new ResonanceSimulation(3);
+  sim.seedTollhousePrototypeTargets();
+  const veg = sim.getTarget(TOLLHOUSE_VEGETATION_TARGET_ID)!;
+  const beforeCell = env.getCell(veg.simX, veg.simZ)?.moisture ?? env.getAmbientMoisture();
+  sim.executeCommand({ commandId: 'pb_v1', targetId: TOLLHOUSE_VEGETATION_TARGET_ID, issuedAtSimTime: 0 }, env);
+  const afterCell = env.getCell(veg.simX, veg.simZ)?.moisture ?? env.getAmbientMoisture();
+  assert(
+    afterCell < beforeCell && approx(beforeCell - afterCell, 0.5, 0.05),
+    `13. Vegetation desiccation lowers EnvironmentalState cell moisture (${beforeCell.toFixed(2)} -> ${afterCell.toFixed(2)})`
+  );
+}
+
+// 14. Phase III-B: Partial Crystal discharge (1 charge when player pool is 0)
+{
+  const sim = new ResonanceSimulation(1);
+  sim.seedTollhousePrototypeTargets();
+  sim.executeCommand({ commandId: 'pb_c1', targetId: TOLLHOUSE_CRYSTAL_TARGET_ID, issuedAtSimTime: 0 });
+  const poolEmpty = sim.getBorrowedResonance();
+  const dis = sim.dischargeCrystal(TOLLHOUSE_CRYSTAL_TARGET_ID);
+  assert(
+    poolEmpty === 0 &&
+      dis.released === 1 &&
+      dis.remainingResource === 1 &&
+      sim.getTarget(TOLLHOUSE_CRYSTAL_TARGET_ID)?.state === 'intact',
+    '14. Partial Crystal discharge returns 1 charge when pool is empty (0 duplication)'
+  );
+}
+
+// 15. Phase III-B: Actual preparation modifiers (Fracturing +0.5x, Conductive +80px, Stabilizing +4s) & snapshot
+{
+  const econ = new AlchemyEconomy();
+  econ.recoverSalvage('sp_r1', 'heartwood_resin', 2);
+  econ.recoverSalvage('sp_a1', 'cinder_ash', 2);
+  econ.recoverSalvage('sp_c1', 'copper_filings', 2);
+  econ.craftPreparation('cp_f', 'fracturing_charge');
+  econ.craftPreparation('cp_o', 'conductive_oil');
+  econ.craftPreparation('cp_s', 'stabilizing_salve');
+
+  // Fracturing Charge (+0.5x on Timber -> 2.5x)
+  const simF = new ResonanceSimulation(3);
+  simF.seedTollhousePrototypeTargets();
+  const rF = simF.executeCommand(
+    { commandId: 'pr_f', targetId: TOLLHOUSE_TIMBER_TARGET_ID, preparationId: 'fracturing_charge', issuedAtSimTime: 0 },
+    null,
+    econ
+  );
+
+  // Conductive Oil (+80px extends Iron 260->340px so Bronze at +276px becomes reachable if Timber unavailable)
+  const simO = new ResonanceSimulation(3);
+  simO.seedTollhousePrototypeTargets();
+  simO.applyStandardAttack(TOLLHOUSE_TIMBER_TARGET_ID, 4); // fracture Timber so Bronze (+276px) is tested!
+  const rNoOil = simO.executeCommand({ commandId: 'pr_no_oil', targetId: TOLLHOUSE_IRON_TARGET_ID, issuedAtSimTime: 0 });
+  const rOil = simO.executeCommand(
+    { commandId: 'pr_oil', targetId: TOLLHOUSE_IRON_TARGET_ID, preparationId: 'conductive_oil', issuedAtSimTime: 0 },
+    null,
+    econ
+  );
+
+  // Stabilizing Salve (+4.0s on Bronze -> 12.0s instead of 8.0s)
+  const simS = new ResonanceSimulation(3);
+  simS.seedTollhousePrototypeTargets();
+  const rS = simS.executeCommand(
+    { commandId: 'pr_s', targetId: TOLLHOUSE_BRONZE_TARGET_ID, preparationId: 'stabilizing_salve', issuedAtSimTime: 0 },
+    null,
+    econ
+  );
+
+  // Alchemy snapshot round-trip
+  const snap = JSON.parse(JSON.stringify(econ.serialize()));
+  const econRestored = new AlchemyEconomy();
+  econRestored.restore(snap);
+
+  assert(
+    rF.target?.damageMultiplier === 2.5 &&
+      rNoOil.status === 'rejected_no_recipient' &&
+      rOil.status === 'applied' &&
+      rOil.secondaryEvent?.targetId === TOLLHOUSE_BRONZE_TARGET_ID &&
+      approx(rS.target?.conductTimer ?? 0, EXPERIMENTAL_AMPLIFY_DURATION_SEC + 4.0) &&
+      econRestored.getPreparationCount('fracturing_charge') === 0 &&
+      econRestored.getPreparationCount('conductive_oil') === 0 &&
+      econRestored.getPreparationCount('stabilizing_salve') === 0,
+    '15. All 3 preparations apply exact modifiers, consume atomically, and round-trip via snapshot'
+  );
+}
+
 console.log(`\nALL ${passed} VOLUME V PHASE III VERIFICATION CHECKS PASSED!`);

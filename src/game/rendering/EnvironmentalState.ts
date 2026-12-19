@@ -105,6 +105,12 @@ export class EnvironmentalState {
     this.weather = weather;
   }
 
+  /** Applies a bounded local moisture delta (e.g. Vegetation desiccation) to the sparse cell grid. */
+  public adjustCellMoisture(simX: number, simZ: number, delta: number) {
+    const cell = this.getOrCreate(simX, simZ);
+    cell.moisture = Math.max(0, Math.min(1, +(cell.moisture + delta).toFixed(4)));
+  }
+
   private key(cx: number, cz: number): string {
     return `${cx},${cz}`;
   }
