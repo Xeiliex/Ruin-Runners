@@ -315,6 +315,13 @@ export interface MaterialInteractionRule {
   process: ExperimentalMaterialProcess;
   implemented: boolean;
   baseResourceCost: number;
+  resourceKind: 'borrowed_resonance';
+  /** Bounded duration (seconds) for temporary active states. */
+  durationSec?: number;
+  /** Bounded amplification factor (Bronze only; non-recursive). */
+  amplificationFactor?: number;
+  /** Maximum capacity for resonance storage (Crystal only). */
+  storageCapacity?: number;
   summary: string;
   /** Minimum structural damage (0..1) when conditional vulnerability applies. */
   damagedThreshold?: number;
@@ -332,6 +339,7 @@ export const EXPERIMENTAL_MATERIAL_INTERACTIONS: Partial<
     process: 'embrittle',
     implemented: true,
     baseResourceCost: 1,
+    resourceKind: 'borrowed_resonance',
     summary: 'Reduced structural durability (dampened when wet: moisture >= 0.60).',
     moistureThreshold: 0.6,
   },
@@ -340,6 +348,7 @@ export const EXPERIMENTAL_MATERIAL_INTERACTIONS: Partial<
     process: 'fracture',
     implemented: true,
     baseResourceCost: 1,
+    resourceKind: 'borrowed_resonance',
     summary: 'Weakens damaged or vulnerable masonry (structuralDamage >= 0.35 or moisture >= 0.60).',
     damagedThreshold: 0.35,
     moistureThreshold: 0.6,
@@ -349,6 +358,8 @@ export const EXPERIMENTAL_MATERIAL_INTERACTIONS: Partial<
     process: 'conduct',
     implemented: true,
     baseResourceCost: 1,
+    resourceKind: 'borrowed_resonance',
+    durationSec: 6.0,
     summary: 'Temporarily conducts a single controlled resonance pulse to 1 compatible nearby target.',
     maxConductionRadiusPx: 260,
   },
@@ -357,21 +368,30 @@ export const EXPERIMENTAL_MATERIAL_INTERACTIONS: Partial<
     process: 'amplify',
     implemented: false,
     baseResourceCost: 1,
-    summary: 'Extension point: increases response to a compatible resonance event.',
+    resourceKind: 'borrowed_resonance',
+    durationSec: 8.0,
+    amplificationFactor: 1.25,
+    summary: 'Extension point: increases response to a compatible resonance event (bounded 1.25x, non-recursive).',
   },
   [VoxelMaterialId.Vegetation]: {
     materialId: VoxelMaterialId.Vegetation,
     process: 'desiccate',
     implemented: false,
     baseResourceCost: 1,
-    summary: 'Extension point: reduces moisture and increases vulnerability.',
+    resourceKind: 'borrowed_resonance',
+    durationSec: 10.0,
+    moistureThreshold: 0.15,
+    summary: 'Extension point: reduces localized moisture and increases vulnerability.',
   },
   [VoxelMaterialId.Crystal]: {
     materialId: VoxelMaterialId.Crystal,
     process: 'store',
     implemented: false,
     baseResourceCost: 1,
-    summary: 'Extension point: temporarily retains resonance energy.',
+    resourceKind: 'borrowed_resonance',
+    durationSec: 20.0,
+    storageCapacity: 2,
+    summary: 'Extension point: temporarily retains up to 2 resonance charges for controlled discharge.',
   },
 };
 

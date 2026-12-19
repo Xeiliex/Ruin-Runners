@@ -146,6 +146,7 @@ export interface TransmutationResult {
     | 'rejected_fractured'
     | 'rejected_resistant'
     | 'rejected_invalid'
+    | 'rejected_no_recipient'
     | 'rejected_insufficient_resource';
   resourceSpent: number;
   remainingResource: number;
@@ -561,8 +562,10 @@ export class ResonanceSimulation {
       target.localStructuralDamage ?? 0
     );
     const evalRes = evaluateMaterialProcess(target, env);
-    const resourceCost = evalRes.eligibility === 'eligible' ? EXPERIMENTAL_EMBRITTLE_COST : 0;
-    const canAfford = this.borrowedResonance >= EXPERIMENTAL_EMBRITTLE_COST;
+    const rule = getMaterialInteractionRule(target.materialId);
+    const processCost = rule?.baseResourceCost ?? 0;
+    const resourceCost = evalRes.eligibility === 'eligible' ? processCost : 0;
+    const canAfford = this.borrowedResonance >= resourceCost;
 
     let expectedOutcome = 'No change (0 resonance spent)';
     let secondaryPreview: string | null = null;
@@ -776,7 +779,39 @@ export class ResonanceSimulation {
       };
     }
 
-    if (this.borrowedResonance < EXPERIMENTAL_EMBRITTLE_COST) {
+    const rule = getMaterialInteractionRule(target.materialId);
+    const processCost = rule?.baseResourceCost ?? 0;
+
+    if (evalRes.process === 'conduct') {
+      const recipient = this.findConductionTarget(target, envState);
+      if (!recipient) {
+        target.pulseTimer = 0.35;
+        const ev = this.pushEvent({
+          kind: 'transmutation_rejected',
+          commandId: cmd.commandId,
+          sourceActor: actor,
+          sourceMaterial: target.materialId,
+          targetId: target.targetId,
+          materialId: target.materialId,
+          process: 'conduct',
+          previousState: prevState,
+          resultingState: target.state,
+          resourceSpent: 0,
+          reason: 'no_valid_recipient',
+        });
+        return {
+          status: 'rejected_no_recipient',
+          resourceSpent: 0,
+          remainingResource: this.borrowedResonance,
+          target: { ...target },
+          event: ev,
+          secondaryEvent: null,
+          message: `No compatible target in range for ${target.label} (0 resonance spent).`,
+        };
+      }
+    }
+
+    if (this.borrowedResonance < processCost) {
       const ev = this.pushEvent({
         kind: 'transmutation_rejected',
         commandId: cmd.commandId,
@@ -797,12 +832,12 @@ export class ResonanceSimulation {
         target: { ...target },
         event: ev,
         secondaryEvent: null,
-        message: `Insufficient Borrowed Resonance (need ${EXPERIMENTAL_EMBRITTLE_COST}, have ${this.borrowedResonance}).`,
+        message: `Insufficient Borrowed Resonance (need ${processCost}, have ${this.borrowedResonance}).`,
       };
     }
 
-    // Atomic expenditure + state transition
-    this.borrowedResonance -= EXPERIMENTAL_EMBRITTLE_COST;
+    // Atomic expenditure using process-specific authoritative cost
+    this.borrowedResonance -= processCost;
     this.appliedCommandIds.add(cmd.commandId);
     target.transmutedAtSimTime = this.simTimeSec;
     target.pulseTimer = 0.85;
@@ -865,7 +900,7 @@ export class ResonanceSimulation {
       process: evalRes.process === 'none' ? undefined : evalRes.process,
       previousState: prevState,
       resultingState: target.state,
-      resourceSpent: EXPERIMENTAL_EMBRITTLE_COST,
+      resourceSpent: processCost,
       remainingHp: target.hp,
       secondaryTargetId,
       secondaryOutcome,
@@ -877,12 +912,12 @@ export class ResonanceSimulation {
       evalRes.process === 'conduct'
         ? secondaryTargetId
           ? `${target.label} conducted resonance → ${secondaryTargetId} (${secondaryOutcome})!`
-          : `${target.label} is conducting (${EXPERIMENTAL_CONDUCT_DURATION_SEC}s); no compatible target in range.`
+          : `${target.label} is conducting (${rule?.durationSec ?? EXPERIMENTAL_CONDUCT_DURATION_SEC}s); no compatible target in range.`
         : `${target.label} → ${target.state.toUpperCase()} (${target.damageMultiplier}× attack damage)!`;
 
     return {
       status: 'applied',
-      resourceSpent: EXPERIMENTAL_EMBRITTLE_COST,
+      resourceSpent: processCost,
       remainingResource: this.borrowedResonance,
       target: { ...target },
       event: ev,
