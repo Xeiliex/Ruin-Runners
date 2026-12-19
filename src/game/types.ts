@@ -691,7 +691,9 @@ export interface WorldProp {
   /** Volume V: canonical VoxelMaterialId backing this target. */
   materialId?: number;
   /** Volume V: live transmutation state mirrored from ResonanceSimulation. */
-  materialState?: 'intact' | 'brittle' | 'fractured';
+  materialState?: 'intact' | 'brittle' | 'conducting' | 'fractured';
+  /** Volume V Phase II: marks conductive iron vs non-transmutable marker visually. */
+  transmutable?: boolean;
   requiresKey?: boolean;
   /** Entrance stays sealed by Brasswright resonance until its linked Toll-Bell is rung. */
   requiresBell?: boolean;

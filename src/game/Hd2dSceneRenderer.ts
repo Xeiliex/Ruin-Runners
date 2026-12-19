@@ -5534,18 +5534,25 @@ export class Hd2dSceneRenderer {
       if (prop.kind === 'resonanceTarget' && vis.glowMesh instanceof THREE.Mesh) {
         const rMat = vis.glowMesh.material as THREE.MeshStandardMaterial;
         const isTimber = prop.materialId === 4;
+        const isStone = prop.materialId === 1;
         if (prop.materialState === 'fractured' || prop.opened) {
           vis.group.scale.set(1.08, 0.18, 1.08);
           rMat.color.setHex(0x64748b);
           rMat.emissiveIntensity = 0;
+        } else if (prop.materialState === 'conducting') {
+          vis.group.scale.set(1.04, 1.04, 1.04);
+          rMat.color.setHex(0x93c5fd);
+          rMat.emissive.setHex(0x3b82f6);
+          rMat.emissiveIntensity = 0.42 + Math.sin(t * 9.0 + prop.id) * 0.18 + (prop.hitFlash > 0 ? 0.5 : 0);
         } else if (prop.materialState === 'brittle') {
           vis.group.scale.set(1, 1, 1);
-          rMat.color.setHex(0xbde7f5);
-          rMat.emissive.setHex(0x38bdf8);
+          rMat.color.setHex(isStone ? 0xcbd5e1 : 0xbde7f5);
+          rMat.emissive.setHex(isStone ? 0xf59e0b : 0x38bdf8);
           rMat.emissiveIntensity = 0.28 + Math.sin(t * 5.2 + prop.id) * 0.1 + (prop.hitFlash > 0 ? 0.55 : 0);
         } else {
           vis.group.scale.set(1, 1, 1);
-          rMat.color.setHex(isTimber ? 0x7b5230 : prop.materialId === 1 ? 0x6f6c63 : 0x434a54);
+          const defaultIron = prop.transmutable === false ? 0x373c44 : 0x526072;
+          rMat.color.setHex(isTimber ? 0x7b5230 : isStone ? 0x6f6c63 : defaultIron);
           rMat.emissiveIntensity = prop.hitFlash > 0 ? 0.45 : 0;
         }
       }

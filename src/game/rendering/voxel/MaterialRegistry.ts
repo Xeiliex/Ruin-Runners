@@ -293,3 +293,90 @@ export const MATERIAL_REGISTRY: Record<VoxelMaterialId, VoxelMaterialDef> = {
 export function getMaterialDef(id: VoxelMaterialId): VoxelMaterialDef {
   return MATERIAL_REGISTRY[id] ?? MATERIAL_REGISTRY[VoxelMaterialId.Stone];
 }
+
+/**
+ * Volume V — Phase II Experimental Material Interaction Matrix.
+ * Data-driven extension points reading from `MATERIAL_REGISTRY` without
+ * hardcoding prop names into general gameplay rules.
+ *
+ * Timber, Stone, and Iron are implemented & playable in Phase II.
+ * Bronze, Vegetation, and Crystal define schema extension points for future phases.
+ */
+export type ExperimentalMaterialProcess =
+  | 'embrittle'
+  | 'fracture'
+  | 'conduct'
+  | 'amplify'
+  | 'desiccate'
+  | 'store';
+
+export interface MaterialInteractionRule {
+  materialId: VoxelMaterialId;
+  process: ExperimentalMaterialProcess;
+  implemented: boolean;
+  baseResourceCost: number;
+  summary: string;
+  /** Minimum structural damage (0..1) when conditional vulnerability applies. */
+  damagedThreshold?: number;
+  /** Minimum moisture (0..1) that modifies reaction efficiency. */
+  moistureThreshold?: number;
+  /** Maximum conduction radius in simulation pixels (strictly bounded). */
+  maxConductionRadiusPx?: number;
+}
+
+export const EXPERIMENTAL_MATERIAL_INTERACTIONS: Partial<
+  Record<VoxelMaterialId, MaterialInteractionRule>
+> = {
+  [VoxelMaterialId.Timber]: {
+    materialId: VoxelMaterialId.Timber,
+    process: 'embrittle',
+    implemented: true,
+    baseResourceCost: 1,
+    summary: 'Reduced structural durability (dampened when wet: moisture >= 0.60).',
+    moistureThreshold: 0.6,
+  },
+  [VoxelMaterialId.Stone]: {
+    materialId: VoxelMaterialId.Stone,
+    process: 'fracture',
+    implemented: true,
+    baseResourceCost: 1,
+    summary: 'Weakens damaged or vulnerable masonry (structuralDamage >= 0.35 or moisture >= 0.60).',
+    damagedThreshold: 0.35,
+    moistureThreshold: 0.6,
+  },
+  [VoxelMaterialId.Iron]: {
+    materialId: VoxelMaterialId.Iron,
+    process: 'conduct',
+    implemented: true,
+    baseResourceCost: 1,
+    summary: 'Temporarily conducts a single controlled resonance pulse to 1 compatible nearby target.',
+    maxConductionRadiusPx: 260,
+  },
+  [VoxelMaterialId.Bronze]: {
+    materialId: VoxelMaterialId.Bronze,
+    process: 'amplify',
+    implemented: false,
+    baseResourceCost: 1,
+    summary: 'Extension point: increases response to a compatible resonance event.',
+  },
+  [VoxelMaterialId.Vegetation]: {
+    materialId: VoxelMaterialId.Vegetation,
+    process: 'desiccate',
+    implemented: false,
+    baseResourceCost: 1,
+    summary: 'Extension point: reduces moisture and increases vulnerability.',
+  },
+  [VoxelMaterialId.Crystal]: {
+    materialId: VoxelMaterialId.Crystal,
+    process: 'store',
+    implemented: false,
+    baseResourceCost: 1,
+    summary: 'Extension point: temporarily retains resonance energy.',
+  },
+};
+
+export function getMaterialInteractionRule(
+  id: VoxelMaterialId
+): MaterialInteractionRule | undefined {
+  return EXPERIMENTAL_MATERIAL_INTERACTIONS[id];
+}

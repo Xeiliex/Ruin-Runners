@@ -1,30 +1,53 @@
-import { getMaterialDef } from './rendering/voxel/MaterialRegistry';
+import {
+  getMaterialDef,
+  getMaterialInteractionRule,
+  type ExperimentalMaterialProcess,
+} from './rendering/voxel/MaterialRegistry';
 import { VoxelMaterialId } from './rendering/voxel/VoxelTypes';
+import type { EnvResidueKind, EnvironmentalState } from './rendering/EnvironmentalState';
 
 /**
- * Project Volumetric — Volume V: Resonance (Phase I — The Material World)
+ * Project Volumetric — Volume V: Resonance (Phase II — Material Affinity & Environmental Resonance)
  *
  * Shared, rendering-independent simulation foundation for material inspection,
- * deterministic alchemical transmutation, atomic resource expenditure,
- * duplicate-command protection, ordered consequence events, and serialization.
+ * deterministic alchemical transmutation, environmental modifiers, bounded
+ * single-hop conductivity, atomic resource expenditure, pause-safe command
+ * queueing, enriched consequence events, and serialization.
  *
  * Lore continuity note:
- *   Uses "Borrowed Resonance" (experimental dev resource, finite per run —
- *   distinct from ancient Bells and non-renewable modern field bells).
- *   Numeric costs and HP multipliers are marked as experimental dev tuning.
+ *   Uses "Borrowed Resonance" (finite experimental dev resource — distinct
+ *   from ancient Bells and non-renewable modern field bells).
+ *   Numeric costs and multipliers remain experimental dev tuning data.
  */
 
-export type TransmutationProcess = 'embrittle';
-export type TransmutationMaterialState = 'intact' | 'brittle' | 'fractured';
-export type TargetEligibility = 'eligible' | 'resistant' | 'invalid';
+export type TransmutationProcess = ExperimentalMaterialProcess;
+export type TransmutationMaterialState = 'intact' | 'brittle' | 'conducting' | 'fractured';
+export type TargetEligibility = 'eligible' | 'resistant' | 'invalid' | 'exhausted';
 
 export const EXPERIMENTAL_EMBRITTLE_COST = 1;
 export const EXPERIMENTAL_INITIAL_BORROWED_RESONANCE = 3;
 export const EXPERIMENTAL_BRITTLE_DAMAGE_MULTIPLIER = 2;
+export const EXPERIMENTAL_WET_TIMBER_MULTIPLIER = 1.5;
+export const EXPERIMENTAL_CONDUCT_DURATION_SEC = 6.0;
 
 export const TOLLHOUSE_TIMBER_TARGET_ID = 'tollhouse_brittle_timber_01';
 export const TOLLHOUSE_STONE_TARGET_ID = 'tollhouse_resistant_stone_01';
+export const TOLLHOUSE_IRON_TARGET_ID = 'tollhouse_conductive_iron_01';
 export const TOLLHOUSE_INVALID_TARGET_ID = 'tollhouse_invalid_marker_01';
+
+export interface EnvConditions {
+  moisture: number;
+  temperature: number;
+  structuralDamage: number;
+  residue: EnvResidueKind;
+}
+
+const DEFAULT_ENV_CONDITIONS: EnvConditions = {
+  moisture: 0,
+  temperature: 0,
+  structuralDamage: 0,
+  residue: 'none',
+};
 
 export interface ResonanceTargetState {
   targetId: string;
@@ -33,16 +56,24 @@ export interface ResonanceTargetState {
   simX: number;
   simY: number;
   simZ: number;
-  /** Whether this target is structurally transmutable (false for non-eligible props). */
+  /** Whether this target participates in acoustic transmutation rules. */
   transmutable: boolean;
-  /** Structural integrity in standard-attack units (e.g. Timber = 4 hits intact, 2 hits brittle). */
+  /** Structural integrity in standard-attack units (Timber=4, Stone=6). */
   hp: number;
   maxHp: number;
   state: TransmutationMaterialState;
+  /** Damage multiplier applied to incoming standard attacks while brittle. */
+  damageMultiplier: number;
+  /** Active conductivity remaining duration in seconds (freezes on pause). */
+  conductTimer: number;
+  /** Secondary target ID affected by last conduction pulse (for rendering feedback). */
+  lastSecondaryTargetId: string | null;
   /** Timestamp (simTimeSec) when last transmuted, if any. */
   transmutedAtSimTime: number | null;
-  /** Active transmutation pulse timer (visual/audio feedback only; freezes on pause). */
+  /** Active visual/audio feedback pulse timer (freezes on pause). */
   pulseTimer: number;
+  /** Optional local structural damage override when no EnvironmentalState cell is mutated yet. */
+  localStructuralDamage?: number;
 }
 
 export interface MaterialInspectionReport {
@@ -50,10 +81,13 @@ export interface MaterialInspectionReport {
   label: string;
   materialId: VoxelMaterialId;
   materialName: string;
+  process: ExperimentalMaterialProcess | 'none';
   hardness: number;
   fractureResistance: number;
   resonanceAffinity: number;
+  electricalConductivity: number;
   alchemicalEssence: string;
+  envConditions: EnvConditions;
   state: TransmutationMaterialState;
   hp: number;
   maxHp: number;
@@ -61,13 +95,15 @@ export interface MaterialInspectionReport {
   resourceCost: number;
   canAfford: boolean;
   expectedOutcome: string;
+  secondaryPreview: string | null;
   reason: string;
 }
 
 export interface TransmutationCommand {
   commandId: string;
   targetId: string;
-  process: TransmutationProcess;
+  process?: TransmutationProcess;
+  sourceActor?: string;
   issuedAtSimTime: number;
 }
 
@@ -75,18 +111,28 @@ export type ResonanceEventKind =
   | 'transmutation_applied'
   | 'transmutation_rejected'
   | 'target_damaged'
-  | 'target_fractured';
+  | 'target_fractured'
+  | 'conduction_pulse';
 
 export interface ResonanceEvent {
+  eventId: string;
   seq: number;
   simTimeSec: number;
   kind: ResonanceEventKind;
   commandId?: string;
+  sourceActor: string;
+  sourceMaterial: VoxelMaterialId;
   targetId: string;
   materialId: VoxelMaterialId;
+  process?: TransmutationProcess;
+  previousState: TransmutationMaterialState;
+  resultingState: TransmutationMaterialState;
   resourceSpent: number;
   damageApplied?: number;
   remainingHp?: number;
+  secondaryTargetId?: string;
+  secondaryOutcome?: string;
+  modifiers?: string[];
   reason?: string;
 }
 
@@ -105,11 +151,12 @@ export interface TransmutationResult {
   remainingResource: number;
   target: ResonanceTargetState | null;
   event: ResonanceEvent | null;
+  secondaryEvent: ResonanceEvent | null;
   message: string;
 }
 
 export interface SerializedResonanceState {
-  version: 1;
+  version: 2;
   simTimeSec: number;
   borrowedResonance: number;
   nextEventSeq: number;
@@ -121,36 +168,169 @@ export interface SerializedResonanceState {
 
 const FIXED_SIM_STEP_CAP_SEC = 0.05;
 
+export function readEnvConditions(
+  envState: EnvironmentalState | null | undefined,
+  simX: number,
+  simZ: number,
+  localDamageOverride = 0
+): EnvConditions {
+  if (!envState) {
+    return {
+      moisture: 0,
+      temperature: 0,
+      structuralDamage: localDamageOverride,
+      residue: 'none',
+    };
+  }
+  const cell = envState.getCell(simX, simZ);
+  return {
+    moisture: cell ? Math.max(cell.moisture, envState.getAmbientMoisture()) : envState.getAmbientMoisture(),
+    temperature: cell ? cell.temperature : 0,
+    structuralDamage: Math.max(localDamageOverride, cell ? cell.structuralDamage : 0),
+    residue: cell ? cell.residue : 'none',
+  };
+}
+
 /**
- * Pure deterministic eligibility rule reading directly from `MATERIAL_REGISTRY`.
- * No duplicate material definitions exist outside `MaterialRegistry.ts`.
+ * Pure deterministic eligibility rule reading directly from `MATERIAL_REGISTRY`
+ * and live `EnvConditions`. No hardcoded prop names anywhere in the rules.
  */
-export function evaluateEmbrittleEligibility(
-  target: Pick<ResonanceTargetState, 'materialId' | 'transmutable'>
-): { eligibility: TargetEligibility; reason: string } {
+export function evaluateMaterialProcess(
+  target: Pick<ResonanceTargetState, 'materialId' | 'transmutable' | 'state'>,
+  env: EnvConditions,
+  requestedProcess?: ExperimentalMaterialProcess
+): {
+  process: ExperimentalMaterialProcess | 'none';
+  eligibility: TargetEligibility;
+  damageMultiplier: number;
+  modifiers: string[];
+  reason: string;
+} {
   if (!target.transmutable) {
     return {
+      process: 'none',
       eligibility: 'invalid',
+      damageMultiplier: 1,
+      modifiers: [],
       reason: 'Ineligible target — bound outside acoustic transmutation rules.',
     };
   }
+
+  if (target.state === 'fractured') {
+    return {
+      process: 'none',
+      eligibility: 'exhausted',
+      damageMultiplier: 1,
+      modifiers: [],
+      reason: 'Target is already fractured.',
+    };
+  }
+
+  if (target.state === 'brittle' || target.state === 'conducting') {
+    return {
+      process: requestedProcess ?? 'none',
+      eligibility: 'exhausted',
+      damageMultiplier: 1,
+      modifiers: [],
+      reason: `Target is already ${target.state}.`,
+    };
+  }
+
   const def = getMaterialDef(target.materialId);
-  // Materials with high hardness or fractureResistance (>= 0.65) resist borrowed-resonance embrittlement.
-  if (def.hardness >= 0.65 || def.fractureResistance >= 0.65) {
+  const rule = getMaterialInteractionRule(target.materialId);
+  if (!rule || !rule.implemented) {
     return {
-      eligibility: 'resistant',
-      reason: `${def.name} resists Embrittle (hardness ${def.hardness.toFixed(2)}, fracture ${def.fractureResistance.toFixed(2)}).`,
+      process: rule?.process ?? 'none',
+      eligibility: 'invalid',
+      damageMultiplier: 1,
+      modifiers: [],
+      reason: rule
+        ? `${def.name} (${rule.process}) is reserved as a data extension point.`
+        : `${def.name} has no valid resonance interaction.`,
     };
   }
-  if (def.id === VoxelMaterialId.Timber || def.flammability > 0.25) {
+
+  if (requestedProcess && requestedProcess !== rule.process) {
     return {
+      process: requestedProcess,
+      eligibility: 'invalid',
+      damageMultiplier: 1,
+      modifiers: [],
+      reason: `${def.name} does not accept '${requestedProcess}' (supports '${rule.process}').`,
+    };
+  }
+
+  const modifiers: string[] = [];
+
+  if (rule.process === 'embrittle') {
+    const wet = env.moisture >= (rule.moistureThreshold ?? 0.6);
+    if (wet) {
+      modifiers.push('wet_timber_dampened');
+      return {
+        process: 'embrittle',
+        eligibility: 'eligible',
+        damageMultiplier: EXPERIMENTAL_WET_TIMBER_MULTIPLIER,
+        modifiers,
+        reason: `Wet ${def.name} dampens Embrittle (moisture ${env.moisture.toFixed(2)}): 1.5× attack damage instead of 2×.`,
+      };
+    }
+    return {
+      process: 'embrittle',
       eligibility: 'eligible',
-      reason: `${def.name} accepts Embrittle (fracture resistance halves under borrowed resonance).`,
+      damageMultiplier: EXPERIMENTAL_BRITTLE_DAMAGE_MULTIPLIER,
+      modifiers,
+      reason: `Dry ${def.name} accepts Embrittle: takes 2× attack damage.`,
     };
   }
+
+  if (rule.process === 'fracture') {
+    const damaged = env.structuralDamage >= (rule.damagedThreshold ?? 0.35);
+    const saturated = env.moisture >= (rule.moistureThreshold ?? 0.6);
+    if (damaged) modifiers.push('damaged_masonry_vulnerable');
+    if (saturated) modifiers.push('moisture_weakened_masonry');
+    if (damaged || saturated) {
+      return {
+        process: 'fracture',
+        eligibility: 'eligible',
+        damageMultiplier: EXPERIMENTAL_BRITTLE_DAMAGE_MULTIPLIER,
+        modifiers,
+        reason: `Vulnerable ${def.name} accepts Fracture (${modifiers.join(', ')}): takes 2× attack damage.`,
+      };
+    }
+    return {
+      process: 'fracture',
+      eligibility: 'resistant',
+      damageMultiplier: 1,
+      modifiers: [],
+      reason: `Intact ${def.name} resists Fracture (needs structuralDamage >= 0.35 or moisture >= 0.60).`,
+    };
+  }
+
+  if (rule.process === 'conduct') {
+    if (def.electricalConductivity >= 0.5) {
+      return {
+        process: 'conduct',
+        eligibility: 'eligible',
+        damageMultiplier: 1,
+        modifiers: env.moisture >= 0.5 ? ['damp_surface_conduction'] : [],
+        reason: `${def.name} conducts a controlled resonance pulse to 1 compatible nearby target.`,
+      };
+    }
+    return {
+      process: 'conduct',
+      eligibility: 'resistant',
+      damageMultiplier: 1,
+      modifiers: [],
+      reason: `${def.name} conductivity (${def.electricalConductivity.toFixed(2)}) is too low.`,
+    };
+  }
+
   return {
+    process: rule.process,
     eligibility: 'invalid',
-    reason: `${def.name} has no valid Embrittle reaction.`,
+    damageMultiplier: 1,
+    modifiers: [],
+    reason: `${def.name} has no active handler.`,
   };
 }
 
@@ -168,6 +348,13 @@ export class ResonanceSimulation {
     this.borrowedResonance = Math.max(0, Math.floor(initialBorrowedResonance));
   }
 
+  /**
+   * Seeds the Mossbound Tollhouse Phase II prototype targets:
+   * - Timber barricade (eligible embrittle)
+   * - Stone waystone pylon (resistant intact; eligible fracture when damaged/wet!)
+   * - Conductive iron relay (conducts 1 bounded pulse to nearest compatible target!)
+   * - Non-transmutable iron marker (invalid target rejection demo)
+   */
   public seedTollhousePrototypeTargets(baseX = 640, baseY = 0, baseZ = -26) {
     this.registerTarget({
       targetId: TOLLHOUSE_TIMBER_TARGET_ID,
@@ -180,8 +367,12 @@ export class ResonanceSimulation {
       hp: 4,
       maxHp: 4,
       state: 'intact',
+      damageMultiplier: 1,
+      conductTimer: 0,
+      lastSecondaryTargetId: null,
       transmutedAtSimTime: null,
       pulseTimer: 0,
+      localStructuralDamage: 0,
     });
     this.registerTarget({
       targetId: TOLLHOUSE_STONE_TARGET_ID,
@@ -194,22 +385,48 @@ export class ResonanceSimulation {
       hp: 6,
       maxHp: 6,
       state: 'intact',
+      damageMultiplier: 1,
+      conductTimer: 0,
+      lastSecondaryTargetId: null,
       transmutedAtSimTime: null,
       pulseTimer: 0,
+      localStructuralDamage: 0,
     });
     this.registerTarget({
-      targetId: TOLLHOUSE_INVALID_TARGET_ID,
-      label: 'Iron-Bound Survey Marker',
+      targetId: TOLLHOUSE_IRON_TARGET_ID,
+      label: 'Iron Conduit Relay',
       materialId: VoxelMaterialId.Iron,
       simX: baseX + 244,
       simY: baseY,
       simZ: baseZ - 6,
+      transmutable: true,
+      hp: 99,
+      maxHp: 99,
+      state: 'intact',
+      damageMultiplier: 1,
+      conductTimer: 0,
+      lastSecondaryTargetId: null,
+      transmutedAtSimTime: null,
+      pulseTimer: 0,
+      localStructuralDamage: 0,
+    });
+    this.registerTarget({
+      targetId: TOLLHOUSE_INVALID_TARGET_ID,
+      label: 'Sealed Survey Marker',
+      materialId: VoxelMaterialId.Iron,
+      simX: baseX + 356,
+      simY: baseY,
+      simZ: baseZ - 8,
       transmutable: false,
       hp: 99,
       maxHp: 99,
       state: 'intact',
+      damageMultiplier: 1,
+      conductTimer: 0,
+      lastSecondaryTargetId: null,
       transmutedAtSimTime: null,
       pulseTimer: 0,
+      localStructuralDamage: 0,
     });
   }
 
@@ -246,9 +463,23 @@ export class ResonanceSimulation {
     return this.events;
   }
 
+  public getQueuedCommands(): readonly TransmutationCommand[] {
+    return this.queuedCommands;
+  }
+
+  public queueCommand(cmd: TransmutationCommand) {
+    this.queuedCommands.push({ ...cmd });
+  }
+
+  public flushQueuedCommands(envState?: EnvironmentalState | null): TransmutationResult[] {
+    if (this.paused || this.queuedCommands.length === 0) return [];
+    const batch = this.queuedCommands.splice(0, this.queuedCommands.length);
+    return batch.map((cmd) => this.executeCommand(cmd, envState));
+  }
+
   /**
    * Advances simulation-owned timers deterministically using bounded substeps.
-   * Respects pause immediately while leaving inspection/planning fully available.
+   * Respects pause immediately while leaving read-only inspection fully available.
    */
   public step(dtSec: number) {
     if (this.paused || !Number.isFinite(dtSec) || dtSec <= 0) return;
@@ -260,29 +491,103 @@ export class ResonanceSimulation {
         if (target.pulseTimer > 0) {
           target.pulseTimer = Math.max(0, target.pulseTimer - h);
         }
+        if (target.conductTimer > 0) {
+          target.conductTimer = Math.max(0, target.conductTimer - h);
+          if (target.conductTimer === 0 && target.state === 'conducting') {
+            target.state = 'intact';
+            target.lastSecondaryTargetId = null;
+          }
+        }
       }
       remaining -= h;
     }
   }
 
+  /**
+   * Deterministic secondary target selection for bounded single-hop Iron conductivity.
+   * Tie-breaking: shortest 3D distance, then lexicographically ascending `targetId`.
+   * Excludes self, non-transmutable props, fractured props, and other conductors (no chains!).
+   */
+  public findConductionTarget(
+    source: ResonanceTargetState,
+    envState?: EnvironmentalState | null
+  ): ResonanceTargetState | null {
+    const rule = getMaterialInteractionRule(source.materialId);
+    const maxR = rule?.maxConductionRadiusPx ?? 260;
+
+    let best: ResonanceTargetState | null = null;
+    let bestDist = Infinity;
+
+    for (const candidate of this.targets.values()) {
+      if (candidate.targetId === source.targetId) continue;
+      if (!candidate.transmutable || candidate.state === 'fractured') continue;
+      const candRule = getMaterialInteractionRule(candidate.materialId);
+      if (!candRule || !candRule.implemented || candRule.process === 'conduct') continue;
+      const env = readEnvConditions(
+        envState,
+        candidate.simX,
+        candidate.simZ,
+        candidate.localStructuralDamage ?? 0
+      );
+      const evalRes = evaluateMaterialProcess(candidate, env);
+      if (evalRes.eligibility !== 'eligible') continue;
+
+      const d = Math.hypot(
+        candidate.simX - source.simX,
+        candidate.simY - source.simY,
+        candidate.simZ - source.simZ
+      );
+      if (d > maxR) continue;
+      if (d < bestDist - 1e-6 || (Math.abs(d - bestDist) <= 1e-6 && (!best || candidate.targetId < best.targetId))) {
+        best = candidate;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
   /** Read-only material inspection (always works, including while paused!). */
-  public inspectTarget(targetId: string): MaterialInspectionReport | null {
+  public inspectTarget(
+    targetId: string,
+    envState?: EnvironmentalState | null
+  ): MaterialInspectionReport | null {
     const target = this.targets.get(targetId);
     if (!target) return null;
     const def = getMaterialDef(target.materialId);
-    const { eligibility, reason } = evaluateEmbrittleEligibility(target);
-    const resourceCost = eligibility === 'eligible' ? EXPERIMENTAL_EMBRITTLE_COST : 0;
+    const env = readEnvConditions(
+      envState,
+      target.simX,
+      target.simZ,
+      target.localStructuralDamage ?? 0
+    );
+    const evalRes = evaluateMaterialProcess(target, env);
+    const resourceCost = evalRes.eligibility === 'eligible' ? EXPERIMENTAL_EMBRITTLE_COST : 0;
     const canAfford = this.borrowedResonance >= EXPERIMENTAL_EMBRITTLE_COST;
 
     let expectedOutcome = 'No change (0 resonance spent)';
+    let secondaryPreview: string | null = null;
+
     if (target.state === 'fractured') {
-      expectedOutcome = 'Already fractured';
+      expectedOutcome = 'Exhausted — fractured';
     } else if (target.state === 'brittle') {
-      expectedOutcome = `Brittle active — ${target.hp} HP remaining (2× attack damage)`;
-    } else if (eligibility === 'eligible') {
-      const hitsAfter = Math.ceil(target.hp / EXPERIMENTAL_BRITTLE_DAMAGE_MULTIPLIER);
-      expectedOutcome = `Timber → Brittle: ${target.hp} hits → ${hitsAfter} hits`;
-    } else if (eligibility === 'resistant') {
+      expectedOutcome = `Brittle (${target.damageMultiplier}× dmg) — ${target.hp} HP remaining`;
+    } else if (target.state === 'conducting') {
+      expectedOutcome = `Conducting (${target.conductTimer.toFixed(1)}s left)`;
+    } else if (evalRes.eligibility === 'eligible') {
+      if (evalRes.process === 'embrittle') {
+        const hitsAfter = Math.ceil(target.hp / evalRes.damageMultiplier);
+        expectedOutcome = `${def.name} → Brittle: ${target.hp} hits → ${hitsAfter} hits`;
+      } else if (evalRes.process === 'fracture') {
+        const hitsAfter = Math.ceil(target.hp / evalRes.damageMultiplier);
+        expectedOutcome = `${def.name} → Fissured: ${target.hp} hits → ${hitsAfter} hits`;
+      } else if (evalRes.process === 'conduct') {
+        const sec = this.findConductionTarget(target, envState);
+        expectedOutcome = sec
+          ? `Conducts 1 pulse → ${sec.label}`
+          : 'No compatible nearby target in range (260px)';
+        secondaryPreview = sec ? sec.targetId : null;
+      }
+    } else if (evalRes.eligibility === 'resistant') {
       expectedOutcome = 'Resistant — 0 resonance spent';
     } else {
       expectedOutcome = 'Invalid target — 0 resonance spent';
@@ -293,42 +598,35 @@ export class ResonanceSimulation {
       label: target.label,
       materialId: target.materialId,
       materialName: def.name,
+      process: evalRes.process,
       hardness: def.hardness,
       fractureResistance: def.fractureResistance,
       resonanceAffinity: def.resonanceAffinity,
+      electricalConductivity: def.electricalConductivity,
       alchemicalEssence: def.alchemicalEssence ?? 'none',
+      envConditions: env,
       state: target.state,
       hp: target.hp,
       maxHp: target.maxHp,
-      eligibility,
+      eligibility: evalRes.eligibility,
       resourceCost,
       canAfford,
       expectedOutcome,
-      reason,
+      secondaryPreview,
+      reason: evalRes.reason,
     };
-  }
-
-  public getQueuedCommands(): readonly TransmutationCommand[] {
-    return this.queuedCommands;
-  }
-
-  /** Queues a command during tactical pause (or live play) for strict revalidation on execution. */
-  public queueCommand(cmd: TransmutationCommand) {
-    this.queuedCommands.push({ ...cmd });
-  }
-
-  /** Revalidates and executes queued commands in FIFO order when unpaused. */
-  public flushQueuedCommands(): TransmutationResult[] {
-    if (this.paused || this.queuedCommands.length === 0) return [];
-    const batch = this.queuedCommands.splice(0, this.queuedCommands.length);
-    return batch.map((cmd) => this.executeCommand(cmd));
   }
 
   /**
    * Executes a validated, atomic transmutation command with pause & duplicate protection.
    * Guarantees resources are expended strictly once on success and never on rejection.
    */
-  public executeCommand(cmd: TransmutationCommand): TransmutationResult {
+  public executeCommand(
+    cmd: TransmutationCommand,
+    envState?: EnvironmentalState | null
+  ): TransmutationResult {
+    const actor = cmd.sourceActor ?? 'alina';
+
     if (this.paused) {
       return {
         status: 'rejected_paused',
@@ -336,7 +634,8 @@ export class ResonanceSimulation {
         remainingResource: this.borrowedResonance,
         target: this.getTarget(cmd.targetId) ?? null,
         event: null,
-        message: 'Simulation is paused — direct mutations rejected (inspection and queueing remain available).',
+        secondaryEvent: null,
+        message: 'Simulation paused — direct mutations rejected (inspection and queueing remain available).',
       };
     }
 
@@ -347,6 +646,7 @@ export class ResonanceSimulation {
         remainingResource: this.borrowedResonance,
         target: this.getTarget(cmd.targetId) ?? null,
         event: null,
+        secondaryEvent: null,
         message: `Command '${cmd.commandId}' already processed.`,
       };
     }
@@ -359,16 +659,31 @@ export class ResonanceSimulation {
         remainingResource: this.borrowedResonance,
         target: null,
         event: null,
+        secondaryEvent: null,
         message: `Unknown target '${cmd.targetId}'.`,
       };
     }
+
+    const prevState = target.state;
+    const env = readEnvConditions(
+      envState,
+      target.simX,
+      target.simZ,
+      target.localStructuralDamage ?? 0
+    );
+    const evalRes = evaluateMaterialProcess(target, env, cmd.process);
 
     if (target.state === 'fractured') {
       const ev = this.pushEvent({
         kind: 'transmutation_rejected',
         commandId: cmd.commandId,
+        sourceActor: actor,
+        sourceMaterial: target.materialId,
         targetId: target.targetId,
         materialId: target.materialId,
+        process: cmd.process,
+        previousState: prevState,
+        resultingState: target.state,
         resourceSpent: 0,
         reason: 'already_fractured',
       });
@@ -378,18 +693,24 @@ export class ResonanceSimulation {
         remainingResource: this.borrowedResonance,
         target: { ...target },
         event: ev,
+        secondaryEvent: null,
         message: `${target.label} is already fractured.`,
       };
     }
 
-    if (target.state === 'brittle') {
+    if (target.state === 'brittle' || target.state === 'conducting') {
       const ev = this.pushEvent({
         kind: 'transmutation_rejected',
         commandId: cmd.commandId,
+        sourceActor: actor,
+        sourceMaterial: target.materialId,
         targetId: target.targetId,
         materialId: target.materialId,
+        process: cmd.process,
+        previousState: prevState,
+        resultingState: target.state,
         resourceSpent: 0,
-        reason: 'already_brittle',
+        reason: `already_${target.state}`,
       });
       return {
         status: 'rejected_already_transmuted',
@@ -397,19 +718,25 @@ export class ResonanceSimulation {
         remainingResource: this.borrowedResonance,
         target: { ...target },
         event: ev,
-        message: `${target.label} is already Brittle.`,
+        secondaryEvent: null,
+        message: `${target.label} is already ${target.state}.`,
       };
     }
 
-    const { eligibility, reason } = evaluateEmbrittleEligibility(target);
-    if (eligibility === 'resistant') {
+    if (evalRes.eligibility === 'resistant') {
       target.pulseTimer = 0.45;
       const ev = this.pushEvent({
         kind: 'transmutation_rejected',
         commandId: cmd.commandId,
+        sourceActor: actor,
+        sourceMaterial: target.materialId,
         targetId: target.targetId,
         materialId: target.materialId,
+        process: evalRes.process === 'none' ? undefined : evalRes.process,
+        previousState: prevState,
+        resultingState: target.state,
         resourceSpent: 0,
+        modifiers: evalRes.modifiers,
         reason: 'resistant',
       });
       return {
@@ -418,17 +745,23 @@ export class ResonanceSimulation {
         remainingResource: this.borrowedResonance,
         target: { ...target },
         event: ev,
-        message: reason,
+        secondaryEvent: null,
+        message: evalRes.reason,
       };
     }
 
-    if (eligibility === 'invalid') {
+    if (evalRes.eligibility === 'invalid') {
       target.pulseTimer = 0.35;
       const ev = this.pushEvent({
         kind: 'transmutation_rejected',
         commandId: cmd.commandId,
+        sourceActor: actor,
+        sourceMaterial: target.materialId,
         targetId: target.targetId,
         materialId: target.materialId,
+        process: evalRes.process === 'none' ? undefined : evalRes.process,
+        previousState: prevState,
+        resultingState: target.state,
         resourceSpent: 0,
         reason: 'invalid_target',
       });
@@ -438,7 +771,8 @@ export class ResonanceSimulation {
         remainingResource: this.borrowedResonance,
         target: { ...target },
         event: ev,
-        message: reason,
+        secondaryEvent: null,
+        message: evalRes.reason,
       };
     }
 
@@ -446,8 +780,13 @@ export class ResonanceSimulation {
       const ev = this.pushEvent({
         kind: 'transmutation_rejected',
         commandId: cmd.commandId,
+        sourceActor: actor,
+        sourceMaterial: target.materialId,
         targetId: target.targetId,
         materialId: target.materialId,
+        process: evalRes.process === 'none' ? undefined : evalRes.process,
+        previousState: prevState,
+        resultingState: target.state,
         resourceSpent: 0,
         reason: 'insufficient_resource',
       });
@@ -457,26 +796,89 @@ export class ResonanceSimulation {
         remainingResource: this.borrowedResonance,
         target: { ...target },
         event: ev,
+        secondaryEvent: null,
         message: `Insufficient Borrowed Resonance (need ${EXPERIMENTAL_EMBRITTLE_COST}, have ${this.borrowedResonance}).`,
       };
     }
 
     // Atomic expenditure + state transition
     this.borrowedResonance -= EXPERIMENTAL_EMBRITTLE_COST;
-    target.state = 'brittle';
+    this.appliedCommandIds.add(cmd.commandId);
     target.transmutedAtSimTime = this.simTimeSec;
     target.pulseTimer = 0.85;
-    this.appliedCommandIds.add(cmd.commandId);
+
+    let secondaryEvent: ResonanceEvent | null = null;
+    let secondaryTargetId: string | undefined;
+    let secondaryOutcome: string | undefined;
+
+    if (evalRes.process === 'conduct') {
+      target.state = 'conducting';
+      target.conductTimer = EXPERIMENTAL_CONDUCT_DURATION_SEC;
+      // Bounded single-hop conduction to strictly ONE compatible nearby target!
+      const sec = this.findConductionTarget(target, envState);
+      if (sec) {
+        const secPrev = sec.state;
+        const secEnv = readEnvConditions(
+          envState,
+          sec.simX,
+          sec.simZ,
+          sec.localStructuralDamage ?? 0
+        );
+        const secEval = evaluateMaterialProcess(sec, secEnv);
+        if (secEval.eligibility === 'eligible' && secEval.process !== 'none') {
+          sec.state = 'brittle';
+          sec.damageMultiplier = secEval.damageMultiplier;
+          sec.transmutedAtSimTime = this.simTimeSec;
+          sec.pulseTimer = 0.85;
+          target.lastSecondaryTargetId = sec.targetId;
+          secondaryTargetId = sec.targetId;
+          secondaryOutcome = `${secEval.process}:${sec.damageMultiplier}x`;
+          secondaryEvent = this.pushEvent({
+            kind: 'conduction_pulse',
+            commandId: cmd.commandId,
+            sourceActor: actor,
+            sourceMaterial: target.materialId,
+            targetId: sec.targetId,
+            materialId: sec.materialId,
+            process: secEval.process,
+            previousState: secPrev,
+            resultingState: sec.state,
+            resourceSpent: 0,
+            remainingHp: sec.hp,
+            modifiers: [...evalRes.modifiers, ...secEval.modifiers, 'conducted_single_hop'],
+            reason: `Conducted from ${target.targetId}`,
+          });
+        }
+      }
+    } else {
+      target.state = 'brittle';
+      target.damageMultiplier = evalRes.damageMultiplier;
+    }
 
     const ev = this.pushEvent({
       kind: 'transmutation_applied',
       commandId: cmd.commandId,
+      sourceActor: actor,
+      sourceMaterial: target.materialId,
       targetId: target.targetId,
       materialId: target.materialId,
+      process: evalRes.process === 'none' ? undefined : evalRes.process,
+      previousState: prevState,
+      resultingState: target.state,
       resourceSpent: EXPERIMENTAL_EMBRITTLE_COST,
       remainingHp: target.hp,
-      reason: 'embrittle',
+      secondaryTargetId,
+      secondaryOutcome,
+      modifiers: evalRes.modifiers,
+      reason: evalRes.process,
     });
+
+    const msg =
+      evalRes.process === 'conduct'
+        ? secondaryTargetId
+          ? `${target.label} conducted resonance → ${secondaryTargetId} (${secondaryOutcome})!`
+          : `${target.label} is conducting (${EXPERIMENTAL_CONDUCT_DURATION_SEC}s); no compatible target in range.`
+        : `${target.label} → ${target.state.toUpperCase()} (${target.damageMultiplier}× attack damage)!`;
 
     return {
       status: 'applied',
@@ -484,34 +886,43 @@ export class ResonanceSimulation {
       remainingResource: this.borrowedResonance,
       target: { ...target },
       event: ev,
-      message: `${target.label} transmuted to Brittle! (-${EXPERIMENTAL_EMBRITTLE_COST} Borrowed Resonance; takes 2× attack damage.)`,
+      secondaryEvent,
+      message: msg,
     };
   }
 
   /**
    * Resolves a standard weapon strike against a target.
-   * Brittle targets take 2× damage (Timber breaks in 2 hits instead of 4!).
+   * Also tracks `localStructuralDamage` so striking intact Stone eventually makes it vulnerable to Fracture!
    */
-  public applyStandardAttack(targetId: string, baseDamage = 1): ResonanceEvent | null {
+  public applyStandardAttack(targetId: string, baseDamage = 1, sourceActor = 'alina'): ResonanceEvent | null {
     if (this.paused) return null;
     const target = this.targets.get(targetId);
-    if (!target || target.state === 'fractured') return null;
-    if (!target.transmutable) return null;
+    if (!target || target.state === 'fractured' || !target.transmutable) return null;
 
+    const prevState = target.state;
     const dmg =
       target.state === 'brittle'
-        ? Math.round(baseDamage * EXPERIMENTAL_BRITTLE_DAMAGE_MULTIPLIER)
-        : Math.round(baseDamage);
+        ? +(baseDamage * target.damageMultiplier).toFixed(2)
+        : +baseDamage.toFixed(2);
 
-    target.hp = Math.max(0, target.hp - dmg);
+    target.hp = Math.max(0, +(target.hp - dmg).toFixed(2));
     target.pulseTimer = 0.35;
+    target.localStructuralDamage = Math.min(
+      1,
+      +(1 - target.hp / Math.max(1, target.maxHp)).toFixed(2)
+    );
 
-    if (target.hp === 0) {
+    if (target.hp <= 0) {
       target.state = 'fractured';
       return this.pushEvent({
         kind: 'target_fractured',
+        sourceActor,
+        sourceMaterial: target.materialId,
         targetId: target.targetId,
         materialId: target.materialId,
+        previousState: prevState,
+        resultingState: 'fractured',
         resourceSpent: 0,
         damageApplied: dmg,
         remainingHp: 0,
@@ -520,17 +931,23 @@ export class ResonanceSimulation {
 
     return this.pushEvent({
       kind: 'target_damaged',
+      sourceActor,
+      sourceMaterial: target.materialId,
       targetId: target.targetId,
       materialId: target.materialId,
+      previousState: prevState,
+      resultingState: target.state,
       resourceSpent: 0,
       damageApplied: dmg,
       remainingHp: target.hp,
     });
   }
 
-  private pushEvent(partial: Omit<ResonanceEvent, 'seq' | 'simTimeSec'>): ResonanceEvent {
+  private pushEvent(partial: Omit<ResonanceEvent, 'eventId' | 'seq' | 'simTimeSec'>): ResonanceEvent {
+    const seq = this.nextEventSeq++;
     const ev: ResonanceEvent = {
-      seq: this.nextEventSeq++,
+      eventId: `res_ev_${seq}`,
+      seq,
       simTimeSec: this.simTimeSec,
       ...partial,
     };
@@ -540,7 +957,7 @@ export class ResonanceSimulation {
 
   public serialize(): SerializedResonanceState {
     return {
-      version: 1,
+      version: 2,
       simTimeSec: this.simTimeSec,
       borrowedResonance: this.borrowedResonance,
       nextEventSeq: this.nextEventSeq,
@@ -565,3 +982,5 @@ export class ResonanceSimulation {
     for (const e of data.events) this.events.push({ ...e });
   }
 }
+
+export { DEFAULT_ENV_CONDITIONS };
