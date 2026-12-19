@@ -4960,11 +4960,9 @@ export class Hd2dSceneRenderer {
     this.heroShadowMesh.scale.set(heroShadowScale, heroShadowScale * 0.52, 1);
 
     // Vertical Slice: Update Cave / Building-Integrated Arch X-Ray Cutaways & Depth-Fail Hero Silhouette!
-    if (this.heroXRayMesh && this.heroXRayMat) {
-      this.heroXRayMesh.visible = !blinkHide;
-      this.heroXRayMesh.position.set(footX, py3 + 0.92, footZ);
-      this.heroXRayMat.color.set(state.heroAuraColor || '#5eead4');
-    }
+    // Only render the depth-fail silhouette when Alina is actually behind an active X-ray occluder;
+    // otherwise THREE.GreaterDepth passes against Alina's OWN front geometry and paints a yellow capsule over her!
+    let insideXRayOccluder = false;
     for (let oi = 0; oi < this.xrayOccluders.length; oi++) {
       const occ = this.xrayOccluders[oi];
       const inside =
@@ -4973,10 +4971,16 @@ export class Hd2dSceneRenderer {
         py3 >= occ.yMin &&
         py3 <= occ.yMax &&
         (p.z || 0) <= occ.zThreshold;
+      if (inside) insideXRayOccluder = true;
       const targetOp = inside ? 0.16 : occ.baseOpacity;
       occ.currentOpacity += (targetOp - occ.currentOpacity) * Math.min(1, rawDt * 10);
       occ.mat.opacity = occ.currentOpacity;
       occ.mat.depthWrite = occ.currentOpacity > 0.85;
+    }
+    if (this.heroXRayMesh && this.heroXRayMat) {
+      this.heroXRayMesh.visible = !blinkHide && insideXRayOccluder;
+      this.heroXRayMesh.position.set(footX, py3 + 0.92, footZ);
+      this.heroXRayMat.color.set(state.heroAuraColor || '#5eead4');
     }
 
     if (this.inspectGroundDisc) {
