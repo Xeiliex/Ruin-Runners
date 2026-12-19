@@ -86,12 +86,15 @@ export class FoundryAlina {
         this.sockets.set(o.name, o);
       }
       if (o instanceof THREE.SkinnedMesh) {
-        // Use clean vertex colors matching canonical Blender shading without double-multiplying maps.
+        // Match canonical Blender faceted shading (Front.png / Back.png) without warm-env washout.
         this.clothMat = new THREE.MeshStandardMaterial({
           vertexColors: true,
-          roughness: 0.84,
-          metalness: 0.04,
-          side: THREE.DoubleSide,
+          color: new THREE.Color(0.95, 0.96, 1.0),
+          roughness: 0.9,
+          metalness: 0.02,
+          envMapIntensity: 0.14,
+          flatShading: true,
+          side: THREE.FrontSide,
         });
         o.material = this.clothMat;
         o.castShadow = this.shadows;
@@ -206,8 +209,10 @@ export class FoundryAlina {
 
   updateSurfaceState(s: Partial<CharacterSurfaceState>, _dt: number) {
     if (!this.clothMat) return;
-    this.clothMat.color.setScalar(1 - 0.22 * (s.moisture ?? 0) - 0.26 * (s.soot ?? 0));
-    this.clothMat.roughness = 0.84 - 0.36 * (s.moisture ?? 0);
+    const tone = 1 - 0.22 * (s.moisture ?? 0) - 0.26 * (s.soot ?? 0);
+    // Preserve slight cool-neutral balance so warm camp/torch lights don't shift copper/teal toward yellow.
+    this.clothMat.color.setRGB(tone * 0.95, tone * 0.96, tone * 1.0);
+    this.clothMat.roughness = 0.9 - 0.36 * (s.moisture ?? 0);
   }
 
   update(

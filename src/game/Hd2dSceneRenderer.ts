@@ -954,8 +954,8 @@ export class Hd2dSceneRenderer {
       this.torchLights.push(pl);
     }
 
-    // Hero subtle ground-contact bounce light (low near boots so it never blows out pixels!) + Bell flash light
-    this.heroGroundLight = new THREE.PointLight(0xfbbf24, 0.25, 4.0, 1.8);
+    // Hero subtle ground-contact bounce light (offset away from boots so it never burns shins!) + Bell flash light
+    this.heroGroundLight = new THREE.PointLight(0xffe4b5, 0.12, 3.2, 2.0);
     this.scene.add(this.heroGroundLight);
 
     this.bellFlashLight = new THREE.PointLight(0x38bdf8, 0, 22, 1.4);
@@ -5041,8 +5041,8 @@ export class Hd2dSceneRenderer {
     this.heroAuraMat.opacity = activeSpecialAura ? 0.38 : 0;
     this.heroAuraMesh.position.set(px3 - pFrame.rx * 0.08, py3 + 1.15, pz3 - pFrame.rz * 0.08);
     this.heroAuraMesh.rotation.y = pFrame.yaw;
-    this.heroGroundLight.position.set(px3 + pFrame.rx * 0.35, py3 + 0.28, pz3 + pFrame.rz * 0.35);
-    this.heroGroundLight.color.set(0xfbbf24);
+    this.heroGroundLight.position.set(px3 + pFrame.rx * 0.95, py3 + 0.12, pz3 + pFrame.rz * 0.95);
+    this.heroGroundLight.color.set(0xffe4b5);
 
     // 4b. Artificial Bell 3D Harmonic Courtyard Shockwave & Dynamic Flash Light
     if (state.bellShockwave) {
