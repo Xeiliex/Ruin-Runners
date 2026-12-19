@@ -10,9 +10,9 @@ All rules are experimental dev tuning aligned with established story bible termi
 | **Timber** (`4`) | `embrittle` | **Playable** | `1` | `moisture >= 0.60` dampens effect (`1.5×` vs. `2×`) | Intact → `brittle`; breaks in **2 hits** (dry) or **3 hits** (wet) vs. **4 hits** untreated |
 | **Stone** (`1`) | `fracture` | **Playable** | `1` | Requires `structuralDamage >= 0.35` **or** `moisture >= 0.60` | Intact resists (`0` cost); vulnerable stone → `brittle` (fissured, `2×` attack damage) |
 | **Iron** (`5`) | `conduct` | **Playable** | `1` | `electricalConductivity >= 0.50` | Enters `conducting` (`6.0s`); transfers **1 bounded resonance pulse** to nearest compatible target within `260 px` (tie-break: ascending `targetId`) |
-| **Bronze** (`6`) | `amplify` | Extension point | `1` | Schema reserved | Future amplification of compatible resonance events |
-| **Vegetation** (`11`) | `desiccate` | Extension point | `1` | Schema reserved | Future moisture reduction & vulnerability |
-| **Crystal** (`13`) | `store` | Extension point | `1` | Schema reserved | Future temporary resonance retention |
+| **Bronze** (`6`) | `amplify` | **Playable** | `1` | Non-recursive `1.25×` (`8.0 s`) | Amplifies one compatible resonance event; rejects recursion; expires cleanly |
+| **Vegetation** (`11`) | `desiccate` | **Playable** | `1` | `-0.50` moisture (`10.0 s`) | Enters `desiccated` (`1.5×` attack damage); recovers naturally on expiry |
+| **Crystal** (`13`) | `store` / `discharge` | **Playable** | `1` | Capacity `2` (`20.0 s`) | Stores strictly deposited charges; `dischargeCrystal()` conserves exact count (0 duplication) |
 
 ## Three Tactical Routes (Mossbound Tollhouse)
 

@@ -691,7 +691,7 @@ export interface WorldProp {
   /** Volume V: canonical VoxelMaterialId backing this target. */
   materialId?: number;
   /** Volume V: live transmutation state mirrored from ResonanceSimulation. */
-  materialState?: 'intact' | 'brittle' | 'conducting' | 'fractured';
+  materialState?: 'intact' | 'brittle' | 'conducting' | 'amplifying' | 'desiccated' | 'charged' | 'fractured';
   /** Volume V Phase II: marks conductive iron vs non-transmutable marker visually. */
   transmutable?: boolean;
   requiresKey?: boolean;

@@ -1047,7 +1047,7 @@ export class GameEngine {
       targetDoorId?: string;
       targetId?: string;
       materialId?: number;
-      materialState?: 'intact' | 'brittle' | 'conducting' | 'fractured';
+      materialState?: 'intact' | 'brittle' | 'conducting' | 'amplifying' | 'desiccated' | 'charged' | 'fractured';
       transmutable?: boolean;
       requiresKey?: boolean;
       requiresBell?: boolean;

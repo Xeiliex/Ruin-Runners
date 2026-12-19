@@ -21,7 +21,14 @@ import type { EnvResidueKind, EnvironmentalState } from './rendering/Environment
  */
 
 export type TransmutationProcess = ExperimentalMaterialProcess;
-export type TransmutationMaterialState = 'intact' | 'brittle' | 'conducting' | 'fractured';
+export type TransmutationMaterialState =
+  | 'intact'
+  | 'brittle'
+  | 'conducting'
+  | 'amplifying'
+  | 'desiccated'
+  | 'charged'
+  | 'fractured';
 export type TargetEligibility = 'eligible' | 'resistant' | 'invalid' | 'exhausted';
 
 export const EXPERIMENTAL_EMBRITTLE_COST = 1;
@@ -29,10 +36,17 @@ export const EXPERIMENTAL_INITIAL_BORROWED_RESONANCE = 3;
 export const EXPERIMENTAL_BRITTLE_DAMAGE_MULTIPLIER = 2;
 export const EXPERIMENTAL_WET_TIMBER_MULTIPLIER = 1.5;
 export const EXPERIMENTAL_CONDUCT_DURATION_SEC = 6.0;
+export const EXPERIMENTAL_AMPLIFY_DURATION_SEC = 8.0;
+export const EXPERIMENTAL_DESICCATE_DURATION_SEC = 10.0;
+export const EXPERIMENTAL_CRYSTAL_CAPACITY = 2;
+export const EXPERIMENTAL_CRYSTAL_DURATION_SEC = 20.0;
 
 export const TOLLHOUSE_TIMBER_TARGET_ID = 'tollhouse_brittle_timber_01';
 export const TOLLHOUSE_STONE_TARGET_ID = 'tollhouse_resistant_stone_01';
 export const TOLLHOUSE_IRON_TARGET_ID = 'tollhouse_conductive_iron_01';
+export const TOLLHOUSE_BRONZE_TARGET_ID = 'tollhouse_bronze_resonator_01';
+export const TOLLHOUSE_VEGETATION_TARGET_ID = 'tollhouse_moss_bramble_01';
+export const TOLLHOUSE_CRYSTAL_TARGET_ID = 'tollhouse_quartz_prism_01';
 export const TOLLHOUSE_INVALID_TARGET_ID = 'tollhouse_invalid_marker_01';
 
 export interface EnvConditions {
@@ -64,8 +78,12 @@ export interface ResonanceTargetState {
   state: TransmutationMaterialState;
   /** Damage multiplier applied to incoming standard attacks while brittle. */
   damageMultiplier: number;
-  /** Active conductivity remaining duration in seconds (freezes on pause). */
+  /** Active conductivity/amplify/desiccate/charge remaining duration in seconds (freezes on pause). */
   conductTimer: number;
+  /** Stored Borrowed Resonance charges (Crystal only; strictly bounded by capacity). */
+  storedCharges?: number;
+  /** Bounded non-recursive amplification factor (Bronze only). */
+  amplificationFactor?: number;
   /** Secondary target ID affected by last conduction pulse (for rendering feedback). */
   lastSecondaryTargetId: string | null;
   /** Timestamp (simTimeSec) when last transmuted, if any. */
@@ -112,7 +130,8 @@ export type ResonanceEventKind =
   | 'transmutation_rejected'
   | 'target_damaged'
   | 'target_fractured'
-  | 'conduction_pulse';
+  | 'conduction_pulse'
+  | 'crystal_discharged';
 
 export interface ResonanceEvent {
   eventId: string;
@@ -227,7 +246,7 @@ export function evaluateMaterialProcess(
     };
   }
 
-  if (target.state === 'brittle' || target.state === 'conducting') {
+  if (target.state === 'brittle' || target.state === 'conducting' || target.state === 'amplifying' || target.state === 'desiccated') {
     return {
       process: requestedProcess ?? 'none',
       eligibility: 'exhausted',
@@ -235,6 +254,20 @@ export function evaluateMaterialProcess(
       modifiers: [],
       reason: `Target is already ${target.state}.`,
     };
+  }
+
+  if (target.state === 'charged' && (requestedProcess === 'store' || !requestedProcess)) {
+    const defC = getMaterialDef(target.materialId);
+    const ruleC = getMaterialInteractionRule(target.materialId);
+    if (ruleC?.process === 'store') {
+      return {
+        process: 'store',
+        eligibility: 'eligible',
+        damageMultiplier: 1,
+        modifiers: ['crystal_partial_charge'],
+        reason: `${defC.name} can store another charge up to capacity ${ruleC.storageCapacity ?? EXPERIMENTAL_CRYSTAL_CAPACITY}.`,
+      };
+    }
   }
 
   const def = getMaterialDef(target.materialId);
@@ -323,6 +356,36 @@ export function evaluateMaterialProcess(
       damageMultiplier: 1,
       modifiers: [],
       reason: `${def.name} conductivity (${def.electricalConductivity.toFixed(2)}) is too low.`,
+    };
+  }
+
+  if (rule.process === 'amplify') {
+    return {
+      process: 'amplify',
+      eligibility: 'eligible',
+      damageMultiplier: 1,
+      modifiers: ['bounded_non_recursive_1.25x'],
+      reason: `${def.name} amplifies one compatible resonance event by ${rule.amplificationFactor ?? 1.25}× (non-recursive).`,
+    };
+  }
+
+  if (rule.process === 'desiccate') {
+    return {
+      process: 'desiccate',
+      eligibility: 'eligible',
+      damageMultiplier: 1.5,
+      modifiers: env.moisture >= 0.5 ? ['damp_vegetation_drying'] : ['moisture_reduced'],
+      reason: `${def.name} dries out (-0.50 moisture) and takes 1.5× attack damage for ${rule.durationSec ?? EXPERIMENTAL_DESICCATE_DURATION_SEC}s.`,
+    };
+  }
+
+  if (rule.process === 'store') {
+    return {
+      process: 'store',
+      eligibility: 'eligible',
+      damageMultiplier: 1,
+      modifiers: ['crystal_bounded_storage'],
+      reason: `${def.name} stores 1 Borrowed Resonance charge (capacity ${rule.storageCapacity ?? EXPERIMENTAL_CRYSTAL_CAPACITY}) for later discharge.`,
     };
   }
 
@@ -494,9 +557,21 @@ export class ResonanceSimulation {
         }
         if (target.conductTimer > 0) {
           target.conductTimer = Math.max(0, target.conductTimer - h);
-          if (target.conductTimer === 0 && target.state === 'conducting') {
-            target.state = 'intact';
-            target.lastSecondaryTargetId = null;
+          if (target.conductTimer === 0) {
+            if (target.state === 'conducting') {
+              target.state = 'intact';
+              target.lastSecondaryTargetId = null;
+            } else if (target.state === 'amplifying') {
+              target.state = 'intact';
+              target.amplificationFactor = 1;
+            } else if (target.state === 'desiccated') {
+              target.state = 'intact';
+              target.damageMultiplier = 1;
+            } else if (target.state === 'charged') {
+              // Stored resonance dissipates cleanly when crystal retention expires (never duplicates!)
+              target.storedCharges = 0;
+              target.state = 'intact';
+            }
           }
         }
       }
@@ -701,7 +776,12 @@ export class ResonanceSimulation {
       };
     }
 
-    if (target.state === 'brittle' || target.state === 'conducting') {
+    if (
+      target.state === 'brittle' ||
+      target.state === 'conducting' ||
+      target.state === 'amplifying' ||
+      target.state === 'desiccated'
+    ) {
       const ev = this.pushEvent({
         kind: 'transmutation_rejected',
         commandId: cmd.commandId,
@@ -848,7 +928,7 @@ export class ResonanceSimulation {
 
     if (evalRes.process === 'conduct') {
       target.state = 'conducting';
-      target.conductTimer = EXPERIMENTAL_CONDUCT_DURATION_SEC;
+      target.conductTimer = rule?.durationSec ?? EXPERIMENTAL_CONDUCT_DURATION_SEC;
       // Bounded single-hop conduction to strictly ONE compatible nearby target!
       const sec = this.findConductionTarget(target, envState);
       if (sec) {
@@ -885,6 +965,34 @@ export class ResonanceSimulation {
           });
         }
       }
+    } else if (evalRes.process === 'amplify') {
+      target.state = 'amplifying';
+      target.conductTimer = rule?.durationSec ?? EXPERIMENTAL_AMPLIFY_DURATION_SEC;
+      target.amplificationFactor = rule?.amplificationFactor ?? 1.25;
+    } else if (evalRes.process === 'desiccate') {
+      target.state = 'desiccated';
+      target.conductTimer = rule?.durationSec ?? EXPERIMENTAL_DESICCATE_DURATION_SEC;
+      target.damageMultiplier = evalRes.damageMultiplier;
+    } else if (evalRes.process === 'store') {
+      const cap = rule?.storageCapacity ?? EXPERIMENTAL_CRYSTAL_CAPACITY;
+      const current = target.storedCharges ?? 0;
+      if (current >= cap) {
+        // Refund atomically — never exceed capacity or destroy Borrowed Resonance!
+        this.borrowedResonance += processCost;
+        this.appliedCommandIds.delete(cmd.commandId);
+        return {
+          status: 'rejected_already_transmuted',
+          resourceSpent: 0,
+          remainingResource: this.borrowedResonance,
+          target: { ...target },
+          event: null,
+          secondaryEvent: null,
+          message: `${target.label} is at full capacity (${current}/${cap}).`,
+        };
+      }
+      target.storedCharges = current + processCost;
+      target.state = 'charged';
+      target.conductTimer = rule?.durationSec ?? EXPERIMENTAL_CRYSTAL_DURATION_SEC;
     } else {
       target.state = 'brittle';
       target.damageMultiplier = evalRes.damageMultiplier;
@@ -927,6 +1035,46 @@ export class ResonanceSimulation {
   }
 
   /**
+   * Controlled discharge of stored Borrowed Resonance from a Crystal target.
+   * Strict conservation invariant: returns strictly what was stored (0 duplication!).
+   */
+  public dischargeCrystal(targetId: string, sourceActor = 'alina'): {
+    released: number;
+    remainingResource: number;
+    event: ResonanceEvent | null;
+  } {
+    if (this.paused) {
+      return { released: 0, remainingResource: this.borrowedResonance, event: null };
+    }
+    const target = this.targets.get(targetId);
+    if (!target || target.materialId !== VoxelMaterialId.Crystal) {
+      return { released: 0, remainingResource: this.borrowedResonance, event: null };
+    }
+    const stored = target.storedCharges ?? 0;
+    if (stored <= 0) {
+      return { released: 0, remainingResource: this.borrowedResonance, event: null };
+    }
+    const prevState = target.state;
+    target.storedCharges = 0;
+    target.conductTimer = 0;
+    target.state = 'intact';
+    this.borrowedResonance += stored;
+    const ev = this.pushEvent({
+      kind: 'crystal_discharged',
+      sourceActor,
+      sourceMaterial: target.materialId,
+      targetId: target.targetId,
+      materialId: target.materialId,
+      process: 'store',
+      previousState: prevState,
+      resultingState: 'intact',
+      resourceSpent: -stored,
+      reason: `discharged_${stored}`,
+    });
+    return { released: stored, remainingResource: this.borrowedResonance, event: ev };
+  }
+
+  /**
    * Resolves a standard weapon strike against a target.
    * Also tracks `localStructuralDamage` so striking intact Stone eventually makes it vulnerable to Fracture!
    */
@@ -937,7 +1085,7 @@ export class ResonanceSimulation {
 
     const prevState = target.state;
     const dmg =
-      target.state === 'brittle'
+      target.state === 'brittle' || target.state === 'desiccated'
         ? +(baseDamage * target.damageMultiplier).toFixed(2)
         : +baseDamage.toFixed(2);
 

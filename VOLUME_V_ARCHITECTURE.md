@@ -5,7 +5,9 @@
 Volume V establishes a shared, rendering-independent simulation foundation for **material inspection**, **configurable material affinity**, **environmental modifiers**, **bounded single-hop conductivity**, and **atomic resource expenditure** inside **Mossbound Tollhouse**.
 
 - **Checkpoint 1 (Stabilization):** `e987891` — Pause-guarded mutations, queued command revalidation, stale-target safety.
-- **Checkpoint 2 (Phase II):** Material Affinity & Environmental Resonance (`Timber`, `Stone`, `Iron` playable; `Bronze`, `Vegetation`, `Crystal` data extension points).
+- **Checkpoint 2 (Phase II):** `e2228ce` — Material Affinity & Environmental Resonance (`Timber`, `Stone`, `Iron`).
+- **Checkpoint 3 (Phase III Corrective Engineering):** `53e6ec6` — Process-specific costs from `MaterialRegistry`, Iron conduction no-recipient guard (`rejected_no_recipient`).
+- **Checkpoint 4 (Phase III Implementation):** Full 6-material matrix (`Bronze`, `Vegetation`, `Crystal` live) + isolated [AlchemyEconomy.ts](file:///Users/wintercoker/Desktop/Ruin-Runners-main/src/game/AlchemyEconomy.ts) with 3 experimental preparations.
 
 ## Key Modules
 
