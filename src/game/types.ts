@@ -246,6 +246,7 @@ export type RunDifficulty = 'normal' | 'veteran' | 'ascendant';
 export interface StageConfig {
   id: string;
   index: number;
+  act?: 1 | 2 | 3;
   chapterLabel: string;
   name: string;
   region: string;
@@ -261,9 +262,12 @@ export interface StageConfig {
   materialRewards: MaterialId[];
   relicId: string;
   relicName: string;
+  recruitsHero?: HeroId;
+  secretRoomCount?: number;
   isFinalApproach?: boolean;
   isContract?: boolean;
   isBossRush?: boolean;
+  isTraining?: boolean;
   unlockStageReq?: number;
 }
 
@@ -309,11 +313,13 @@ export interface SaveData {
     resonance: number;
   };
   relicsFound: string[];
+  discoveredLoreIds?: string[];
   unlockedStageIndex: number;
   bestRanks: Record<string, StageRank>;
   totalEnemiesDefeated: number;
   highestCombo: number;
   completedFinale: boolean;
+  completedTraining?: boolean;
   metCompanions?: HeroId[];
 }
 
@@ -338,6 +344,10 @@ export interface StageRunSummary {
   relicRecovered: string | null;
   bellsUsed: Partial<Record<ArtificialBellId, number>>;
   bellFound: ArtificialBellId | null;
+  newlyRecruitedHero?: HeroId | null;
+  loreFound?: number;
+  secretsFound?: number;
+  totalSecrets?: number;
 }
 
 export interface HudSnapshot {
@@ -390,6 +400,48 @@ export interface HudSnapshot {
   keysHeld?: number;
   secretsFound?: number;
   totalSecrets?: number;
+  currentRoomName?: string | null;
+  loreDiscoveredInStage?: number;
+  usingGamepad?: boolean;
+  volumetricBenchmark?: {
+    available: boolean;
+    enabled: boolean;
+    fps: number;
+    medianMs: number;
+    p95Ms: number;
+    drawCalls: number;
+    triangles: number;
+    geometries: number;
+    textures: number;
+    voxelCount: number;
+    voxelDrawCalls: number;
+    voxelMeshMs: number;
+    carvedVoxels?: number;
+    activeDebris?: number;
+    settledDebris?: number;
+    maxDebrisCap?: number;
+    pathBendDeg?: number;
+    alinaMode?: 'classic' | 'hdSprite' | 'voxel' | 'hybrid' | 'foundry';
+    inspectCamera?: boolean;
+    inspectDistance?: number;
+    inspectRotationDeg?: number;
+    inspectAutoRotate?: boolean;
+    inspectLighting?: 'gameplay' | 'neutral';
+    slowCombat?: boolean;
+    inspectPreviewAnim?: 'live' | 'idle' | 'run' | 'attack' | 'heavy1' | 'heavy2' | 'heavyFinisher' | 'dodge';
+    groundingDebug?: boolean;
+    charTris?: number;
+    charMeshes?: number;
+    charAnimMs?: number;
+    charTexRes?: number;
+    envActiveCells?: number;
+    envScorchedCells?: number;
+    sparkBursts?: number;
+  } | null;
+  training?: {
+    drills: Array<{ id: string; title: string; kbHint: string; gpHint: string; done: boolean }>;
+    allComplete: boolean;
+  } | null;
 }
 
 // High-Detail 64x64+ HD-2D Simulation Enemy Roster
@@ -604,6 +656,7 @@ export interface WorldProp {
     | 'relic'
     | 'caveMouth'
     | 'bellCache'
+    | 'tollBell'
     | 'forgeStation'
     | 'bellKiln'
     | 'campHearth'
@@ -611,7 +664,8 @@ export interface WorldProp {
     | 'trainingDummy'
     | 'trailGate'
     | 'sideQuestKey'
-    | 'secretDoor';
+    | 'secretDoor'
+    | 'loreTablet';
   x: number;
   y: number;
   z?: number;
@@ -622,6 +676,10 @@ export interface WorldProp {
   hitFlash: number;
   wobbleTimer?: number;
   label?: string;
+  loreId?: string;
+  requiresKey?: boolean;
+  roomKind?: 'alcove' | 'vault' | 'crypt';
+  roomLabel?: string;
 }
 
 export interface Particle {

@@ -381,18 +381,76 @@ export type HeroFrameKey =
   | 'run4'
   | 'run5'
   | 'jump'
+  | 'jumpApex'
   | 'fall'
+  | 'fallFast'
   | 'dash'
+  | 'dashGlide'
+  | 'attack1Wind'
   | 'attack1'
+  | 'attack1Rec'
+  | 'attack2Wind'
   | 'attack2'
+  | 'attack3Wind'
   | 'attack3'
+  | 'attack3Rec'
+  | 'heavyWind'
+  | 'heavyHit'
   | 'launcher'
   | 'plunge'
+  | 'skillWind'
   | 'skill'
+  | 'aoeCastWind'
   | 'aoeCast'
+  | 'ultCastWind'
   | 'ultCast'
+  | 'bellCastWind'
   | 'bellCast'
-  | 'hurt';
+  | 'hurt'
+  | 'victory0'
+  | 'victory1';
+
+export const ALL_HERO_FRAMES: readonly HeroFrameKey[] = [
+  'idle0',
+  'idle1',
+  'idle2',
+  'idle3',
+  'run0',
+  'run1',
+  'run2',
+  'run3',
+  'run4',
+  'run5',
+  'jump',
+  'jumpApex',
+  'fall',
+  'fallFast',
+  'dash',
+  'dashGlide',
+  'attack1Wind',
+  'attack1',
+  'attack1Rec',
+  'attack2Wind',
+  'attack2',
+  'attack3Wind',
+  'attack3',
+  'attack3Rec',
+  'heavyWind',
+  'heavyHit',
+  'launcher',
+  'plunge',
+  'skillWind',
+  'skill',
+  'aoeCastWind',
+  'aoeCast',
+  'ultCastWind',
+  'ultCast',
+  'bellCastWind',
+  'bellCast',
+  'hurt',
+  'victory0',
+  'victory1',
+];
 
 export const HERO_SPRITE_W = 192;
 export const HERO_SPRITE_H = 176;
@@ -683,13 +741,70 @@ function draw3QuarterFace(
   pb.px(x + 2, y + 9, lipColor || skinDark);
 }
 
+// Articulated multi-segment flowing ponytail / hair strand / ranger scarf helper
+function drawFlowingStrand(
+  pb: PixelBuffer,
+  rootX: number,
+  rootY: number,
+  segments: number,
+  segLen: number,
+  baseRadius: number,
+  sweepX: number,
+  liftY: number,
+  waveAmp: number,
+  wavePhase: number,
+  darkCol: string,
+  midCol: string,
+  hiCol: string,
+  braided = false,
+  tieColor?: string
+) {
+  let prevX = rootX;
+  let prevY = rootY;
+
+  if (tieColor) {
+    pb.shadedOval(rootX, rootY, baseRadius * 0.92, baseRadius * 0.82, '#784912', tieColor, '#fef08a');
+  }
+
+  for (let i = 1; i <= segments; i++) {
+    const t = i / segments;
+    const ease = t * t;
+    const wave = Math.sin(wavePhase + i * 0.95) * waveAmp * t;
+    // Gravity pulls downward unless liftY/sweepX stretches the strand in motion or wind
+    const gravityDrop = segLen * i * Math.max(0.12, 1 - Math.abs(sweepX) * 0.042 - Math.max(0, liftY) * 0.065);
+    const nx = rootX + sweepX * ease * 1.15 - i * 0.75 + wave * 0.35;
+    const ny = rootY + gravityDrop - liftY * ease * 1.25 + wave;
+    const r = Math.max(0.85, baseRadius * (1 - t * 0.62));
+
+    if (braided) {
+      pb.shadedOval(nx, ny, r * 1.18, r * 1.05, darkCol, midCol, hiCol);
+      if (pb.unitScale >= 2 && i < segments) {
+        pb.hiPx(Math.round(nx * 2), Math.round(ny * 2) - 1, hiCol);
+      }
+    } else {
+      pb.capsule(prevX, prevY, nx, ny, r, darkCol, midCol, hiCol);
+    }
+
+    prevX = nx;
+    prevY = ny;
+  }
+
+  // Wispy tapered tail tip
+  const tipX = prevX + (sweepX < -2 ? -2.4 : -1.0);
+  const tipY = prevY + (liftY > 4 ? -1.8 : 2.0);
+  pb.line(prevX, prevY, tipX, tipY, midCol, 1);
+  if (pb.unitScale >= 2) {
+    pb.hiPx(Math.round(tipX * 2), Math.round(tipY * 2), hiCol);
+  }
+}
+
 // ==================== 192x176 (4x PIXEL COUNT) HI-BIT HERO SPRITE BAKER ====================
 export function getHeroSpriteCanvas(
   hero: HeroId,
   frame: HeroFrameKey,
   auraColor = '#d9a441'
 ): HTMLCanvasElement {
-  const key = `v5_hibit_${hero}_${frame}_${auraColor}`;
+  const key = `v6_hair_anim_${hero}_${frame}_${auraColor}`;
   const cached = heroSpriteCache.get(key);
   if (cached) return cached;
 
@@ -704,25 +819,49 @@ export function getHeroSpriteCanvas(
   let liftL = 0;
   let liftR = 0;
   let capeWave = 0;
+  // Dynamic hair / ponytail / scarf physics per animation frame
+  let hairSweep = -2.2;
+  let hairLift = 0.0;
+  let hairWave = 0.9;
+  let hairPhase = 0.0;
 
-  if (frame === 'idle1') {
+  if (frame === 'idle0') {
+    bob = 0;
+    capeWave = 0;
+    hairSweep = -2.2;
+    hairLift = 0.2;
+    hairWave = 1.0;
+    hairPhase = 0.0;
+  } else if (frame === 'idle1') {
     bob = 1;
-    capeWave = -1;
+    capeWave = -1.5;
+    hairSweep = -3.4;
+    hairLift = 0.9;
+    hairWave = 1.25;
+    hairPhase = 1.55;
   } else if (frame === 'idle2') {
     bob = 1;
-    capeWave = -2;
+    capeWave = -2.6;
+    hairSweep = -4.2;
+    hairLift = 1.5;
+    hairWave = 1.35;
+    hairPhase = 3.1;
   } else if (frame === 'idle3') {
     bob = 0;
-    capeWave = -1;
+    capeWave = -1.2;
+    hairSweep = -2.8;
+    hairLift = 0.6;
+    hairWave = 1.1;
+    hairPhase = 4.65;
   } else if (frame.startsWith('run')) {
     const rIdx = Number(frame.slice(3)) || 0;
     const strideTable = [
-      { l: -10, r: 10, ll: 3, lr: 0, b: -1, c: -6 },
-      { l: -5, r: 6, ll: 0, lr: 1, b: 1, c: -7 },
-      { l: 2, r: -3, ll: 0, lr: 6, b: -2, c: -5 },
-      { l: 10, r: -10, ll: 0, lr: 3, b: -1, c: -6 },
-      { l: 5, r: -6, ll: 1, lr: 0, b: 1, c: -7 },
-      { l: -2, r: 3, ll: 6, lr: 0, b: -2, c: -5 },
+      { l: -10, r: 10, ll: 3, lr: 0, b: -1, c: -6, hs: -12.5, hl: 4.5, ph: 0.0 },
+      { l: -5, r: 6, ll: 0, lr: 1, b: 1, c: -7.5, hs: -14.0, hl: 2.2, ph: 1.05 },
+      { l: 2, r: -3, ll: 0, lr: 6, b: -2, c: -5.5, hs: -11.5, hl: 6.2, ph: 2.1 },
+      { l: 10, r: -10, ll: 0, lr: 3, b: -1, c: -6.5, hs: -13.0, hl: 4.8, ph: 3.15 },
+      { l: 5, r: -6, ll: 1, lr: 0, b: 1, c: -7.5, hs: -14.2, hl: 2.4, ph: 4.2 },
+      { l: -2, r: 3, ll: 6, lr: 0, b: -2, c: -5.5, hs: -11.8, hl: 6.4, ph: 5.25 },
     ][rIdx % 6];
     legL = strideTable.l;
     legR = strideTable.r;
@@ -731,6 +870,10 @@ export function getHeroSpriteCanvas(
     bob = strideTable.b;
     capeWave = strideTable.c;
     lean = 3;
+    hairSweep = strideTable.hs;
+    hairLift = strideTable.hl;
+    hairWave = 1.9;
+    hairPhase = strideTable.ph;
   } else if (frame === 'jump' || frame === 'launcher') {
     bob = -5;
     legL = -6;
@@ -739,46 +882,138 @@ export function getHeroSpriteCanvas(
     liftR = 3;
     capeWave = -5;
     lean = 2;
+    hairSweep = -7.5;
+    hairLift = -1.5;
+    hairWave = 1.4;
+    hairPhase = 0.8;
+  } else if (frame === 'jumpApex') {
+    bob = -6;
+    legL = -4;
+    legR = 5;
+    liftL = 5;
+    liftR = 4;
+    capeWave = -6;
+    lean = 1;
+    hairSweep = -9.5;
+    hairLift = 5.5;
+    hairWave = 2.0;
+    hairPhase = 2.2;
   } else if (frame === 'fall' || frame === 'plunge') {
     bob = -2;
     legL = -5;
     legR = 7;
     liftL = 3;
     liftR = 5;
-    capeWave = -7;
+    capeWave = -8;
     lean = frame === 'plunge' ? 4 : 1;
-  } else if (frame === 'dash') {
-    bob = 2;
-    lean = 6;
-    legL = -11;
-    legR = 9;
+    hairSweep = -8.0;
+    hairLift = 11.0;
+    hairWave = 2.2;
+    hairPhase = 3.2;
+  } else if (frame === 'fallFast') {
+    bob = -3;
+    legL = -4;
+    legR = 8;
     liftL = 4;
-    capeWave = -11;
+    liftR = 6;
+    capeWave = -10;
+    lean = 2;
+    hairSweep = -6.5;
+    hairLift = 15.5;
+    hairWave = 2.6;
+    hairPhase = 4.6;
+  } else if (frame === 'dash' || frame === 'dashGlide') {
+    bob = frame === 'dashGlide' ? 3 : 2;
+    lean = frame === 'dashGlide' ? 7 : 6;
+    legL = frame === 'dashGlide' ? -12 : -11;
+    legR = frame === 'dashGlide' ? 10 : 9;
+    liftL = frame === 'dashGlide' ? 5 : 4;
+    capeWave = frame === 'dashGlide' ? -13 : -11;
+    hairSweep = frame === 'dashGlide' ? -18.5 : -16.5;
+    hairLift = frame === 'dashGlide' ? 7.6 : 6.2;
+    hairWave = 2.2;
+    hairPhase = frame === 'dashGlide' ? 2.4 : 0.4;
+  } else if (
+    frame === 'attack1Wind' ||
+    frame === 'attack2Wind' ||
+    frame === 'attack3Wind' ||
+    frame === 'heavyWind' ||
+    frame === 'skillWind'
+  ) {
+    bob = frame === 'heavyWind' ? 2 : 1;
+    lean = frame === 'heavyWind' || frame === 'attack3Wind' ? -3 : -2;
+    legL = -6;
+    legR = 7;
+    capeWave = 2;
+    hairSweep = 4.5; // Whipped forward/coiled during backswing anticipation!
+    hairLift = 3.2;
+    hairWave = 1.6;
+    hairPhase = 1.2;
   } else if (
     frame === 'attack1' ||
     frame === 'attack2' ||
     frame === 'attack3' ||
+    frame === 'heavyHit' ||
     frame === 'skill' ||
     frame === 'aoeCast'
   ) {
-    bob = frame === 'attack3' || frame === 'skill' || frame === 'aoeCast' ? 2 : 1;
-    lean = frame === 'attack3' || frame === 'skill' ? 5 : 3;
+    bob = frame === 'attack3' || frame === 'heavyHit' || frame === 'skill' || frame === 'aoeCast' ? 2 : 1;
+    lean = frame === 'attack3' || frame === 'heavyHit' || frame === 'skill' ? 5 : 3;
     legL = -8;
     legR = 9;
-    capeWave = -7;
-  } else if (frame === 'ultCast' || frame === 'bellCast') {
-    bob = -2;
-    lean = 0;
+    capeWave = -8.5;
+    hairSweep = -15.5;
+    hairLift = 6.2;
+    hairWave = 2.3;
+    hairPhase = 2.8;
+  } else if (frame === 'attack1Rec' || frame === 'attack3Rec') {
+    bob = 1;
+    lean = 4;
+    legL = -7;
+    legR = 8;
+    capeWave = -6;
+    hairSweep = -11.0;
+    hairLift = 2.8;
+    hairWave = 1.8;
+    hairPhase = 4.5;
+  } else if (
+    frame === 'ultCastWind' ||
+    frame === 'aoeCastWind' ||
+    frame === 'bellCastWind' ||
+    frame === 'ultCast' ||
+    frame === 'bellCast'
+  ) {
+    const isWind = frame === 'ultCastWind' || frame === 'aoeCastWind' || frame === 'bellCastWind';
+    bob = isWind ? -1 : -3;
+    lean = isWind ? -1 : 0;
     legL = -6;
     legR = 6;
-    capeWave = -6;
+    capeWave = isWind ? -4 : -9;
+    hairSweep = isWind ? -5.0 : -10.5;
+    hairLift = isWind ? 6.0 : 12.5; // Arcane / bronze shockwave updraft lifts hair!
+    hairWave = 2.6;
+    hairPhase = isWind ? 1.1 : 3.9;
+  } else if (frame === 'victory0' || frame === 'victory1') {
+    bob = frame === 'victory1' ? -1 : 0;
+    lean = 0;
+    legL = -5;
+    legR = 6;
+    capeWave = frame === 'victory1' ? -4.5 : -2.5;
+    hairSweep = frame === 'victory1' ? -6.5 : -4.2;
+    hairLift = frame === 'victory1' ? 2.5 : 1.2;
+    hairWave = 1.5;
+    hairPhase = frame === 'victory1' ? 2.6 : 0.6;
   } else if (frame === 'hurt') {
     bob = 1;
     lean = -4;
     legL = -3;
     legR = 6;
     liftR = 2;
-    capeWave = 2;
+    capeWave = 3;
+    hairSweep = 6.2;
+    hairLift = 5.4;
+    hairWave = 2.0;
+    hairPhase = 5.0;
   }
 
   const hipY = baseY - 23 + bob;
@@ -806,7 +1041,7 @@ export function getHeroSpriteCanvas(
     const tunicMid = '#b0a187';
     const tunicHi = '#cfc1a7';
 
-    // Layer 1: Flowing Slate-Navy Travel Cloak behind body
+    // Layer 1: Flowing Slate-Navy Travel Cloak + Long Animated Crimson-Copper Braided Ponytail behind body!
     pb.drawLayer((s) => {
       s.taperedQuad(
         cx - 3 + lean,
@@ -820,15 +1055,42 @@ export function getHeroSpriteCanvas(
         cloakMid
       );
       s.line(cx - 19 + capeWave, hipY + 14, cx - 4 + Math.round(capeWave * 0.5), hipY + 15, cloakHi, 1);
+      // Long braided crimson-copper back ponytail streaming dynamically with velocity, jumps, dashes & breeze!
+      drawFlowingStrand(
+        s,
+        cx - 4 + lean,
+        headY + 5,
+        7,
+        2.5,
+        2.3,
+        hairSweep,
+        hairLift,
+        hairWave,
+        hairPhase,
+        hairDark,
+        hairMid,
+        hairHi,
+        true,
+        '#eab308'
+      );
     }, '#111722');
 
     // Layer 2: Far Left Arm (counter-balances behind hip during forward sword slashes!)
     const forwardSlash =
       frame === 'attack1' ||
+      frame === 'attack1Rec' ||
       frame === 'attack2' ||
       frame === 'attack3' ||
+      frame === 'attack3Rec' ||
+      frame === 'heavyHit' ||
       frame === 'skill' ||
       frame === 'plunge';
+    const windupPose =
+      frame === 'attack1Wind' ||
+      frame === 'attack2Wind' ||
+      frame === 'attack3Wind' ||
+      frame === 'heavyWind' ||
+      frame === 'skillWind';
     const offPalmX = forwardSlash
       ? cx - 10 + lean
       : frame === 'aoeCast' || frame === 'ultCast'
@@ -948,33 +1210,51 @@ export function getHeroSpriteCanvas(
       s.shadedOval(cx - 2 + lean, headY + 6, 5.6, 6.4, hairDark, hairMid, hairHi);
       // 3/4 Two-Eye Face
       draw3QuarterFace(s, cx + lean, headY + 2, skinSh, skinMid, skin, '#3b8c73', hairDark, '#b86b58');
-      // Parted auburn hair crown & sweeping diagonal 3/4 bangs framing temples
+      // Parted auburn hair crown & animated sweeping diagonal 3/4 bangs framing temples
+      const bangShift = Math.round(Math.sin(hairPhase) * 0.8 + hairSweep * 0.08);
       s.shadedOval(cx + lean, headY + 2, 5.8, 2.5, hairDark, hairMid, hairHi);
-      s.line(cx - 3 + lean, headY + 3, cx + 1 + lean, headY + 4, hairMid, 1);
-      s.line(cx + 2 + lean, headY + 2, cx + 6 + lean, headY + 4, hairHi, 1);
+      s.line(cx - 3 + lean, headY + 3, cx + 1 + lean + bangShift, headY + 4, hairMid, 1);
+      s.line(cx + 2 + lean, headY + 2, cx + 6 + lean + bangShift, headY + 4, hairHi, 1);
       s.px(cx + 1 + lean, headY + 1, hairDark); // natural hair part crease
-      s.capsule(cx - 4 + lean, headY + 3, cx - 4 + lean, headY + 10, 1.8, hairDark, hairMid, hairHi);
-      // Woven copper braid draping down over near shoulder + individual braid link gleams
-      const brSway = Math.round(capeWave * 0.25);
-      for (let b = 0; b < 5; b++) {
-        const bx = cx - 3 + lean + Math.round(b * 0.2 * brSway);
-        const by = headY + 11 + b * 2.5;
-        s.shadedOval(bx, by, 1.7, 1.4, hairDark, hairMid, hairHi);
-        s.hiPx(Math.round(bx * 2), Math.round(by * 2) - 1, '#e88b5a');
-      }
-      s.px(cx - 3 + lean, headY + 24, '#eab308');
+      s.capsule(cx - 4 + lean, headY + 3, cx - 4 + lean + Math.round(hairSweep * 0.1), headY + 10, 1.8, hairDark, hairMid, hairHi);
+      // Animated front shoulder copper lock swaying in sync with back ponytail!
+      drawFlowingStrand(
+        s,
+        cx - 3 + lean,
+        headY + 10,
+        4,
+        2.3,
+        1.55,
+        hairSweep * 0.45,
+        hairLift * 0.35,
+        hairWave * 0.65,
+        hairPhase + 0.8,
+        hairDark,
+        hairMid,
+        hairHi,
+        true
+      );
     }, '#1c110c');
 
     // Layer 8: Near Right Sword Arm (Buckskin Sleeve + Dark Bracer) & Road-Steel Longsword!
     pb.drawLayer((s) => {
       const shX = cx - 5 + lean;
       const shY = torsoY + 4;
-      if (frame === 'bellCast' || frame === 'ultCast') {
+      if (frame === 'bellCastWind' || frame === 'ultCastWind' || frame === 'aoeCastWind') {
+        const handX = cx - 4 + lean;
+        const handY = torsoY - 4;
+        s.capsule(shX, shY, handX, handY, 2.0, jacketDark, jacketMid, jacketHi);
+        if (frame === 'bellCastWind') {
+          s.shadedOval(handX - 2, handY - 4, 3.8, 3.8, '#92400e', '#d97706', '#fde047');
+        } else {
+          drawArticulatedSword(s, handX, handY, handX - 10, handY - 21, '#cbd5e1', '#e2e8f0', auraColor, true);
+        }
+      } else if (frame === 'bellCast' || frame === 'ultCast' || frame === 'victory0' || frame === 'victory1') {
         const handX = cx + 8 + lean;
         const handY = torsoY - 10;
         s.capsule(shX, shY, handX, handY, 2.0, jacketDark, jacketMid, jacketHi);
         if (frame === 'bellCast') {
-          s.shadedOval(handX + 1, handY - 5, 4.5, 4.5, '#92400e', '#eab308', '#fef08a');
+          s.shadedOval(handX + 1, handY - 5, 4.8, 4.8, '#92400e', '#eab308', '#fef08a');
         } else {
           drawArticulatedSword(s, handX, handY, handX + 7, handY - 23, '#cbd5e1', '#e2e8f0', '#f97316', true);
         }
@@ -983,6 +1263,23 @@ export function getHeroSpriteCanvas(
         const handY = torsoY + 7;
         s.capsule(shX, shY, handX, handY, 2.0, jacketDark, jacketMid, jacketHi);
         drawArticulatedSword(s, handX, handY, handX + 4, baseY - 2, '#f97316', '#fde047', '#fef08a', true);
+      } else if (windupPose) {
+        // Coiled anticipation windup: arm & blade pulled back over shoulder before striking!
+        const highCoil = frame === 'attack3Wind' || frame === 'heavyWind' || frame === 'skillWind';
+        const handX = (highCoil ? cx - 9 : cx - 12) + lean;
+        const handY = highCoil ? torsoY - 8 : torsoY + 1;
+        s.capsule(shX, shY, handX, handY, 2.0, jacketDark, jacketMid, jacketHi);
+        drawArticulatedSword(
+          s,
+          handX,
+          handY,
+          handX - (highCoil ? 16 : 22),
+          handY - (highCoil ? 18 : 10),
+          '#94a3b8',
+          '#e2e8f0',
+          auraColor,
+          highCoil
+        );
       } else if (frame === 'attack1') {
         const fShX = cx + 2 + lean;
         const handX = cx + 15 + lean;
@@ -990,6 +1287,23 @@ export function getHeroSpriteCanvas(
         s.capsule(fShX, shY, handX - 4, handY + 1, 2.0, jacketDark, jacketMid, jacketHi);
         s.capsule(handX - 4, handY + 1, handX, handY, 1.8, gloveDark, gloveMid, jacketMid);
         drawArticulatedSword(s, handX, handY, handX + 29, handY - 2, '#94a3b8', '#e2e8f0', auraColor);
+      } else if (frame === 'attack1Rec' || frame === 'attack3Rec') {
+        const fShX = cx + 2 + lean;
+        const handX = cx + 13 + lean;
+        const handY = torsoY + 11;
+        s.capsule(fShX, shY, handX - 3, handY - 1, 2.0, jacketDark, jacketMid, jacketHi);
+        s.capsule(handX - 3, handY - 1, handX, handY, 1.8, gloveDark, gloveMid, jacketMid);
+        drawArticulatedSword(
+          s,
+          handX,
+          handY,
+          handX + 24,
+          handY + 14,
+          '#94a3b8',
+          '#e2e8f0',
+          auraColor,
+          frame === 'attack3Rec'
+        );
       } else if (frame === 'attack2') {
         const fShX = cx + 2 + lean;
         const handX = cx + 13 + lean;
@@ -997,13 +1311,23 @@ export function getHeroSpriteCanvas(
         s.capsule(fShX, shY, handX - 3, handY + 1, 2.0, jacketDark, jacketMid, jacketHi);
         s.capsule(handX - 3, handY + 1, handX, handY, 1.8, gloveDark, gloveMid, jacketMid);
         drawArticulatedSword(s, handX, handY, handX + 27, handY - 15, '#94a3b8', '#e2e8f0', auraColor);
-      } else if (frame === 'attack3' || frame === 'skill') {
+      } else if (frame === 'attack3' || frame === 'heavyHit' || frame === 'skill') {
         const fShX = cx + 3 + lean;
         const handX = cx + 16 + lean;
-        const handY = torsoY + 4;
+        const handY = frame === 'heavyHit' ? torsoY + 8 : torsoY + 4;
         s.capsule(fShX, shY, handX - 4, handY + 1, 2.1, jacketDark, jacketMid, jacketHi);
         s.capsule(handX - 4, handY + 1, handX, handY, 1.9, gloveDark, gloveMid, jacketMid);
-        drawArticulatedSword(s, handX, handY, handX + 31, handY + 2, '#f97316', '#fde047', '#fef08a', true);
+        drawArticulatedSword(
+          s,
+          handX,
+          handY,
+          handX + 31,
+          frame === 'heavyHit' ? handY + 10 : handY + 2,
+          '#f97316',
+          '#fde047',
+          '#fef08a',
+          true
+        );
       } else if (frame === 'launcher') {
         const handX = cx + 10 + lean;
         const handY = torsoY - 8;
@@ -1040,7 +1364,7 @@ export function getHeroSpriteCanvas(
     const skinSh = '#966649';
     const beard = '#3d2c20';
 
-    // Layer 1: Feathered Quiver & Sweeping Forest Cloak
+    // Layer 1: Feathered Quiver, Flowing Animated Forest Scarf Tail & Sweeping Ranger Cloak
     pb.drawLayer((s) => {
       s.capsule(cx - 9 + lean, torsoY - 4, cx - 3 + lean, torsoY + 9, 2.3, leatherDark, leatherMid, leatherHi);
       s.line(cx - 12 + lean, torsoY - 8, cx - 9 + lean, torsoY - 4, '#d6cbb8', 2);
@@ -1055,6 +1379,22 @@ export function getHeroSpriteCanvas(
         cloakDeep,
         cloakDark,
         cloakMid
+      );
+      // Animated windswept ranger scarf / hood-tail ribbon streaming dynamically behind Sareth!
+      drawFlowingStrand(
+        s,
+        cx - 4 + lean,
+        torsoY + 2,
+        6,
+        2.3,
+        1.8,
+        hairSweep * 1.05,
+        hairLift * 0.9,
+        hairWave,
+        hairPhase,
+        cloakDeep,
+        cloakMid,
+        cloakHi
       );
     }, '#111710');
 
@@ -1119,23 +1459,48 @@ export function getHeroSpriteCanvas(
       s.line(cx - 1 + lean, headY + 10, cx + 2 + lean, headY + 12, beard, 2);
       s.line(cx + 2 + lean, headY + 12, cx + 5 + lean, headY + 11, beard, 2);
       s.hiPx((cx + 1 + lean) * 2, (headY + 11) * 2, '#5e4736');
-      // Sweeping pointed hood peak & brow brim casting dramatic shadow
-      s.tri(cx - 8 + lean, headY + 4, cx + 6 + lean, headY + 3, cx - 2 + lean, headY - 2, cloakMid);
+      // Windswept dark-chestnut ranger hair locks peeking under hood brow!
+      const lockSway = Math.round(Math.sin(hairPhase) * 1.1 + hairSweep * 0.12);
+      s.line(cx - 1 + lean, headY + 4, cx + 3 + lean + lockSway, headY + 6, '#3d2616', 2);
+      s.line(cx + 3 + lean, headY + 4, cx + 6 + lean + lockSway, headY + 6, '#634027', 1);
+      // Sweeping pointed hood peak (tail flexes slightly with wind!) & brow brim
+      const hoodWag = Math.round(hairSweep * 0.16);
+      s.tri(cx - 8 + lean + hoodWag, headY + 4 - Math.round(hairLift * 0.12), cx + 6 + lean, headY + 3, cx - 2 + lean + hoodWag * 0.5, headY - 2, cloakMid);
       s.line(cx - 3 + lean, headY, cx + 6 + lean, headY + 3, cloakHi, 1);
       s.line(cx - 1 + lean, headY + 4, cx + 6 + lean, headY + 4, cloakDark, 1);
     }, '#121710');
 
     // Layer 6: Extended Bow Arm, Tall Yew Longbow & Articulated Draw Arm!
     pb.drawLayer((s) => {
-      if (frame === 'bellCast') {
+      if (frame === 'bellCast' || frame === 'bellCastWind') {
         s.capsule(cx + 3 + lean, torsoY + 4, cx + 10, torsoY - 10, 2.0, cloakDark, cloakMid, cloakHi);
-        s.shadedOval(cx + 11, torsoY - 14, 4.5, 4.5, '#15803d', '#4ade80', '#dcfce7');
+        s.shadedOval(
+          cx + 11,
+          torsoY - 14,
+          frame === 'bellCast' ? 4.8 : 3.8,
+          frame === 'bellCast' ? 4.8 : 3.8,
+          '#15803d',
+          '#4ade80',
+          '#dcfce7'
+        );
         return;
       }
+      const drawing =
+        frame === 'attack1Wind' ||
+        frame === 'attack2Wind' ||
+        frame === 'attack3Wind' ||
+        frame === 'heavyWind' ||
+        frame === 'skillWind' ||
+        frame === 'aoeCastWind' ||
+        frame === 'ultCastWind';
       const shooting =
+        drawing ||
         frame === 'attack1' ||
+        frame === 'attack1Rec' ||
         frame === 'attack2' ||
         frame === 'attack3' ||
+        frame === 'attack3Rec' ||
+        frame === 'heavyHit' ||
         frame === 'launcher' ||
         frame === 'plunge' ||
         frame === 'skill' ||
@@ -1197,7 +1562,7 @@ export function getHeroSpriteCanvas(
     const beardMid = '#8e9eab';
     const beardDark = '#566575';
 
-    // Layer 1: Sweeping Crimson Cape
+    // Layer 1: Sweeping Crimson Cape + Windswept Silver Knight Mane Locks behind Collar
     pb.drawLayer((s) => {
       s.taperedQuad(
         cx - 4 + lean,
@@ -1209,6 +1574,23 @@ export function getHeroSpriteCanvas(
         '#360909',
         crimsonDark,
         crimsonMid
+      );
+      s.line(cx - 20 + capeWave, hipY + 14, cx - 4 + Math.round(capeWave * 0.5), hipY + 15, crimsonHi, 1);
+      // Animated windswept silver-iron back hair locks streaming from Garren's nape!
+      drawFlowingStrand(
+        s,
+        cx - 4 + lean,
+        headY + 5,
+        4,
+        2.1,
+        1.75,
+        hairSweep * 0.72,
+        hairLift * 0.6,
+        hairWave * 0.75,
+        hairPhase,
+        beardDark,
+        beardMid,
+        beardHi
       );
     }, '#1f0707');
 
@@ -1282,8 +1664,10 @@ export function getHeroSpriteCanvas(
     pb.drawLayer((s) => {
       s.rect(cx - 1 + lean, torsoY - 2, 4, 3, steelDeep); // armored gorget collar
       draw3QuarterFace(s, cx + lean, headY + 2, skinSh, skinMid, skin, '#334155', beardDark);
-      // Swept-back silver hair crown (stops cleanly above tanned ear so it never forms a C-helmet!)
-      s.shadedOval(cx + lean, headY + 1.5, 5.8, 2.3, beardDark, beardMid, beardHi);
+      // Swept-back animated silver hair crown (stops cleanly above tanned ear so it never forms a C-helmet!)
+      const crownLift = Math.round(Math.sin(hairPhase) * 0.7 + hairLift * 0.08);
+      s.shadedOval(cx + lean, headY + 1.5 - crownLift * 0.3, 5.8, 2.3, beardDark, beardMid, beardHi);
+      s.line(cx - 5 + lean + Math.round(hairSweep * 0.14), headY + 2 - crownLift, cx - 1 + lean, headY + 1, beardHi, 1);
       s.capsule(cx - 4 + lean, headY + 2, cx - 4 + lean, headY + 5, 1.4, beardDark, beardMid, beardHi);
       s.px(cx - 4 + lean, headY + 7, skinMid); // exposed tanned ear separating hair from beard!
       s.px(cx - 4 + lean, headY + 8, skinSh);
@@ -1313,12 +1697,23 @@ export function getHeroSpriteCanvas(
     pb.drawLayer((s) => {
       const shX = cx - 6 + lean;
       const shY = torsoY + 4;
-      if (frame === 'bellCast' || frame === 'ultCast') {
+      const garrenWindup =
+        frame === 'attack1Wind' ||
+        frame === 'attack2Wind' ||
+        frame === 'attack3Wind' ||
+        frame === 'heavyWind' ||
+        frame === 'skillWind';
+      if (frame === 'bellCastWind' || frame === 'ultCastWind' || frame === 'aoeCastWind') {
+        const handX = cx - 4 + lean;
+        const handY = torsoY - 6;
+        s.capsule(shX, shY, handX, handY, 2.3, steelDark, steelMid, steelHi);
+        drawArticulatedSword(s, handX, handY, handX - 10, handY - 22, '#93c5fd', '#e2e8f0', '#eab308', true);
+      } else if (frame === 'bellCast' || frame === 'ultCast' || frame === 'victory0' || frame === 'victory1') {
         const handX = cx + 6 + lean;
         const handY = torsoY - 10;
         s.capsule(shX, shY, handX, handY, 2.3, steelDark, steelMid, steelHi);
         if (frame === 'bellCast') {
-          s.shadedOval(handX + 1, handY - 5, 4.5, 4.5, '#1e40af', '#93c5fd', '#e0f2fe');
+          s.shadedOval(handX + 1, handY - 5, 4.8, 4.8, '#1e40af', '#93c5fd', '#e0f2fe');
         } else {
           drawArticulatedSword(s, handX, handY, handX + 2, handY - 26, '#93c5fd', '#e2e8f0', '#eab308', true);
         }
@@ -1327,19 +1722,30 @@ export function getHeroSpriteCanvas(
         const handY = torsoY + 7;
         s.capsule(shX, shY, handX, handY, 2.3, steelDark, steelMid, steelHi);
         drawArticulatedSword(s, handX, handY, handX + 2, baseY - 2, '#93c5fd', '#e2e8f0', '#eab308', true);
+      } else if (garrenWindup) {
+        const handX = cx - 8 + lean;
+        const handY = torsoY - 7;
+        s.capsule(shX, shY, handX, handY, 2.3, steelDark, steelMid, steelHi);
+        drawArticulatedSword(s, handX, handY, handX - 18, handY - 18, steelHi, steelSpec, auraColor, true);
       } else if (frame === 'attack1' || frame === 'skill') {
         const fShX = cx + 3 + lean;
         const handX = cx + 15 + lean;
         const handY = torsoY + 5;
         s.capsule(fShX, shY, handX, handY, 2.3, steelDark, steelMid, steelHi);
         drawArticulatedSword(s, handX, handY, handX + 29, handY - 1, steelHi, steelSpec, auraColor, true);
+      } else if (frame === 'attack1Rec' || frame === 'attack3Rec') {
+        const fShX = cx + 3 + lean;
+        const handX = cx + 13 + lean;
+        const handY = torsoY + 11;
+        s.capsule(fShX, shY, handX, handY, 2.3, steelDark, steelMid, steelHi);
+        drawArticulatedSword(s, handX, handY, handX + 24, handY + 16, steelHi, steelSpec, auraColor, true);
       } else if (frame === 'attack2') {
         const fShX = cx + 3 + lean;
         const handX = cx + 13 + lean;
         const handY = torsoY - 1;
         s.capsule(fShX, shY, handX, handY, 2.3, steelDark, steelMid, steelHi);
         drawArticulatedSword(s, handX, handY, handX + 27, handY - 15, steelHi, steelSpec, auraColor, true);
-      } else if (frame === 'attack3' || frame === 'plunge') {
+      } else if (frame === 'attack3' || frame === 'heavyHit' || frame === 'plunge') {
         const fShX = cx + 3 + lean;
         const handX = cx + 14 + lean;
         const handY = torsoY + 9;
@@ -1378,18 +1784,50 @@ export function getHeroSpriteCanvas(
     const skinMid = '#d1b09d';
     const skinSh = '#ad8875';
 
-    // Layer 1: Cascading Wavy Raven-Black Back Hair & Flared Split Plum Longcoat Tails
+    // Layer 1: Multi-Strand Animated Billowing Raven-Black Witch Hair & Flared Split Plum Longcoat Tails!
     pb.drawLayer((s) => {
+      // Lower flowing raven hair body
       s.taperedQuad(
         cx - 2 + lean,
         headY + 5,
-        5.0,
+        4.6,
         cx - 11 + capeWave,
         hipY + 4,
-        8.5,
+        8.0,
         hairDeep,
         hairDark,
         hairMid
+      );
+      // Upper billowing animated witch hair strands lifting in arcane updraft & movement!
+      drawFlowingStrand(
+        s,
+        cx - 4 + lean,
+        headY + 6,
+        7,
+        2.7,
+        2.5,
+        hairSweep * 1.15,
+        hairLift * 1.15,
+        hairWave * 1.25,
+        hairPhase,
+        hairDeep,
+        hairDark,
+        hairHi
+      );
+      drawFlowingStrand(
+        s,
+        cx - 2 + lean,
+        headY + 8,
+        6,
+        2.6,
+        2.0,
+        hairSweep * 0.85,
+        hairLift * 0.95,
+        hairWave * 1.1,
+        hairPhase + 1.4,
+        hairDeep,
+        hairMid,
+        hairHi
       );
       s.taperedQuad(
         cx - 2 + lean,
@@ -1407,13 +1845,19 @@ export function getHeroSpriteCanvas(
     // Layer 2: Far Left Pyromancy Arm & Compact Multi-Tongued Hellfire Flame!
     const casting =
       frame === 'attack1' ||
+      frame === 'attack1Rec' ||
       frame === 'attack2' ||
       frame === 'attack3' ||
+      frame === 'attack3Rec' ||
+      frame === 'heavyHit' ||
       frame === 'launcher' ||
       frame === 'plunge' ||
       frame === 'skill' ||
+      frame === 'skillWind' ||
       frame === 'aoeCast' ||
-      frame === 'ultCast';
+      frame === 'aoeCastWind' ||
+      frame === 'ultCast' ||
+      frame === 'ultCastWind';
     const flHandX = casting ? cx + 18 + lean : cx + 13 + lean;
     const flHandY =
       frame === 'launcher' || frame === 'ultCast'
@@ -1516,21 +1960,48 @@ export function getHeroSpriteCanvas(
       // Voluminous off-center parted raven hair waves (arched & organic, never a flat bar!)
       s.shadedOval(cx - 1 + lean, headY + 2, 5.2, 2.4, hairDeep, hairDark, hairMid);
       s.shadedOval(cx + 3 + lean, headY + 2.5, 3.6, 2.2, hairDark, hairMid, hairHi);
-      // Sweeping diagonal raven wave across upper far temple & cascading side lock
-      s.line(cx + 1 + lean, headY + 2, cx + 6 + lean, headY + 5, hairDark, 2);
-      s.line(cx + 2 + lean, headY + 1, cx + 5 + lean, headY + 3, hairHi, 1);
-      s.capsule(cx - 4 + lean, headY + 2, cx - 5 + lean, headY + 13, 2.1, hairDeep, hairDark, hairMid);
-      s.capsule(cx - 5 + lean, headY + 9, cx - 3 + lean, headY + 16, 1.5, hairDeep, hairDark, hairHi);
+      // Sweeping diagonal raven wave across upper far temple & animated cascading side-tresses!
+      const vLock = Math.round(Math.sin(hairPhase) * 1.1 + hairSweep * 0.1);
+      s.line(cx + 1 + lean, headY + 2, cx + 6 + lean + vLock, headY + 5, hairDark, 2);
+      s.line(cx + 2 + lean, headY + 1, cx + 5 + lean + vLock, headY + 3, hairHi, 1);
+      drawFlowingStrand(
+        s,
+        cx - 4 + lean,
+        headY + 4,
+        5,
+        2.5,
+        1.8,
+        hairSweep * 0.55,
+        hairLift * 0.65,
+        hairWave * 0.9,
+        hairPhase + 0.9,
+        hairDeep,
+        hairDark,
+        hairHi
+      );
     }, '#110c17');
 
     // Layer 7: Near Right Arm & Curved Silver Ritual Seax Dagger (matching reference turnaround!)
     pb.drawLayer((s) => {
       const shX = cx - 4 + lean;
       const shY = torsoY + 4;
-      if (frame === 'bellCast') {
+      if (frame === 'bellCast' || frame === 'bellCastWind') {
         s.capsule(shX, shY, cx + 8, torsoY - 10, 1.9, coatDark, coatMid, coatHi);
-        s.shadedOval(cx + 9, torsoY - 14, 4.5, 4.5, '#581c87', '#c084fc', '#f3e8ff');
-      } else if (frame === 'attack1') {
+        s.shadedOval(
+          cx + 9,
+          torsoY - 14,
+          frame === 'bellCast' ? 4.8 : 3.8,
+          frame === 'bellCast' ? 4.8 : 3.8,
+          '#581c87',
+          '#c084fc',
+          '#f3e8ff'
+        );
+      } else if (frame === 'attack1Wind' || frame === 'attack2Wind' || frame === 'attack3Wind' || frame === 'heavyWind') {
+        const hx = cx - 9 + lean;
+        const hy = torsoY - 2;
+        s.capsule(shX, shY, hx, hy, 1.9, coatDark, coatMid, coatHi);
+        drawArticulatedSword(s, hx, hy, hx - 12, hy - 10, '#94a3b8', '#e2e8f0', auraColor, false, true);
+      } else if (frame === 'attack1' || frame === 'attack3' || frame === 'heavyHit') {
         const hx = cx + 14 + lean;
         const hy = torsoY + 5;
         s.capsule(shX, shY, hx, hy, 1.9, coatDark, coatMid, coatHi);
@@ -2328,27 +2799,37 @@ export function drawHd2dShadow(
 }
 
 export function resolvePlayerFrameKey(p: PlayerEntity): HeroFrameKey {
+  const dur = Math.max(0.05, p.actionDuration || 0.25);
+  const progress = Math.max(0, Math.min(1, 1 - p.actionTimer / dur));
+
   if (p.action === 'hurt') return 'hurt';
-  if (p.action === 'ultCast') return 'ultCast';
-  if (p.action === 'aoeCast') return 'aoeCast';
-  if (p.action === 'bellCast') return 'bellCast';
-  if (
-    p.action === 'skill' ||
-    p.action === 'linkEntry' ||
-    p.action === 'heavyFinisher' ||
-    p.action === 'counterStrike'
-  ) {
-    return 'skill';
+  if (p.action === 'ultCast') return progress < 0.34 ? 'ultCastWind' : 'ultCast';
+  if (p.action === 'aoeCast') return progress < 0.32 ? 'aoeCastWind' : 'aoeCast';
+  if (p.action === 'bellCast') return progress < 0.36 ? 'bellCastWind' : 'bellCast';
+  if (p.action === 'heavyFinisher') {
+    return progress < 0.34 ? 'heavyWind' : progress < 0.78 ? 'heavyHit' : 'attack3Rec';
+  }
+  if (p.action === 'skill' || p.action === 'linkEntry' || p.action === 'counterStrike') {
+    return progress < 0.26 ? 'skillWind' : 'skill';
   }
   if (p.action === 'launcher') return 'launcher';
   if (p.action === 'plunge') return 'plunge';
   if (p.action === 'attack1' || p.action === 'airAttack' || p.action === 'dashAttack') {
-    return 'attack1';
+    return progress < 0.24 ? 'attack1Wind' : progress < 0.76 ? 'attack1' : 'attack1Rec';
   }
-  if (p.action === 'attack2' || p.action === 'heavy1') return 'attack2';
-  if (p.action === 'attack3' || p.action === 'heavy2') return 'attack3';
-  if (p.action === 'dash') return 'dash';
-  if (!p.grounded) return p.vy < 0 ? 'jump' : 'fall';
+  if (p.action === 'attack2' || p.action === 'heavy1') {
+    return progress < 0.26 ? 'attack2Wind' : 'attack2';
+  }
+  if (p.action === 'attack3' || p.action === 'heavy2') {
+    return progress < 0.28 ? 'attack3Wind' : progress < 0.76 ? 'attack3' : 'attack3Rec';
+  }
+  if (p.action === 'dash') return progress < 0.4 ? 'dash' : 'dashGlide';
+  if (!p.grounded) {
+    if (p.vy < -180) return 'jump';
+    if (p.vy < 140) return 'jumpApex';
+    if (p.vy < 460) return 'fall';
+    return 'fallFast';
+  }
   if (p.action === 'run') {
     const idx = Math.floor(p.animTime * 13) % 6;
     return (['run0', 'run1', 'run2', 'run3', 'run4', 'run5'] as HeroFrameKey[])[idx];

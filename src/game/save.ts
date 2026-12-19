@@ -65,6 +65,29 @@ export function defaultArtificialBells(): Record<ArtificialBellId, number> {
 }
 
 export function createInitialSave(): SaveData {
+  // Proper lore-accurate starting character setups for all 4 heroes
+  const alinaBlade: EquipmentItem = {
+    id: 'starter_road_steel',
+    name: 'Road-Steel Longsword',
+    slot: 'weapon',
+    rarity: 'Common',
+    level: 1,
+    stats: { atk: 6, agility: 1, critChance: 3 },
+    sellValue: 26,
+    flavor: 'Alina’s well-oiled salvage blade, nicked along the fuller from cellar locks.',
+  };
+
+  const alinaCloak: EquipmentItem = {
+    id: 'starter_indigo_cloak',
+    name: 'Weathered Indigo Cloak',
+    slot: 'armor',
+    rarity: 'Common',
+    level: 1,
+    stats: { maxHp: 18, def: 2, vitality: 1 },
+    sellValue: 24,
+    flavor: 'Salt-lined road wool stitched for long rains along the Silvervein.',
+  };
+
   const salvageCharm: EquipmentItem = {
     id: 'starter_flint_charm',
     name: 'Alderbrook Flint-Charm',
@@ -74,6 +97,50 @@ export function createInitialSave(): SaveData {
     stats: { resonance: 2, agility: 2, xpBonus: 12 },
     sellValue: 32,
     flavor: 'Alina’s lucky brass striker for lighting damp ruin torches.',
+  };
+
+  const sarethBow: EquipmentItem = {
+    id: 'starter_ironback_bow',
+    name: 'Ironback Yew Longbow',
+    slot: 'weapon',
+    rarity: 'Rare',
+    level: 2,
+    stats: { atk: 9, agility: 3, critChance: 5 },
+    sellValue: 36,
+    flavor: 'Seasoned in Redgap frost; draws clean even in driving mountain rain.',
+  };
+
+  const redgapCloak: EquipmentItem = {
+    id: 'starter_tracker_cloak',
+    name: 'Pine-Dyed Scout Cloak',
+    slot: 'armor',
+    rarity: 'Rare',
+    level: 2,
+    stats: { agility: 3, maxHp: 24, def: 2 },
+    sellValue: 34,
+    flavor: 'Worn by Sareth on cold watches through Redgap Ridge.',
+  };
+
+  const vaelorBlade: EquipmentItem = {
+    id: 'starter_vaelor_blade',
+    name: 'Filed-Crest Vaelor Broadsword',
+    slot: 'weapon',
+    rarity: 'Rare',
+    level: 4,
+    stats: { atk: 12, strength: 3, vitality: 2 },
+    sellValue: 44,
+    flavor: 'Heavy Caelum castle-steel with House Vaelor’s stag emblem ground away.',
+  };
+
+  const vaelorPlate: EquipmentItem = {
+    id: 'starter_vaelor_plate',
+    name: 'Dented Vaelor Cuirass',
+    slot: 'armor',
+    rarity: 'Rare',
+    level: 4,
+    stats: { maxHp: 42, def: 5, vitality: 2 },
+    sellValue: 42,
+    flavor: 'Scarred by siege hammers during Caelum’s highland succession purge.',
   };
 
   const vaelorRing: EquipmentItem = {
@@ -87,26 +154,26 @@ export function createInitialSave(): SaveData {
     flavor: 'Ser Garren’s filed-down house band from Caelum.',
   };
 
-  const redgapCloak: EquipmentItem = {
-    id: 'starter_tracker_cloak',
-    name: 'Pine-Dyed Scout Cloak',
-    slot: 'armor',
-    rarity: 'Rare',
-    level: 1,
-    stats: { agility: 3, maxHp: 22, def: 2 },
-    sellValue: 34,
-    flavor: 'Worn by Sareth on cold watches through Redgap Ridge.',
-  };
-
   const emberSeax: EquipmentItem = {
     id: 'starter_collegium_seax',
     name: 'Scorched Ritual Seax',
     slot: 'weapon',
     rarity: 'Rare',
-    level: 1,
-    stats: { atk: 7, resonance: 2, critChance: 4 },
-    sellValue: 38,
-    flavor: 'Vespera’s curved iron knife, warm to the touch.',
+    level: 5,
+    stats: { atk: 11, resonance: 4, critChance: 6 },
+    sellValue: 46,
+    flavor: 'Vespera’s curved iron knife, warm to the touch with Collegium fire-bindings.',
+  };
+
+  const vesperaCoat: EquipmentItem = {
+    id: 'starter_ember_coat',
+    name: 'Collegium Ember-Coat',
+    slot: 'armor',
+    rarity: 'Rare',
+    level: 5,
+    stats: { maxHp: 28, def: 3, resonance: 3 },
+    sellValue: 44,
+    flavor: 'Plum-violet longcoat with high flared cuffs hiding faded inquisitor scars.',
   };
 
   return {
@@ -153,12 +220,23 @@ export function createInitialSave(): SaveData {
     },
     skills: {},
     equipped: {
-      alina: { weapon: null, armor: null, ring: null, charm: salvageCharm.id },
-      sareth: { weapon: null, armor: redgapCloak.id, ring: null, charm: null },
-      garren: { weapon: null, armor: null, ring: vaelorRing.id, charm: null },
-      vespera: { weapon: emberSeax.id, armor: null, ring: null, charm: null },
+      alina: { weapon: alinaBlade.id, armor: alinaCloak.id, ring: null, charm: salvageCharm.id },
+      sareth: { weapon: sarethBow.id, armor: redgapCloak.id, ring: null, charm: null },
+      garren: { weapon: vaelorBlade.id, armor: vaelorPlate.id, ring: vaelorRing.id, charm: null },
+      vespera: { weapon: emberSeax.id, armor: vesperaCoat.id, ring: null, charm: null },
     },
-    inventory: [salvageCharm, redgapCloak, vaelorRing, emberSeax],
+    inventory: [
+      alinaBlade,
+      alinaCloak,
+      salvageCharm,
+      sarethBow,
+      redgapCloak,
+      vaelorBlade,
+      vaelorPlate,
+      vaelorRing,
+      emberSeax,
+      vesperaCoat,
+    ],
     mealsCooked: {},
     permanentBonuses: {
       maxHp: 0,
@@ -168,6 +246,7 @@ export function createInitialSave(): SaveData {
       resonance: 0,
     },
     relicsFound: [],
+    discoveredLoreIds: [],
     unlockedStageIndex: 0,
     bestRanks: {},
     totalEnemiesDefeated: 0,
@@ -220,6 +299,26 @@ function normalizeSave(parsed: Partial<SaveData>): SaveData | null {
       bestRanks['alderbrook-ridge']
   );
 
+  // Preserve & backfill starter gear on empty hero slots for existing saves
+  const existingInv = Array.isArray(parsed.inventory) ? [...parsed.inventory] : [];
+  const mergedEquipped: Record<HeroId, Record<GearSlot, string | null>> = {
+    alina: { ...base.equipped.alina, ...(parsed.equipped?.alina ?? {}) },
+    sareth: { ...base.equipped.sareth, ...(parsed.equipped?.sareth ?? {}) },
+    garren: { ...base.equipped.garren, ...(parsed.equipped?.garren ?? {}) },
+    vespera: { ...base.equipped.vespera, ...(parsed.equipped?.vespera ?? {}) },
+  };
+  for (const starter of base.inventory) {
+    if (!existingInv.some((i) => i.id === starter.id)) {
+      const ownerHero = (['alina', 'sareth', 'garren', 'vespera'] as HeroId[]).find(
+        (h) => base.equipped[h][starter.slot] === starter.id
+      );
+      if (ownerHero && !mergedEquipped[ownerHero][starter.slot]) {
+        existingInv.push(starter);
+        mergedEquipped[ownerHero][starter.slot] = starter.id;
+      }
+    }
+  }
+
   const stamps = parsed.outpostStamps ?? 0;
   const outpost = getOutpostLevel(stamps);
 
@@ -228,6 +327,8 @@ function normalizeSave(parsed: Partial<SaveData>): SaveData | null {
     ...parsed,
     version: 4,
     maxRations: Math.max(parsed.maxRations ?? 5, 5 + outpost.maxRationsBonus),
+    discoveredLoreIds: Array.isArray(parsed.discoveredLoreIds) ? parsed.discoveredLoreIds : [],
+    inventory: existingInv.slice(0, 80),
     materials: {
       ...base.materials,
       ...(parsed.materials ?? {}),
@@ -244,10 +345,7 @@ function normalizeSave(parsed: Partial<SaveData>): SaveData | null {
       ...base.weaponTiers,
       ...(parsed.weaponTiers ?? {}),
     },
-    equipped: {
-      ...base.equipped,
-      ...(parsed.equipped ?? {}),
-    },
+    equipped: mergedEquipped,
     artificialBells: mergedBells,
     equippedBell: parsed.equippedBell ?? 'stillchime',
     totalBellsShattered: parsed.totalBellsShattered ?? 0,

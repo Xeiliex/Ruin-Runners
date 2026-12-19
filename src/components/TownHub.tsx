@@ -28,6 +28,7 @@ import {
   type CampPromptState,
   type CampTab,
 } from '../game/CampEngine';
+import { WORLD_LORE_TABLETS } from '../game/lore';
 import {
   ARTIFICIAL_BELLS,
   ARTIFICIAL_BELL_ORDER,
@@ -48,6 +49,7 @@ import {
   RESONANCE_SOCKET_ORDER,
   SKILL_TREE,
   STAGES,
+  TRAINING_STAGE,
   getOutpostLevel,
 } from '../game/data';
 import { xpForNextLevel } from '../game/save';
@@ -194,6 +196,11 @@ export function TownHub({
         setModalOpen(false);
         setTalkingHero(heroId);
       },
+      onToggleDirectory: () => {
+        setModalOpen(false);
+        setTalkingHero(null);
+        setDirectoryOpen((v) => !v);
+      },
       onPromptChange: (nextPrompt) => {
         setPrompt(nextPrompt);
       },
@@ -214,8 +221,8 @@ export function TownHub({
   }, [save]);
 
   useEffect(() => {
-    campRef.current?.setPaused(modalOpen || talkingHero !== null);
-  }, [modalOpen, talkingHero]);
+    campRef.current?.setPaused(modalOpen || talkingHero !== null || directoryOpen);
+  }, [modalOpen, talkingHero, directoryOpen]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -770,13 +777,20 @@ export function TownHub({
 
           {/* Clean Dropdown Menu Replacing Old Multi-Tab Header Bar */}
           {directoryOpen && (
-            <div className="absolute right-0 top-11 w-72 bg-[#16120e]/96 backdrop-blur-md border border-[#4f4032] rounded-xl p-1.5 shadow-2xl z-30 space-y-0.5">
-              {directoryItems.map((item) => {
+            <div
+              data-gamepad-ui="true"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Camp Directory"
+              className="absolute right-0 top-11 w-72 bg-[#16120e]/96 backdrop-blur-md border border-[#4f4032] rounded-xl p-1.5 shadow-2xl z-30 space-y-0.5"
+            >
+              {directoryItems.map((item, idx) => {
                 const Icon = item.icon;
                 return (
                   <button
                     key={item.id}
                     type="button"
+                    data-gamepad-autofocus={idx === 0 ? 'true' : undefined}
                     onClick={() => {
                       campRef.current?.focusStation(item.id);
                       openStationModal(item.id);
@@ -800,6 +814,78 @@ export function TownHub({
                   </button>
                 );
               })}
+
+              {/* Controller-accessible Camp Utilities (Weather, Audio, Title Screen) */}
+              <div className="border-t border-[#32281f] mt-1 pt-1.5 px-1 space-y-1">
+                <div className="grid grid-cols-3 gap-1">
+                  {weatherOptions.map((w) => {
+                    const WIcon = w.icon;
+                    const active = hudSync.weather === w.id;
+                    return (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => campRef.current?.setWeather(w.id)}
+                        className={`flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-md border transition-colors ${
+                          active
+                            ? 'bg-[#28221c] text-[#bae6fd] border-[#38bdf8]/60'
+                            : 'bg-[#120e0b] text-[#a89b88] border-[#2f261e] hover:text-[#f5efe6]'
+                        }`}
+                      >
+                        <WIcon className="w-3 h-3" />
+                        <span>{w.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={onToggleMute}
+                    className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-[#120e0b] border border-[#2f261e] text-[#d6cab8] hover:text-[#fef3c7]"
+                  >
+                    {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5 text-[#d9a441]" />}
+                    <span>{muted ? 'Unmute' : 'Mute'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onBackToTitle}
+                    className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-[#120e0b] border border-[#2f261e] text-[#d6cab8] hover:text-[#fef3c7]"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Title</span>
+                  </button>
+                </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDirectoryOpen(false);
+                      onStartStage(TRAINING_STAGE, 'normal');
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-left bg-[#1d1812] hover:bg-[#2a2118] border border-[#4a3b2a] transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Swords className="w-4 h-4 text-[#fbbf24] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#fef3c7] truncate">
+                          Training Grounds
+                        </div>
+                        <div className="text-[10px] text-[#b8aa97] truncate">
+                          Interactive Combo &amp; Controller Drills
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    data-gamepad-back="true"
+                    data-gamepad-start="true"
+                    onClick={() => setDirectoryOpen(false)}
+                    className="w-full py-1.5 text-[11px] font-mono text-[#a89b88] hover:text-[#faf4ea] rounded-md hover:bg-[#221b15]"
+                  >
+                    Close Directory (Esc / B)
+                  </button>
+              </div>
             </div>
           )}
         </div>
@@ -818,7 +904,7 @@ export function TownHub({
         <div className="w-full flex flex-wrap items-end justify-between gap-2">
           {/* Bottom-Left Compact 4-Hero Portrait Switcher */}
           <div className="pointer-events-auto flex items-center gap-1.5 bg-[#14100d]/88 backdrop-blur-md border border-[#3d3228] rounded-lg p-1.5 shadow-xl">
-            {playableHeroes(save.completedFinale).map((hId, idx) => {
+            {playableHeroes(save).map((hId, idx) => {
               const active = hudSync.activeHero === hId;
               return (
                 <button
@@ -855,7 +941,7 @@ export function TownHub({
               className="pointer-events-auto flex items-center gap-2.5 bg-[#1b140f]/94 hover:bg-[#271d14] border-2 border-[#d9a441] rounded-lg px-4 py-2 shadow-2xl transition-colors"
             >
               <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#d9a441] text-[#140f0b]">
-                F
+                F / A
               </span>
               <div className="text-left">
                 <div className="font-display text-sm font-bold text-[#faf4ea]">{prompt.title}</div>
@@ -882,6 +968,9 @@ export function TownHub({
       {/* ==================== MODAL OVERLAYS ==================== */}
       {modalOpen && (
         <div
+          data-gamepad-ui="true"
+          role="dialog"
+          aria-modal="true"
           className="fixed inset-0 z-30 flex items-center justify-center bg-[#0b0806]/78 backdrop-blur-sm p-2.5 sm:p-5"
           onClick={(e) => {
             if (e.target === e.currentTarget) setModalOpen(false);
@@ -979,6 +1068,8 @@ export function TownHub({
                       {selectedForgeNext && (
                         <button
                           type="button"
+                          data-gamepad-primary="true"
+                          data-gamepad-label="Temper"
                           disabled={!canForgeSelected}
                           onClick={() => handleForgeWeapon(selectedForgeHero)}
                           className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors shrink-0 ${
@@ -1060,6 +1151,8 @@ export function TownHub({
                   <div className="flex items-center gap-1.5 bg-[#120e0b] border border-[#3a3027] rounded-lg p-1 w-fit">
                     <button
                       type="button"
+                      data-gamepad-tab="true"
+                      data-gamepad-active={forgeSubTab === 'temper' ? 'true' : 'false'}
                       onClick={() => {
                         setForgeSubTab('temper');
                         setShopDialogue(null);
@@ -1074,6 +1167,8 @@ export function TownHub({
                     </button>
                     <button
                       type="button"
+                      data-gamepad-tab="true"
+                      data-gamepad-active={forgeSubTab === 'sockets' ? 'true' : 'false'}
                       onClick={() => {
                         setForgeSubTab('sockets');
                         setShopDialogue(null);
@@ -1090,7 +1185,7 @@ export function TownHub({
 
                   {forgeSubTab === 'temper' ? (
                     <div className="space-y-2">
-                      {playableHeroes(save.completedFinale).map((heroId) => {
+                      {playableHeroes(save).map((heroId) => {
                         const prof = HERO_PROFILES[heroId];
                         const curTier = save.weaponTiers[heroId] || 1;
                         const curForge = FORGE_TIERS[curTier - 1];
@@ -1155,7 +1250,7 @@ export function TownHub({
                     <div className="space-y-2.5">
                       {/* Target Hero Selector Strip */}
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                        {playableHeroes(save.completedFinale).map((heroId) => {
+                        {playableHeroes(save).map((heroId) => {
                           const prof = HERO_PROFILES[heroId];
                           const equippedId = save.weaponSockets?.[heroId] ?? null;
                           const eqDef = equippedId ? RESONANCE_SOCKETS[equippedId] : null;
@@ -1337,6 +1432,8 @@ export function TownHub({
                           </button>
                           <button
                             type="button"
+                            data-gamepad-primary="true"
+                            data-gamepad-label="Cast Bell"
                             disabled={!selectedBellCanCraft}
                             onClick={() => handleCraftBell(selectedBellId)}
                             className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors ${
@@ -1349,6 +1446,8 @@ export function TownHub({
                           </button>
                           <button
                             type="button"
+                            data-gamepad-secondary="true"
+                            data-gamepad-label="Buy Bell"
                             disabled={!selectedBellCanBuy}
                             onClick={() => handleBuyBell(selectedBellId)}
                             className={`px-3.5 py-1.5 text-xs font-semibold rounded-md border transition-colors ${
@@ -1488,6 +1587,8 @@ export function TownHub({
 
                     <button
                       type="button"
+                      data-gamepad-primary="true"
+                      data-gamepad-label="Cook Meal"
                       disabled={!canCookSelected}
                       onClick={() => handleCookMeal(selectedMeal.id)}
                       className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors shrink-0 ${
@@ -1671,6 +1772,8 @@ export function TownHub({
                   <div className="flex items-center gap-1 bg-[#120e0b] border border-[#3a3027] rounded-md p-0.5">
                     <button
                       type="button"
+                      data-gamepad-tab="true"
+                      data-gamepad-active={outpostSubTab === 'errands' ? 'true' : 'false'}
                       onClick={() => {
                         setOutpostSubTab('errands');
                         setShopDialogue(null);
@@ -1685,6 +1788,8 @@ export function TownHub({
                     </button>
                     <button
                       type="button"
+                      data-gamepad-tab="true"
+                      data-gamepad-active={outpostSubTab === 'exchange' ? 'true' : 'false'}
                       onClick={() => {
                         setOutpostSubTab('exchange');
                         setShopDialogue(null);
@@ -1737,6 +1842,8 @@ export function TownHub({
                       ) : (
                         <button
                           type="button"
+                          data-gamepad-primary="true"
+                          data-gamepad-label="Claim"
                           disabled={!selectedCommProg.ready}
                           onClick={() => handleClaimCommission(selectedCommission)}
                           className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors shrink-0 ${
@@ -1759,6 +1866,8 @@ export function TownHub({
                       </div>
                       <button
                         type="button"
+                        data-gamepad-primary="true"
+                        data-gamepad-label="Trade"
                         disabled={!canExchangeSelected}
                         onClick={() =>
                           handleExchangeMaterial(
@@ -1983,6 +2092,8 @@ export function TownHub({
                     <div className="flex items-center gap-1 bg-[#120e0b] border border-[#3a3027] rounded-md p-0.5">
                       <button
                         type="button"
+                        data-gamepad-tab="true"
+                        data-gamepad-active={chaptersSubTab === 'ruins' ? 'true' : 'false'}
                         onClick={() => setChaptersSubTab('ruins')}
                         className={`px-3 py-1 text-xs font-semibold rounded transition-colors ${
                           chaptersSubTab === 'ruins'
@@ -1994,6 +2105,8 @@ export function TownHub({
                       </button>
                       <button
                         type="button"
+                        data-gamepad-tab="true"
+                        data-gamepad-active={chaptersSubTab === 'skirmishes' ? 'true' : 'false'}
                         onClick={() => setChaptersSubTab('skirmishes')}
                         className={`flex items-center gap-1 px-3 py-1 text-xs font-semibold rounded transition-colors ${
                           chaptersSubTab === 'skirmishes'
@@ -2008,11 +2121,12 @@ export function TownHub({
 
                     <button
                       type="button"
+                      data-gamepad-back="true"
                       onClick={() => setModalOpen(false)}
                       className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#292019] hover:bg-[#382b21] text-[#fef3c7] border border-[#6e573b] rounded-md transition-colors"
                     >
                       <X className="w-3.5 h-3.5" />
-                      <span>Close (Esc)</span>
+                      <span>Close (Esc / B)</span>
                     </button>
                   </div>
                 </header>
@@ -2197,11 +2311,12 @@ export function TownHub({
                   </div>
                   <button
                     type="button"
+                    data-gamepad-back="true"
                     onClick={() => setModalOpen(false)}
                     className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#292019] hover:bg-[#382b21] text-[#fef3c7] border border-[#6e573b] rounded-md transition-colors"
                   >
                     <X className="w-3.5 h-3.5" />
-                    <span>Close (Esc)</span>
+                    <span>Close (Esc / B)</span>
                   </button>
                 </header>
                 <div className="flex-1 overflow-y-auto p-5">
@@ -2234,6 +2349,8 @@ export function TownHub({
                     <div className="flex flex-wrap items-center gap-1 bg-[#120e0b] border border-[#3a3027] rounded-md p-0.5">
                       <button
                         type="button"
+                        data-gamepad-tab="true"
+                        data-gamepad-active={codexSubTab === 'skills' ? 'true' : 'false'}
                         onClick={() => setCodexSubTab('skills')}
                         className={`flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
                           codexSubTab === 'skills'
@@ -2246,6 +2363,8 @@ export function TownHub({
                       </button>
                       <button
                         type="button"
+                        data-gamepad-tab="true"
+                        data-gamepad-active={codexSubTab === 'moves' ? 'true' : 'false'}
                         onClick={() => setCodexSubTab('moves')}
                         className={`flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
                           codexSubTab === 'moves'
@@ -2258,6 +2377,8 @@ export function TownHub({
                       </button>
                       <button
                         type="button"
+                        data-gamepad-tab="true"
+                        data-gamepad-active={codexSubTab === 'bestiary' ? 'true' : 'false'}
                         onClick={() => setCodexSubTab('bestiary')}
                         className={`flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
                           codexSubTab === 'bestiary'
@@ -2270,6 +2391,8 @@ export function TownHub({
                       </button>
                       <button
                         type="button"
+                        data-gamepad-tab="true"
+                        data-gamepad-active={codexSubTab === 'ledger' ? 'true' : 'false'}
                         onClick={() => setCodexSubTab('ledger')}
                         className={`flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded transition-colors ${
                           codexSubTab === 'ledger'
@@ -2284,11 +2407,12 @@ export function TownHub({
 
                     <button
                       type="button"
+                      data-gamepad-back="true"
                       onClick={() => setModalOpen(false)}
                       className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#292019] hover:bg-[#382b21] text-[#fef3c7] border border-[#6e573b] rounded-md transition-colors"
                     >
                       <X className="w-3.5 h-3.5" />
-                      <span>Close (Esc)</span>
+                      <span>Close (Esc / B)</span>
                     </button>
                   </div>
                 </header>
@@ -2434,33 +2558,84 @@ export function TownHub({
                       ))}
                     </div>
                   ) : (
-                    <div className="space-y-4">
-                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                        {LORE_CODEX.map((entry) => {
-                          const unlocked =
-                            !entry.unlockRequirement ||
-                            save.relicsFound.includes(entry.unlockRequirement);
-                          return (
-                            <div
-                              key={entry.id}
-                              className={`p-4 rounded-lg border ${
-                                unlocked
-                                  ? 'bg-[#1b1612] border-[#45382c]'
-                                  : 'bg-[#15110e] border-[#2d251e] opacity-65'
-                              }`}
-                            >
-                              <div className="text-[11px] font-mono text-[#d9a441]">{entry.category}</div>
-                              <h3 className="font-display text-base font-bold text-[#faf4ea] mt-0.5">
-                                {unlocked ? entry.title : 'Unclaimed Ruin Note'}
-                              </h3>
-                              <p className="text-xs sm:text-sm text-[#c4b7a5] leading-relaxed mt-1.5">
-                                {unlocked
-                                  ? entry.body
-                                  : 'Recover this ruin’s glowing relic during your raid to log the entry.'}
-                              </p>
-                            </div>
-                          );
-                        })}
+                    <div className="space-y-5">
+                      {/* World Lore Chronicle (24 Discoverable Brasswright Inscriptions & Road Ledgers) */}
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h2 className="font-display text-base font-bold text-[#faf4ea]">
+                            Aressia World Chronicle · Brasswright Steles &amp; Laws of the Bells
+                          </h2>
+                          <span className="text-xs font-mono text-[#fbbf24]">
+                            {(save.discoveredLoreIds || []).length}/{WORLD_LORE_TABLETS.length} Discovered
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                          {WORLD_LORE_TABLETS.map((tablet) => {
+                            const found = (save.discoveredLoreIds || []).includes(tablet.id);
+                            const stg = STAGES.find((s) => s.id === tablet.stageId);
+                            return (
+                              <div
+                                key={tablet.id}
+                                className={`p-3.5 rounded-lg border ${
+                                  found
+                                    ? 'bg-[#1b1612] border-[#5c4832]'
+                                    : 'bg-[#14100d] border-[#2b231c] opacity-65'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                                  <span className="text-[#d9a441] uppercase tracking-wider">
+                                    {tablet.category}
+                                  </span>
+                                  <span className="text-[#9e9180]">
+                                    {stg ? stg.chapterLabel : 'Ruin'} ·{' '}
+                                    {tablet.slot === 'secret' ? 'Secret Room' : 'Main Path'}
+                                  </span>
+                                </div>
+                                <h3 className="font-display text-sm sm:text-base font-bold text-[#faf4ea] mt-0.5">
+                                  {found ? tablet.title : 'Undiscovered Inscription'}
+                                </h3>
+                                <p className="text-xs text-[#c4b7a5] leading-relaxed mt-1">
+                                  {found
+                                    ? tablet.body
+                                    : `Explore ${stg?.name ?? 'the ruins'} (${tablet.slot === 'secret' ? 'inside a Secret Chamber' : 'along the main ruin path'}) to read this stele.`}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="border-t border-[#342a21] pt-4 space-y-2.5">
+                        <h2 className="font-display text-base font-bold text-[#faf4ea]">
+                          Recovered Ruin Relics
+                        </h2>
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                          {LORE_CODEX.map((entry) => {
+                            const unlocked =
+                              !entry.unlockRequirement ||
+                              save.relicsFound.includes(entry.unlockRequirement);
+                            return (
+                              <div
+                                key={entry.id}
+                                className={`p-4 rounded-lg border ${
+                                  unlocked
+                                    ? 'bg-[#1b1612] border-[#45382c]'
+                                    : 'bg-[#15110e] border-[#2d251e] opacity-65'
+                                }`}
+                              >
+                                <div className="text-[11px] font-mono text-[#d9a441]">{entry.category}</div>
+                                <h3 className="font-display text-base font-bold text-[#faf4ea] mt-0.5">
+                                  {unlocked ? entry.title : 'Unclaimed Ruin Note'}
+                                </h3>
+                                <p className="text-xs sm:text-sm text-[#c4b7a5] leading-relaxed mt-1.5">
+                                  {unlocked
+                                    ? entry.body
+                                    : 'Recover this ruin’s glowing relic during your raid to log the entry.'}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
 
                       <div className="bg-[#181310] border border-[#3d332a] rounded-lg p-3.5 space-y-2">

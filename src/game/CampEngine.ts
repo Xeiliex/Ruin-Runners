@@ -1,5 +1,8 @@
+import { GamepadPoller } from './controls';
 import { playableHeroes, HERO_PROFILES } from './data';
 import { CAMERA_VIEW_W, Hd2dSceneRenderer, type Hd2dRenderState } from './Hd2dSceneRenderer';
+import { EnvironmentalState } from './rendering/EnvironmentalState';
+import { resolveEquipmentVisualFromSave } from './rendering/character/ModularCharacter';
 import {
   COURTYARD_Z_MAX,
   COURTYARD_Z_MIN,
@@ -56,6 +59,7 @@ export interface CampHudSync {
 interface CampCallbacks {
   onOpenStation: (tab: CampTab) => void;
   onTalkCompanion: (heroId: HeroId) => void;
+  onToggleDirectory?: () => void;
   onPromptChange: (prompt: CampPromptState | null) => void;
   onHudSync?: (sync: CampHudSync) => void;
 }
@@ -161,6 +165,7 @@ const COMPANION_SPOTS = [
 export class CampEngine {
   private mountEl: HTMLElement;
   private renderer: Hd2dSceneRenderer;
+  private envState = new EnvironmentalState();
   private physics = new PhysicsWorld();
   private save: SaveData;
   private callbacks: CampCallbacks;
@@ -202,6 +207,10 @@ export class CampEngine {
   private lastMoveName: string | null = null;
   private lastMoveTimer = 0;
   private activePromptKey = '';
+  private gamepad = new GamepadPoller();
+  private gpMoveX = 0;
+  private gpMoveZ = 0;
+  private gpSuppressTimer = 0;
 
   constructor(mountEl: HTMLElement, save: SaveData, callbacks: CampCallbacks) {
     this.mountEl = mountEl;
@@ -310,7 +319,14 @@ export class CampEngine {
 
   public setPaused(paused: boolean) {
     this.paused = paused;
-    if (paused) this.keys.clear();
+    if (paused) {
+      this.keys.clear();
+      this.gpMoveX = 0;
+      this.gpMoveZ = 0;
+    } else {
+      this.gpSuppressTimer = 0.22;
+      this.gamepad.poll();
+    }
   }
 
   public updateSave(nextSave: SaveData) {
@@ -328,7 +344,7 @@ export class CampEngine {
   }
 
   public setActiveHero(hero: HeroId) {
-    if (this.player.hero === hero || !playableHeroes(this.save.completedFinale).includes(hero)) return;
+    if (this.player.hero === hero || !playableHeroes(this.save).includes(hero)) return;
     this.afterimages.push({
       x: this.player.x,
       y: this.player.y,
@@ -348,15 +364,12 @@ export class CampEngine {
   private loadRoomInstance(index: number) {
     if (index === this.roomInstanceIndex) return;
     this.roomInstanceIndex = index;
+    // Seamless interior transition: keep the live 3D scene & WebGL context intact (zero doorway stutter!)
     this.afterimages = [];
     this.particles = [];
     this.slashArcs = [];
     this.floatingNumbers = [];
     this.aoeZones = [];
-    const weather = this.renderer.getWeather();
-    this.renderer.dispose();
-    this.renderer = new Hd2dSceneRenderer(this.mountEl, CAMP_STAGE, CAMP_LENGTH, CAMP_PLATFORMS);
-    this.renderer.setWeather(weather);
   }
 
   private visibleProps() {
@@ -419,7 +432,7 @@ export class CampEngine {
     if (e.code === 'Digit3') this.setActiveHero('garren');
     if (e.code === 'Digit4') this.setActiveHero('vespera');
     if (e.code === 'KeyQ' || e.code === 'KeyE') {
-      const roster = playableHeroes(this.save.completedFinale);
+      const roster = playableHeroes(this.save);
       const idx = roster.indexOf(this.player.hero);
       const step = e.code === 'KeyQ' ? -1 : 1;
       const next = roster[(idx + step + roster.length) % roster.length];
@@ -459,7 +472,7 @@ export class CampEngine {
       }
     }
 
-    const resting = roomTab ? [] : playableHeroes(this.save.completedFinale).filter((h) => h !== this.player.hero);
+    const resting = roomTab ? [] : playableHeroes(this.save).filter((h) => h !== this.player.hero);
     resting.forEach((heroId, idx) => {
       const spot = COMPANION_SPOTS[idx % COMPANION_SPOTS.length];
       const d = Math.hypot(this.player.x - spot.x, (this.player.z - spot.z) * 1.15);
@@ -529,7 +542,7 @@ export class CampEngine {
     const roomTab = CAMP_SHOP_ROOMS[this.roomInstanceIndex]?.tab;
     if (roomTab) return npcs.filter(npc => npc.stationTab === roomTab);
     npcs.length = 0;
-    const resting = playableHeroes(this.save.completedFinale).filter((h) => h !== this.player.hero);
+    const resting = playableHeroes(this.save).filter((h) => h !== this.player.hero);
     resting.forEach((heroId, idx) => {
       const spot = COMPANION_SPOTS[idx % COMPANION_SPOTS.length];
       npcs.push({
@@ -549,8 +562,64 @@ export class CampEngine {
     return npcs;
   }
 
+  private pollGamepadInputs(dt: number) {
+    const gp = this.gamepad.poll();
+    if (!gp.connected) {
+      this.gpMoveX = 0;
+      this.gpMoveZ = 0;
+      return;
+    }
+
+    if (this.gpSuppressTimer > 0) {
+      this.gpSuppressTimer = Math.max(0, this.gpSuppressTimer - dt);
+      this.gpMoveX = 0;
+      this.gpMoveZ = 0;
+      return;
+    }
+
+    this.gpMoveX = gp.moveX;
+    this.gpMoveZ = gp.moveZ;
+
+    // A / Cross: Interact if near a station/companion, otherwise jump!
+    if (gp.justPressed.has('jump')) {
+      const near = this.findNearestInteractable();
+      if (near?.kind === 'talk' && near.heroId) {
+        this.callbacks.onTalkCompanion(near.heroId);
+        return;
+      }
+      if (near?.kind === 'station' && near.tab) {
+        this.callbacks.onOpenStation(near.tab);
+        return;
+      }
+      this.jumpBuffer = 0.15;
+    }
+
+    if (gp.justPressed.has('dash')) this.tryDash();
+    if (gp.justPressed.has('attack')) this.attackBuffer = 0.16;
+    if (gp.justPressed.has('heavy')) this.heavyBuffer = 0.18;
+    if (gp.justPressed.has('skill')) this.performSkill();
+    if (gp.justPressed.has('aoe')) this.performAoe();
+
+    if (gp.justPressed.has('linkSwap')) {
+      const roster = playableHeroes(this.save);
+      const idx = roster.indexOf(this.player.hero);
+      const next = roster[(idx + 1) % roster.length];
+      this.setActiveHero(next);
+    }
+
+    if (gp.justPressed.has('pause')) {
+      this.callbacks.onToggleDirectory?.();
+    }
+
+    if (gp.justPressed.has('cycleBell')) {
+      this.callbacks.onOpenStation('party');
+    }
+  }
+
   private tick(dt: number) {
     this.worldTime += dt;
+    this.pollGamepadInputs(dt);
+    if (this.paused) return;
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
     if (this.camPunchTimer > 0) {
       this.camPunchTimer = Math.max(0, this.camPunchTimer - dt);
@@ -640,6 +709,8 @@ export class CampEngine {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) wishX += 1;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) wishZ -= 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) wishZ += 1;
+    if (wishX === 0 && Math.abs(this.gpMoveX) > 0.05) wishX = this.gpMoveX;
+    if (wishZ === 0 && Math.abs(this.gpMoveZ) > 0.05) wishZ = this.gpMoveZ;
     return { wishX, wishZ };
   }
 
@@ -1173,7 +1244,10 @@ export class CampEngine {
       cameraZoomPunch: this.camPunch,
       cameraFocusX: this.player.x,
       cameraFocusZ: this.player.z,
+      envState: this.envState,
+      heroEquipment: resolveEquipmentVisualFromSave(this.save, 'alina', stats.weaponAuraColor),
     };
+    this.envState.step(0.016, this.renderer.getWeather());
     this.renderer.renderFrame(state);
   }
 }

@@ -1,6 +1,20 @@
 import type { HeroId } from './types';
+import { MusicSequencer, type BellPulseEvent, type PlaybackState } from './music/scheduler';
+import type { MusicScore } from './music/theory';
+import { TITLE_THEME_SCORE } from './music/themes/titleTheme';
+import { COMBAT_THEME_SCORE } from './music/themes/battleTheme';
+import { BOSS_THEME_SCORE } from './music/themes/bossTheme';
+import { CAMP_THEME_SCORE, EXPLORE_THEME_SCORE } from './music/themes/worldThemes';
 
 export type MusicMode = 'silent' | 'title' | 'camp' | 'explore' | 'combat' | 'boss';
+
+const COMPOSED_SCORES: Record<Exclude<MusicMode, 'silent'>, MusicScore> = {
+  title: TITLE_THEME_SCORE,
+  camp: CAMP_THEME_SCORE,
+  explore: EXPLORE_THEME_SCORE,
+  combat: COMBAT_THEME_SCORE,
+  boss: BOSS_THEME_SCORE,
+};
 
 const MUTE_KEY = 'aethelgard_muted_v1';
 
@@ -109,6 +123,7 @@ const MODE_TEMPO_MS: Record<Exclude<MusicMode, 'silent'>, number> = {
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private musicBus: GainNode | null = null;
+  private sequencer: MusicSequencer | null = null;
   private reverbNode: ConvolverNode | null = null;
   private reverbSend: GainNode | null = null;
   private masterComp: DynamicsCompressorNode | null = null;
@@ -116,10 +131,16 @@ class SoundEngine {
   private musicMode: MusicMode = 'silent';
   private musicStep = 0;
   private musicTimer: number | null = null;
+  private ambientWindSource: AudioBufferSourceNode | null = null;
+  private ambientWindGain: GainNode | null = null;
+  private ambientWindLfo: OscillatorNode | null = null;
+  private lastFootstepMs = 0;
   private stepAccumulatorMs = 0;
   private lastTickMs = 0;
   private duckUntilMs = 0;
   private unlockBound = false;
+  private bellListeners = new Set<(ev: BellPulseEvent) => void>();
+  private unlockListeners = new Set<() => void>();
 
   constructor() {
     try {
@@ -133,8 +154,44 @@ class SoundEngine {
     return this.muted;
   }
 
+  public isAudioActive(): boolean {
+    return !this.muted && this.ctx !== null && this.ctx.state === 'running';
+  }
+
   public getMusicMode(): MusicMode {
     return this.musicMode;
+  }
+
+  public getMusicState(): PlaybackState | null {
+    return this.sequencer ? this.sequencer.getPlaybackState() : null;
+  }
+
+  public onBellPulse(listener: (ev: BellPulseEvent) => void): () => void {
+    this.bellListeners.add(listener);
+    const unsubSeq = this.sequencer ? this.sequencer.onBellPulse(listener) : null;
+    return () => {
+      this.bellListeners.delete(listener);
+      if (unsubSeq) unsubSeq();
+    };
+  }
+
+  public onAudioStateChange(listener: () => void): () => void {
+    this.unlockListeners.add(listener);
+    return () => this.unlockListeners.delete(listener);
+  }
+
+  private notifyAudioStateChange() {
+    for (const fn of this.unlockListeners) fn();
+  }
+
+  public unlockAudio(): boolean {
+    if (this.muted) return false;
+    const ctx = this.ensureContext(true);
+    if (!ctx) return false;
+    this.syncMusicEngine();
+    this.updateMusicBusGain(0.35);
+    this.notifyAudioStateChange();
+    return true;
   }
 
   private createStoneReverbIR(ctx: AudioContext, durationSec = 2.1, decay = 2.8): AudioBuffer {
@@ -150,10 +207,17 @@ class SoundEngine {
     return impulse;
   }
 
+  private getActiveScore(): MusicScore | null {
+    if (this.musicMode === 'silent') return null;
+    return COMPOSED_SCORES[this.musicMode] ?? null;
+  }
+
   private getTargetMusicGain(): number {
     if (this.muted || this.musicMode === 'silent') return 0.0001;
-    const base =
-      this.musicMode === 'boss'
+    const hasComposedScore = this.getActiveScore() !== null;
+    const base = hasComposedScore
+      ? 0.58
+      : this.musicMode === 'boss'
         ? 0.28
         : this.musicMode === 'combat'
           ? 0.25
@@ -182,9 +246,25 @@ class SoundEngine {
     } catch {
       // Ignore
     }
-    if (this.ctx && this.musicBus) {
-      this.updateMusicBusGain(0.1);
+    if (this.muted) {
+      this.sequencer?.stop();
+      if (this.ctx && this.musicBus) {
+        this.updateMusicBusGain(0.1);
+      }
+      if (this.ctx && this.ambientWindGain) {
+        this.ambientWindGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.12);
+      }
+    } else {
+      this.ensureContext(true);
+      this.syncMusicEngine();
+      if (this.ctx && this.musicBus) {
+        this.updateMusicBusGain(0.2);
+      }
+      if (this.ctx && this.ambientWindGain) {
+        this.ambientWindGain.gain.setTargetAtTime(0.026, this.ctx.currentTime, 0.35);
+      }
     }
+    this.notifyAudioStateChange();
     return this.muted;
   }
 
@@ -206,7 +286,9 @@ class SoundEngine {
       if (this.muted || this.musicMode === 'silent') return;
       const ctx = this.ensureContext(true);
       if (ctx) {
+        this.syncMusicEngine();
         this.updateMusicBusGain(0.35);
+        this.notifyAudioStateChange();
         window.removeEventListener('pointerdown', unlock);
         window.removeEventListener('keydown', unlock);
         this.unlockBound = false;
@@ -216,21 +298,47 @@ class SoundEngine {
     window.addEventListener('keydown', unlock, { passive: true });
   }
 
+  private stopLegacyScheduler() {
+    if (this.musicTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+  }
+
+  private syncMusicEngine() {
+    if (this.muted || this.musicMode === 'silent') {
+      this.stopLegacyScheduler();
+      this.sequencer?.stop();
+      return;
+    }
+
+    const composed = this.getActiveScore();
+    if (composed) {
+      this.stopLegacyScheduler();
+      if (this.sequencer) {
+        this.sequencer.playScore(composed);
+      }
+      return;
+    }
+
+    // Fallback to legacy step synthesizer for modes not yet scored in BellOrchestra
+    this.sequencer?.stop();
+    this.ensureMusicScheduler();
+  }
+
   public setMusicMode(mode: MusicMode) {
     if (this.musicMode === mode) return;
     this.musicMode = mode;
     if (mode === 'silent') {
-      if (this.musicTimer !== null && typeof window !== 'undefined') {
-        window.clearInterval(this.musicTimer);
-        this.musicTimer = null;
-      }
+      this.stopLegacyScheduler();
+      this.sequencer?.stop();
       this.updateMusicBusGain(0.25);
       return;
     }
 
     this.stepAccumulatorMs = 0;
     this.lastTickMs = performance.now();
-    this.ensureMusicScheduler();
+    this.syncMusicEngine();
     this.bindUnlockListener();
     this.updateMusicBusGain(0.45);
   }
@@ -243,6 +351,7 @@ class SoundEngine {
       const dtMs = Math.min(200, Math.max(0, now - this.lastTickMs));
       this.lastTickMs = now;
       if (this.muted || this.musicMode === 'silent') return;
+      if (this.getActiveScore() !== null) return;
       if (!this.ctx || this.ctx.state !== 'running') return;
 
       const stepMs = MODE_TEMPO_MS[this.musicMode];
@@ -278,6 +387,11 @@ class SoundEngine {
       this.musicBus.gain.value = this.getTargetMusicGain();
       this.musicBus.connect(this.masterComp);
 
+      this.sequencer = new MusicSequencer(this.ctx, this.musicBus);
+      for (const listener of this.bellListeners) {
+        this.sequencer.onBellPulse(listener);
+      }
+
       // Shared stone-hall stereo convolution reverb send for music instruments
       this.reverbNode = this.ctx.createConvolver();
       this.reverbNode.buffer = this.createStoneReverbIR(this.ctx, 2.2, 2.7);
@@ -289,7 +403,11 @@ class SoundEngine {
     if (this.ctx.state === 'suspended') {
       this.ctx.resume()
         .then(() => {
-          if (allowResumeMusic) this.updateMusicBusGain(0.35);
+          if (allowResumeMusic) {
+            this.syncMusicEngine();
+            this.updateMusicBusGain(0.35);
+            this.notifyAudioStateChange();
+          }
         })
         .catch(() => {});
     }
@@ -889,6 +1007,139 @@ class SoundEngine {
       this.playTone(220, 85, 0.16, 'square', 0.08);
       this.playNoise(0.12, 0.09, 900);
     }
+  }
+
+  /** Grounded stone/wood/grass footstep & landing foley synchronized with character footfalls. */
+  public playFootstep(surface: 'stone' | 'wood' | 'grass' = 'stone', landed = false) {
+    if (this.muted) return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!landed && nowMs - this.lastFootstepMs < 135) return;
+    this.lastFootstepMs = nowMs;
+
+    const jitter = 0.92 + Math.random() * 0.16;
+    const freq = surface === 'wood' ? 145 : surface === 'grass' ? 210 : 185;
+    const gritFreq = surface === 'grass' ? 950 : surface === 'wood' ? 1150 : 1950;
+    this.playTone(
+      freq * jitter,
+      (landed ? 52 : 76) * jitter,
+      landed ? 0.11 : 0.055,
+      'triangle',
+      landed ? 0.075 : 0.032
+    );
+    this.playNoise(landed ? 0.09 : 0.04, landed ? 0.058 : 0.024, gritFreq * jitter);
+  }
+
+  /** Rich Aressian bronze waystone bell strike with authentic inharmonic partials & long decay. */
+  public playWaystoneBellStrike() {
+    if (this.muted) return;
+    this.duckMusic(0.9);
+    this.playNoise(0.07, 0.13, 3100, 0);
+    const partials: Array<[number, number, number, number]> = [
+      [196.0, 195.2, 2.2, 0.12],
+      [392.0, 390.5, 1.85, 0.14],
+      [466.16, 464.5, 1.45, 0.09],
+      [587.33, 585.8, 1.25, 0.08],
+      [783.99, 781.0, 1.05, 0.09],
+      [1174.66, 1170.0, 0.72, 0.05],
+    ];
+    for (const [f0, f1, dur, amp] of partials) {
+      this.playTone(f0, f1, dur, 'sine', amp, 0.008);
+    }
+  }
+
+  /** Ascending harmonic bell-chime swell when uncovering a world-building lore stele. */
+  public playLoreDiscovery() {
+    if (this.muted) return;
+    this.duckMusic(0.75);
+    const notes = [587.33, 880.0, 1174.66, 1479.98];
+    notes.forEach((f, idx) => {
+      this.playTone(f, f * 0.997, 0.85, 'sine', 0.085, idx * 0.095);
+      this.playTone(f * 2, f * 1.995, 0.45, 'triangle', 0.032, idx * 0.095 + 0.015);
+    });
+  }
+
+  /** Subtle filtered mountain breeze bed flowing through mossy ruin arches. */
+  public startRuinAmbience() {
+    if (this.ambientWindSource) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const durSec = 4.0;
+    const bufLen = Math.floor(ctx.sampleRate * durSec);
+    const buffer = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < bufLen; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.035 * white) / 1.035;
+      data[i] = last * 3.2;
+    }
+    const fadeSamples = Math.floor(ctx.sampleRate * 0.25);
+    for (let i = 0; i < fadeSamples; i++) {
+      const t = i / fadeSamples;
+      data[bufLen - fadeSamples + i] = data[bufLen - fadeSamples + i] * (1 - t) + data[i] * t;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 340;
+    filter.Q.value = 1.6;
+
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    lfo.type = 'sine';
+    lfo.frequency.value = 0.13;
+    lfoGain.gain.value = 130;
+    lfo.connect(lfoGain);
+    lfoGain.connect(filter.frequency);
+
+    const gain = ctx.createGain();
+    gain.gain.value = this.muted ? 0.0001 : 0.026;
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterComp ?? ctx.destination);
+
+    src.start();
+    lfo.start();
+    this.ambientWindSource = src;
+    this.ambientWindGain = gain;
+    this.ambientWindLfo = lfo;
+  }
+
+  public stopRuinAmbience() {
+    try {
+      this.ambientWindSource?.stop();
+      this.ambientWindLfo?.stop();
+    } catch {
+      // ignore if already stopped
+    }
+    this.ambientWindSource?.disconnect();
+    this.ambientWindGain?.disconnect();
+    this.ambientWindLfo?.disconnect();
+    this.ambientWindSource = null;
+    this.ambientWindGain = null;
+    this.ambientWindLfo = null;
+  }
+
+  /** Delicate bronze UI cursor tick for controller / keyboard navigation */
+  public playUiMove() {
+    this.playTone(880, 920, 0.045, 'sine', 0.032);
+  }
+
+  /** Crisp miniature bronze chime on UI confirm / select */
+  public playUiConfirm() {
+    this.playTone(587.33, 587.33, 0.11, 'sine', 0.055, 0);
+    this.playTone(1174.66, 1174.66, 0.09, 'sine', 0.032, 0.015);
+  }
+
+  /** Soft muted bronze damp on UI back / cancel */
+  public playUiBack() {
+    this.playTone(440, 349.23, 0.085, 'triangle', 0.045, 0);
   }
 }
 

@@ -110,11 +110,12 @@ export function CampShopLayout({
             {headerTabs}
             <button
               type="button"
+              data-gamepad-back="true"
               onClick={onClose}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#292019] hover:bg-[#382b21] text-[#fef3c7] border border-[#6e573b] rounded-md transition-colors whitespace-nowrap"
             >
               <X className="w-3.5 h-3.5" />
-              <span>Leave (Esc)</span>
+              <span>Leave (Esc / B)</span>
             </button>
           </div>
         </header>
@@ -125,7 +126,12 @@ export function CampShopLayout({
           </div>
         )}
 
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-4">{children}</div>
+        <div
+          data-gamepad-main="true"
+          className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-4"
+        >
+          {children}
+        </div>
 
         {footer && (
           <div className="border-t border-[#342a21] bg-[#130f0c] px-4 sm:px-5 py-3 shrink-0">

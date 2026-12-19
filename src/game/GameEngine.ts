@@ -13,6 +13,8 @@ import {
   Hd2dSceneRenderer,
   type Hd2dBellShockwave,
 } from './Hd2dSceneRenderer';
+import { EnvironmentalState } from './rendering/EnvironmentalState';
+import { resolveEquipmentVisualFromSave } from './rendering/character/ModularCharacter';
 import {
   COURTYARD_Z_MAX,
   COURTYARD_Z_MIN,
@@ -22,6 +24,7 @@ import {
   solidWorldProps,
   type PhysicsBody,
 } from './PhysicsWorld';
+import { getStageLoreTablets, getLoreTabletById, type WorldLoreTablet } from './lore';
 import { computeHeroStats, xpForNextLevel } from './save';
 import { sound } from './sound';
 import type {
@@ -61,6 +64,7 @@ interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onLiveXpGained: (xpAmount: number) => { leveledUp: boolean; newLevel: number };
   onLootCollected: (item: EquipmentItem) => void;
+  onLoreDiscovered?: (tablet: WorldLoreTablet, isFirstTime: boolean) => void;
   onBellConsumed: (
     bellId: ArtificialBellId,
     nextBells: Record<ArtificialBellId, number>,
@@ -86,6 +90,7 @@ interface EncounterZone {
 export class GameEngine {
   private mountEl: HTMLElement;
   private renderer: Hd2dSceneRenderer;
+  private envState = new EnvironmentalState();
   private physics = new PhysicsWorld();
   private stage: StageConfig;
   private worldLength: number;
@@ -109,6 +114,21 @@ export class GameEngine {
   private gpMoveX = 0;
   private gpMoveZ = 0;
   private gpJumpHeld = false;
+  private gpSuppressUntilMs = 0;
+  private usingGamepad = false;
+  private trainingDrills: Array<{
+    id: string;
+    title: string;
+    kbHint: string;
+    gpHint: string;
+    done: boolean;
+  }> = [];
+  private trainingMoved = false;
+  private trainingDoubleJumped = false;
+  private trainingSkillUsed = false;
+  private trainingAoeUsed = false;
+  private trainingBellUsed = false;
+  private trainingRewardGiven = false;
   private jumpBuffer = 0;
   private attackBuffer = 0;
   private heavyBuffer = 0;
@@ -189,8 +209,11 @@ export class GameEngine {
   private afterimages: Afterimage[] = [];
 
   private parentWorld: ReturnType<GameEngine['captureWorld']> | null = null;
-  private vaultWorld: ReturnType<GameEngine['captureWorld']> | null = null;
-  private vaultChestId: number | null = null;
+  private secretRooms = new Map<number, ReturnType<GameEngine['captureWorld']>>();
+  private activeSecretDoorId: number | null = null;
+  private currentRoomName: string | null = null;
+  private vaultChestIds = new Set<number>();
+  private loreFoundThisRun = 0;
 
   private nextEntityId = 1;
   private linkCooldown = 0;
@@ -331,7 +354,15 @@ export class GameEngine {
     this.emitHud();
   }
 
+  private studioTime = 0;
+  private studioActive = false;
+
   public start() {
+    if (new URLSearchParams(window.location.search).get('alina') === 'studio') {
+      this.studioActive = true;
+      this.renderer.setAlinaComparisonMode('foundry');
+      this.updateInspectStudio({active:true, previewAnim:'attack', slowCombat:true, distance:8.2, rotationDeg:52});
+    }
     this.currentMusicMode = 'explore';
     sound.setMusicMode('explore');
     this.lastTime = performance.now();
@@ -339,15 +370,23 @@ export class GameEngine {
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
       this.lastTime = now;
       if (!this.paused && !this.ended) {
-        this.update(dt);
+        if (this.studioActive) {
+          const previous = this.studioTime;
+          this.studioTime += dt;
+          if (Math.floor(previous * 5) !== Math.floor(this.studioTime * 5)) this.emitHud();
+        } else {
+          this.update(dt);
+        }
       }
       this.render();
       this.frameHandle = this.renderer.scheduleNextFrame(tick);
     };
+    sound.startRuinAmbience();
     this.frameHandle = this.renderer.scheduleNextFrame(tick);
   }
 
   public destroy() {
+    sound.stopRuinAmbience();
     this.frameHandle?.cancel();
     this.frameHandle = null;
     this.unbindEvents();
@@ -355,9 +394,16 @@ export class GameEngine {
   }
 
   public setPaused(p: boolean) {
+    const wasPaused = this.paused;
     this.paused = p;
     if (p) {
       this.keys.clear();
+      this.gpMoveX = 0;
+      this.gpMoveZ = 0;
+      this.gpJumpHeld = false;
+    } else if (wasPaused) {
+      this.gpSuppressUntilMs = performance.now() + 240;
+      this.gamepad.poll();
     }
   }
 
@@ -481,7 +527,32 @@ export class GameEngine {
       return;
     }
 
+    if (code === 'F7') {
+      e.preventDefault();
+      if (!e.repeat) this.toggleGroundingDebug();
+      return;
+    }
+
+    if (code === 'F8') {
+      e.preventDefault();
+      if (!e.repeat) this.toggleInspectCamera();
+      return;
+    }
+
+    if (code === 'F9') {
+      e.preventDefault();
+      if (!e.repeat) this.toggleVolumetricBenchmark();
+      return;
+    }
+
+    if (code === 'F10') {
+      e.preventDefault();
+      if (!e.repeat) this.toggleAlinaVoxelComparison();
+      return;
+    }
+
     if (this.paused || this.ended) return;
+    this.usingGamepad = false;
 
     const bind = loadBindings();
     if (!this.keys.has(code)) {
@@ -489,10 +560,10 @@ export class GameEngine {
         this.jumpBuffer = 0.16;
       }
       if (code === bind.attack || code === 'KeyJ' || code === 'KeyZ') {
-        this.attackBuffer = 0.18;
+        this.attackBuffer = 0.22;
       }
       if (code === bind.heavy || code === 'KeyM' || code === 'KeyG') {
-        this.heavyBuffer = 0.2;
+        this.heavyBuffer = 0.24;
       }
       if (code === bind.skill || code === 'KeyK' || code === 'KeyX') this.trySkill();
       if (code === bind.aoe || code === 'KeyU') this.tryCustomAoe();
@@ -564,15 +635,33 @@ export class GameEngine {
 
   private pollGamepadInputs() {
     const gp = this.gamepad.poll();
+    if (performance.now() < this.gpSuppressUntilMs) {
+      this.gpMoveX = 0;
+      this.gpMoveZ = 0;
+      this.gpJumpHeld = false;
+      return;
+    }
     this.gpMoveX = gp.moveX;
     this.gpMoveZ = gp.moveZ;
     this.gpJumpHeld = gp.jumpHeld;
 
     if (gp.justPressed.has('pause')) {
+      this.usingGamepad = true;
       this.callbacks.onPauseToggle();
       return;
     }
     if (this.paused || this.ended || !gp.connected) return;
+
+    if (
+      Math.abs(gp.moveX) > 0.12 ||
+      Math.abs(gp.moveZ) > 0.12 ||
+      Math.abs(gp.aimX) > 0.2 ||
+      Math.abs(gp.aimY) > 0.2 ||
+      gp.justPressed.size > 0 ||
+      gp.jumpHeld
+    ) {
+      this.usingGamepad = true;
+    }
 
     // Right-stick twin-stick aiming for ranged heroes & AOEs
     if (Math.hypot(gp.aimX, gp.aimY) > 0.25) {
@@ -583,10 +672,14 @@ export class GameEngine {
       this.mouseAimActive = true;
     }
 
-    if (gp.justPressed.has('jump')) this.jumpBuffer = 0.16;
-    if (gp.justPressed.has('interact')) this.tryInteract();
-    if (gp.justPressed.has('attack')) this.attackBuffer = 0.18;
-    if (gp.justPressed.has('heavy')) this.heavyBuffer = 0.2;
+    // Check interact BEFORE jump so pressing A next to a chest/door/lore stele never jumps!
+    let interacted = false;
+    if (gp.justPressed.has('interact')) {
+      interacted = this.tryInteract();
+    }
+    if (gp.justPressed.has('jump') && !interacted) this.jumpBuffer = 0.18;
+    if (gp.justPressed.has('attack')) this.attackBuffer = 0.24;
+    if (gp.justPressed.has('heavy')) this.heavyBuffer = 0.26;
     if (gp.justPressed.has('skill')) this.trySkill();
     if (gp.justPressed.has('aoe')) this.tryCustomAoe();
     if (gp.justPressed.has('ult')) this.tryUltimate();
@@ -710,15 +803,38 @@ export class GameEngine {
 
   private getComboBranchHint(): string | null {
     const p = this.player;
-    if (this.counterReadyTimer > 0) return 'BELL-STEP READY [J/M]';
+    const gp = this.usingGamepad;
+    const L = gp ? 'X' : 'J';
+    const H = gp ? 'Y' : 'M';
+    if (this.counterReadyTimer > 0) return `BELL-STEP READY [${L}/${H}]`;
     if (!p.grounded) {
-      return p.airComboStep > 0 && p.airComboStep < 3 ? 'Air Juggle -> [M] Spike' : 'Air [M] Spike';
+      return p.airComboStep > 0 && p.airComboStep < 3
+        ? `Air Juggle -> [${H}] Spike · [↓+${L}] Plunge`
+        : `Air [${H}] Spike · [↓+${L}] Plunge`;
     }
     if (p.comboWindow <= 0) return null;
-    if (p.comboStep === 1) return 'J->M Guard Break';
-    if (p.comboStep === 2) return 'J->J->M Crowd Branch';
-    if (p.comboStep === 3) return 'J->J->J->M Execution';
+    if (p.comboStep === 1) return `${L}→${H} Guard Break`;
+    if (p.comboStep === 2) return `${L}→${L}→${H} Crowd Branch`;
+    if (p.comboStep === 3) return `${L}→${L}→${L}→${H} Execution · ${L} Launcher`;
     return null;
+  }
+
+  private markTrainingDrill(id: string) {
+    if (!this.stage.isTraining) return;
+    const drill = this.trainingDrills.find((d) => d.id === id);
+    if (!drill || drill.done) return;
+    drill.done = true;
+    sound.playStamp();
+    this.showToast(`Drill Complete: ${drill.title}!`, 2.2);
+    if (!this.trainingRewardGiven && this.trainingDrills.every((d) => d.done)) {
+      this.trainingRewardGiven = true;
+      sound.playStageClear();
+      this.stageGold += 150;
+      this.stageEchoes += 10;
+      this.showBanner('ALL COMBAT DRILLS MASTERED!', 3.2);
+      this.showToast('Walk into the Exit Archway to claim your haul — or keep sparring freely!', 4.0);
+    }
+    this.emitHud();
   }
 
   private addUltCharge(amount: number) {
@@ -739,73 +855,156 @@ export class GameEngine {
     const len = this.worldLength;
     const lvl = this.stage.recommendedLevel;
     const theme = this.stage.theme;
+    const isLargeRuin = len >= 4200;
+    const secretRoomCount = this.stage.secretRoomCount ?? (isLargeRuin ? 2 : 1);
+    const stageLore = getStageLoreTablets(this.stage.id);
+
+    // Interactive Combat Training Grounds ("Bellmarch Sparring Yard")
+    if (this.stage.isTraining) {
+      this.trainingDrills = [
+        { id: 'moveJump', title: '2.5D Move & Double Jump', kbHint: 'WASD + Space×2', gpHint: 'Left Stick + A×2', done: false },
+        { id: 'lightCombo', title: '3-Hit Light Combo', kbHint: 'J → J → J', gpHint: 'X → X → X', done: false },
+        { id: 'heavyBranch', title: 'Heavy Branch Finisher', kbHint: 'J → M (or J→J→M)', gpHint: 'X → Y (or X→X→Y)', done: false },
+        { id: 'dashAttack', title: 'Dash & Dash-Attack', kbHint: 'Shift → J / M', gpHint: 'B → X / Y', done: false },
+        { id: 'airPlunge', title: 'Air Juggle / Plunge / Launcher', kbHint: 'Air J / S+J / W+M', gpHint: 'Air X / ↓+X / ↑+Y', done: false },
+        { id: 'skillsAndBell', title: 'Skill, AOE & Artificial Bell', kbHint: 'K · U · R', gpHint: 'RB · LT · R3', done: false },
+        { id: 'dodgeOrUlt', title: 'Bell-Step Dodge or Ultimate', kbHint: 'Dodge (Shift) or Ult (V)', gpHint: 'Bell-Step (B) or Ult (RT)', done: false },
+      ];
+      this.platforms = [
+        { x: 520, y: 462, w: 260 },
+        { x: 1120, y: 462, w: 280 },
+        { x: 820, y: 342, w: 260 },
+      ];
+      this.zones = [];
+      this.totalChests = 0;
+      this.totalSecrets = 0;
+      this.props.push(
+        { id: this.nextEntityId++, kind: 'campfire', x: 360, y: GROUND_Y, z: -55, hp: 2, maxHp: 2, opened: false, glowPhase: 0, hitFlash: 0, label: 'Sparring Hearth' },
+        { id: this.nextEntityId++, kind: 'portal', x: len - 170, y: GROUND_Y, z: 0, hp: 1, maxHp: 1, opened: false, glowPhase: 0, hitFlash: 0, label: 'Finish Training & Exit' }
+      );
+      // Two resilient sparring partners: an agile brigand & a shieldbearer to test guard breaks + Bell-Step!
+      this.spawnEnemy('brigand', 920, GROUND_Y, 0, 1, -1, false, false);
+      this.spawnEnemy('shieldbearer', 1320, GROUND_Y, -35, 1, -1, false, false);
+      this.artificialBells.stillchime = Math.max(3, this.artificialBells.stillchime || 0);
+      this.ultCharge = 100;
+      this.showBanner('BELLMARCH SPARRING YARD · COMBAT TRAINING', 2.6);
+      return;
+    }
 
     // 3-Tier Vertical Architecture: Ground (584) -> Tier 1 (462) -> Tier 2 (342) -> Tier 3 Sky-Balcony (228)
-    const xTier1A = 430;
-    const xTier2A = 670;
-    const xTier3A = Math.round(len * 0.28);
-    const xMidT1 = Math.round(len * 0.41);
-    const xMidT2 = Math.round(len * 0.49);
-    const xKeySky = Math.round(len * 0.56);
-    const xSanctumT1 = Math.round(len * 0.65);
-    const xVaultT2 = Math.round(len * 0.74);
-    const xVaultSky = Math.round(len * 0.81);
+    const xTier1A = 440;
+    const xTier2A = 690;
+    const xTier3A = Math.round(len * 0.2);
+    const xMidT1 = Math.round(len * 0.34);
+    const xMidT2 = Math.round(len * 0.41);
+    const xAlcoveSky = Math.round(len * 0.47);
+    const xKeyT1 = Math.round(len * 0.56);
+    const xKeySky = Math.round(len * 0.62);
+    const xSanctumT1 = Math.round(len * 0.7);
+    const xVaultT2 = Math.round(len * 0.76);
+    const xVaultSky = Math.round(len * 0.82);
+    const xCryptSky = Math.round(len * 0.89);
 
     this.platforms = [
-      // Opening Vertical Ascent (leads to hidden high-road ore & cache)
+      // Opening Vertical Ascent (leads to hidden high-road ore & bell cache)
       { x: xTier1A, y: 462, w: 220 },
-      { x: xTier2A, y: 342, w: 210 },
-      { x: xTier3A, y: 228, w: 230 },
+      { x: xTier2A, y: 342, w: 215 },
+      { x: xTier3A, y: 228, w: 235 },
 
-      // Mid-Stage Stacked Catwalks & Key-Keeper Sky Alcove
+      // Mid-Stage Stacked Catwalks -> Secret Brasswright Alcove
       { x: xMidT1, y: 462, w: 230 },
       { x: xMidT2, y: 342, w: 225 },
-      { x: xKeySky, y: 228, w: 220 },
+      { x: xAlcoveSky, y: 228, w: 235 },
 
-      // Sanctum Vertical Climb -> Secret Locked Vault Balcony
+      // Upper Key-Keeper Sky Balcony
+      { x: xKeyT1, y: 342, w: 215 },
+      { x: xKeySky, y: 228, w: 225 },
+
+      // Sanctum Vertical Climb -> Sealed Reliquary Vault (& Deep Under-Crypt in Act II/III)
       { x: xSanctumT1, y: 462, w: 225 },
-      { x: xVaultT2, y: 342, w: 215 },
+      { x: xVaultT2, y: 342, w: 220 },
       { x: xVaultSky, y: 228, w: 240 },
     ];
+    if (secretRoomCount >= 3) {
+      this.platforms.push({ x: xCryptSky, y: 342, w: 230 });
+    }
 
-    const z0 = Math.round(len * 0.19);
-    const z1 = Math.round(len * 0.41);
-    const z2 = Math.round(len * 0.63);
-    const z3 = Math.round(len - CAMERA_VIEW_W * 0.85);
+    const z0 = Math.round(len * 0.14);
+    const z1 = Math.round(len * 0.3);
+    const z2 = Math.round(len * 0.46);
+    const z3 = Math.round(len * 0.62);
+    const z4 = Math.round(len * 0.77);
+    const zBoss = Math.round(len - CAMERA_VIEW_W * 0.85);
 
     this.zones = this.stage.isBossRush
       ? [
-          { triggerX: z0, banner: 'BOSS RUSH I · VANGUARD CAPTAIN', triggered: false, cleared: false, isBossZone: true },
-          { triggerX: z1, banner: 'BOSS RUSH II · RELIQUARY WARDEN', triggered: false, cleared: false, isBossZone: true },
-          { triggerX: z2, banner: 'BOSS RUSH III · CHOIR INQUISITOR', triggered: false, cleared: false, isBossZone: true },
-          { triggerX: z3, banner: 'BOSS RUSH IV · GAUNTLET SANCTUM', triggered: false, cleared: false, isBossZone: true },
+          { triggerX: Math.round(len * 0.19), banner: 'BOSS RUSH I · VANGUARD CAPTAIN', triggered: false, cleared: false, isBossZone: true },
+          { triggerX: Math.round(len * 0.41), banner: 'BOSS RUSH II · RELIQUARY WARDEN', triggered: false, cleared: false, isBossZone: true },
+          { triggerX: Math.round(len * 0.63), banner: 'BOSS RUSH III · CHOIR INQUISITOR', triggered: false, cleared: false, isBossZone: true },
+          { triggerX: zBoss, banner: 'BOSS RUSH IV · GAUNTLET SANCTUM', triggered: false, cleared: false, isBossZone: true },
         ]
-      : [
-          { triggerX: z0, banner: 'OUTER RUIN VANGUARD', triggered: false, cleared: false },
-          {
-            triggerX: z1,
-            banner: 'COURTYARD AMBUSH',
-            triggered: false,
-            hasWave2: true,
-            wave2Spawned: false,
-            cleared: false,
-          },
-          {
-            triggerX: z2,
-            banner: 'SANCTUM ELITE GUARD',
-            triggered: false,
-            hasWave2: Boolean(this.stage.isContract || lvl >= 2),
-            wave2Spawned: false,
-            cleared: false,
-          },
-          {
-            triggerX: z3,
-            banner: `${this.stage.bossName.toUpperCase()}`,
-            triggered: false,
-            cleared: false,
-            isBossZone: true,
-          },
-        ];
+      : isLargeRuin
+        ? [
+            { triggerX: z0, banner: 'OUTER RUIN VANGUARD', triggered: false, cleared: false },
+            {
+              triggerX: z1,
+              banner: 'LOWER CLOISTER AMBUSH',
+              triggered: false,
+              hasWave2: true,
+              wave2Spawned: false,
+              cleared: false,
+            },
+            { triggerX: z2, banner: 'BELFRY CROSS-BRIDGE', triggered: false, cleared: false },
+            {
+              triggerX: z3,
+              banner: 'MID-SANCTUM GAUNTLET',
+              triggered: false,
+              hasWave2: lvl >= 3,
+              wave2Spawned: false,
+              cleared: false,
+            },
+            {
+              triggerX: z4,
+              banner: 'INNER RELIQUARY ELITE GUARD',
+              triggered: false,
+              hasWave2: lvl >= 6,
+              wave2Spawned: false,
+              cleared: false,
+            },
+            {
+              triggerX: zBoss,
+              banner: `${this.stage.bossName.toUpperCase()}`,
+              triggered: false,
+              cleared: false,
+              isBossZone: true,
+            },
+          ]
+        : [
+            { triggerX: Math.round(len * 0.19), banner: 'OUTER RUIN VANGUARD', triggered: false, cleared: false },
+            {
+              triggerX: Math.round(len * 0.41),
+              banner: 'COURTYARD AMBUSH',
+              triggered: false,
+              hasWave2: true,
+              wave2Spawned: false,
+              cleared: false,
+            },
+            {
+              triggerX: Math.round(len * 0.63),
+              banner: 'SANCTUM ELITE GUARD',
+              triggered: false,
+              hasWave2: Boolean(this.stage.isContract || lvl >= 2),
+              wave2Spawned: false,
+              cleared: false,
+            },
+            {
+              triggerX: zBoss,
+              banner: `${this.stage.bossName.toUpperCase()}`,
+              triggered: false,
+              cleared: false,
+              isBossZone: true,
+            },
+          ];
 
     const propSpecs: Array<{
       kind: WorldProp['kind'];
@@ -813,14 +1012,18 @@ export class GameEngine {
       y: number;
       z: number;
       label?: string;
+      loreId?: string;
+      requiresKey?: boolean;
+      roomKind?: 'alcove' | 'vault' | 'crypt';
+      roomLabel?: string;
     }> = [
       { kind: 'crate', x: 370, y: GROUND_Y, z: 75 },
       { kind: 'chest', x: xTier1A + 110, y: 462, z: -58 },
       { kind: 'ore', x: xTier2A + 100, y: 342, z: -58 },
       { kind: 'bellCache', x: xTier3A + 115, y: 228, z: -58, label: 'Sky-Ledge Bell Cache' },
-      { kind: 'crate', x: Math.round(len * 0.31), y: GROUND_Y, z: 85 },
+      { kind: 'crate', x: Math.round(len * 0.27), y: GROUND_Y, z: 85 },
       { kind: 'herb', x: xMidT1 + 115, y: 462, z: -58 },
-      { kind: 'campfire', x: Math.round(len * 0.46), y: GROUND_Y, z: -45 },
+      { kind: 'campfire', x: Math.round(len * 0.37), y: GROUND_Y, z: -45 },
       // Side-Quest Key hidden on the high Sky-Balcony guarded by an Elite!
       { kind: 'sideQuestKey', x: xKeySky + 110, y: 228, z: -58, label: 'Brass Vault Key' },
       {
@@ -831,15 +1034,87 @@ export class GameEngine {
         label: this.stage.relicName,
       },
       { kind: 'ore', x: Math.round(len * 0.72), y: GROUND_Y, z: 90 },
-      // Secret Locked Vault Door on Tier-3 Sky-Balcony (opens with the Brass Vault Key!)
-      { kind: 'secretDoor', x: xVaultSky + 120, y: 228, z: -64, label: 'Sealed Vault Gate' },
-      { kind: 'crate', x: Math.round(len * 0.84), y: GROUND_Y, z: -80 },
+      // Key-Gated Reliquary Vault Door on Tier-3 Sky-Balcony
+      {
+        kind: 'secretDoor',
+        x: xVaultSky + 120,
+        y: 228,
+        z: -64,
+        label: 'Sealed Reliquary Vault',
+        requiresKey: true,
+        roomKind: 'vault',
+        roomLabel: 'Sealed Reliquary Vault',
+      },
+      { kind: 'crate', x: Math.round(len * 0.85), y: GROUND_Y, z: -80 },
     ];
 
+    // Second Rest Campfire & Extra Chests for long multi-room ruins
+    if (isLargeRuin) {
+      propSpecs.push(
+        { kind: 'campfire', x: Math.round(len * 0.68), y: GROUND_Y, z: -45 },
+        { kind: 'chest', x: xMidT2 + 110, y: 342, z: -58 },
+        { kind: 'ore', x: Math.round(len * 0.52), y: GROUND_Y, z: 88 }
+      );
+    }
+
+    // Secret Room 1: Hidden Brasswright Alcove nestled naturally into the rear stone wall at ground level!
+    if (secretRoomCount >= 2) {
+      propSpecs.push({
+        kind: 'secretDoor',
+        x: Math.round(len * 0.45),
+        y: GROUND_Y,
+        z: -128,
+        label: 'Concealed Postern Alcove',
+        requiresKey: false,
+        roomKind: 'alcove',
+        roomLabel: 'Hidden Brasswright Alcove',
+      });
+    }
+
+    // Secret Room 3 (Act II & III): Deep Under-Crypt side-dungeon off the inner sanctum balcony!
+    if (secretRoomCount >= 3) {
+      propSpecs.push({
+        kind: 'secretDoor',
+        x: xCryptSky + 115,
+        y: 342,
+        z: -64,
+        label: 'Deep Under-Crypt Passage',
+        requiresKey: false,
+        roomKind: 'crypt',
+        roomLabel: 'Deep Under-Crypt',
+      });
+    }
+
+    // Discoverable World-Building Lore Stele along the main ruin path
+    if (stageLore.main) {
+      propSpecs.push({
+        kind: 'loreTablet',
+        x: Math.round(len * 0.25),
+        y: GROUND_Y,
+        z: -74,
+        label: stageLore.main.title,
+        loreId: stageLore.main.id,
+      });
+    }
+
+    // Vertical Slice Environmental Interaction: Interactive Mossbound Toll-Bell beside the concealed postern cave!
+    if (this.stage.theme === 'tollhouse') {
+      propSpecs.push({
+        kind: 'tollBell',
+        x: Math.round(len * 0.425),
+        y: GROUND_Y,
+        z: -86,
+        label: 'Mossbound Toll-Bell [Strike / E]',
+      });
+    }
+
     this.totalChests = 0;
-    this.totalSecrets = 1;
+    this.totalSecrets = propSpecs.filter((p) => p.kind === 'secretDoor').length;
     this.keysHeld = 0;
     this.secretsFound = 0;
+    this.loreFoundThisRun = 0;
+    this.secretRooms.clear();
+    this.vaultChestIds.clear();
     for (const p of propSpecs) {
       if (p.kind === 'chest') this.totalChests += 1;
       this.props.push({
@@ -854,6 +1129,10 @@ export class GameEngine {
         glowPhase: Math.random() * 6,
         hitFlash: 0,
         label: p.label,
+        loreId: p.loreId,
+        requiresKey: p.requiresKey,
+        roomKind: p.roomKind,
+        roomLabel: p.roomLabel,
       });
     }
 
@@ -902,45 +1181,43 @@ export class GameEngine {
     };
 
     if (this.stage.isBossRush) {
-      // Boss Rush Mode: 3 consecutive Chapter Bosses + Elite Key-Keeper on the sky-balcony!
-      this.spawnEnemy('bossBrigand', z0 + 360, GROUND_Y, 0, lvl, 0, true, false);
+      // Boss Rush Mode: 4 consecutive Chapter Bosses + Elite Key-Keeper on the sky-balcony!
+      this.spawnEnemy('bossBrigand', this.zones[0].triggerX + 360, GROUND_Y, 0, lvl, 0, true, false);
       spawnAt(pick(2), xKeySky + 80, -1, { onLedgeY: 228, isElite: true });
 
-      this.spawnEnemy('bossWarden', z1 + 360, GROUND_Y, 0, lvl + 1, 1, true, false);
-      spawnAt(pick(0), z1 + 210, 1, { z: -70 });
+      this.spawnEnemy('bossWarden', this.zones[1].triggerX + 360, GROUND_Y, 0, lvl + 1, 1, true, false);
+      spawnAt(pick(0), this.zones[1].triggerX + 210, 1, { z: -70 });
 
-      this.spawnEnemy('bossInquisitor', z2 + 360, GROUND_Y, 0, lvl + 1, 2, true, false);
-      spawnAt(pick(1), z2 + 210, 2, { z: 75 });
+      this.spawnEnemy('bossInquisitor', this.zones[2].triggerX + 360, GROUND_Y, 0, lvl + 1, 2, true, false);
+      spawnAt(pick(1), this.zones[2].triggerX + 210, 2, { z: 75 });
 
       this.spawnEnemy('bossBrute', len - 280, GROUND_Y, 0, lvl + 1, 3, true, false);
       spawnAt(pick(3), len - 520, 3, { z: -70 });
       return;
     }
 
+    // Roaming scouts & Balcony Guardians
     spawnAt(pick(0), 620, -1, { z: 25 });
     spawnAt(pick(1), xTier2A + 95, -1, { onLedgeY: 342 });
     // Sky-balcony Key-Keeper Elite guarding the Brass Vault Key!
     spawnAt(pick(2), xKeySky + 60, -1, { onLedgeY: 228, isElite: true });
 
-    spawnAt(pick(0), z0 + 230, 0);
-    spawnAt(pick(2), z0 + 390, 0);
-    spawnAt(pick(3), z0 + 530, 0);
-    if (this.stage.isContract) spawnAt(pick(1), z0 + 650, 0);
+    const bossZoneIdx = this.zones.length - 1;
+    for (let zi = 0; zi < bossZoneIdx; zi++) {
+      const zStart = this.zones[zi].triggerX;
+      spawnAt(pick(zi), zStart + 210, zi);
+      spawnAt(pick(zi + 1), zStart + 380, zi, { isElite: zi === bossZoneIdx - 1 || (isLargeRuin && zi === 2), z: 0 });
+      spawnAt(pick(zi + 2), zStart + 530, zi);
+      if (zi >= 1 || this.stage.isContract) {
+        spawnAt(pick(zi + 3), zStart + 670, zi);
+      }
+    }
 
-    spawnAt(pick(1), z1 + 210, 1);
-    spawnAt(pick(2), z1 + 370, 1);
-    spawnAt(pick(3), z1 + 520, 1);
-    spawnAt(pick(0), z1 + 660, 1);
-
-    spawnAt(pick(2), z2 + 220, 2);
-    spawnAt(pick(0), z2 + 390, 2, { isElite: true, z: 0 });
-    spawnAt(pick(3), z2 + 540, 2);
-    spawnAt(pick(1), z2 + 690, 2);
-
-    this.spawnEnemy(bossKind, len - 255, GROUND_Y, 0, lvl, 3, true, false);
-    spawnAt(pick(3), len - 470, 3, { z: -75 });
+    // Grand Boss Sanctum
+    this.spawnEnemy(bossKind, len - 255, GROUND_Y, 0, lvl, bossZoneIdx, true, false);
+    spawnAt(pick(3), len - 470, bossZoneIdx, { z: -75 });
     if (lvl >= 3 || this.stage.isContract) {
-      spawnAt(pick(2), len - 610, 3, { z: 75 });
+      spawnAt(pick(2), len - 610, bossZoneIdx, { z: 75 });
     }
   }
 
@@ -1138,6 +1415,10 @@ export class GameEngine {
 
     this.heroMp[p.hero] -= mpCost;
     this.aoeCooldown = this.aoeCooldownMax;
+    this.trainingAoeUsed = true;
+    if (this.trainingSkillUsed && this.trainingAoeUsed && this.trainingBellUsed) {
+      this.markTrainingDrill('skillsAndBell');
+    }
     p.action = 'aoeCast';
     p.actionTimer = 0;
     p.actionDuration = 0.34;
@@ -1177,6 +1458,16 @@ export class GameEngine {
         secondaryColor: '#fbbf24',
       });
       this.spawnParticles(zoneX, GROUND_Y - 18, '#f97316', 26, 'ember', zoneZ);
+      this.envState.recordImpact({
+        simX: zoneX,
+        simY: GROUND_Y,
+        simZ: zoneZ,
+        radiusPx: 205,
+        impulseX: 0,
+        impulseY: 3.4,
+        impulseZ: 1.2,
+        kind: 'fire',
+      });
       for (const e of this.enemies) {
         if (e.state === 'dead') continue;
         if (Math.hypot(e.x - zoneX, (e.z - zoneZ) * 1.25) <= 215) {
@@ -1351,6 +1642,7 @@ export class GameEngine {
     const ultMult = (1 + stats.skillPowerBonus / 100) * this.getActiveAtkMultiplier();
 
     this.ultCharge = 0;
+    this.markTrainingDrill('dodgeOrUlt');
     p.action = 'ultCast';
     p.actionTimer = 0;
     p.actionDuration = 0.58;
@@ -1581,17 +1873,26 @@ export class GameEngine {
     const bellMult = 1 + stats.bellPowerBonus / 100;
     const extraDur = acousticsRank * 1.2;
 
-    this.artificialBells[bellId] = Math.max(0, (this.artificialBells[bellId] || 0) - 1);
-    this.bellsUsedThisRun[bellId] = (this.bellsUsedThisRun[bellId] || 0) + 1;
+    if (this.stage.isTraining) {
+      // Practice Stillchime bells never deplete real camp stock during training!
+      this.artificialBells[bellId] = Math.max(2, this.artificialBells[bellId] || 2);
+      this.trainingBellUsed = true;
+      if (this.trainingSkillUsed && this.trainingAoeUsed && this.trainingBellUsed) {
+        this.markTrainingDrill('skillsAndBell');
+      }
+    } else {
+      this.artificialBells[bellId] = Math.max(0, (this.artificialBells[bellId] || 0) - 1);
+      this.bellsUsedThisRun[bellId] = (this.bellsUsedThisRun[bellId] || 0) + 1;
 
-    let nextEquipped = this.equippedBell;
-    if (this.artificialBells[nextEquipped] <= 0) {
-      const nextAvail = ARTIFICIAL_BELL_ORDER.find((id) => (this.artificialBells[id] || 0) > 0);
-      if (nextAvail) nextEquipped = nextAvail;
-      this.equippedBell = nextEquipped;
+      let nextEquipped = this.equippedBell;
+      if (this.artificialBells[nextEquipped] <= 0) {
+        const nextAvail = ARTIFICIAL_BELL_ORDER.find((id) => (this.artificialBells[id] || 0) > 0);
+        if (nextAvail) nextEquipped = nextAvail;
+        this.equippedBell = nextEquipped;
+      }
+
+      this.callbacks.onBellConsumed(bellId, { ...this.artificialBells }, nextEquipped);
     }
-
-    this.callbacks.onBellConsumed(bellId, { ...this.artificialBells }, nextEquipped);
 
     p.action = 'bellCast';
     p.actionTimer = 0;
@@ -1604,6 +1905,16 @@ export class GameEngine {
     sound.duckMusic(0.65);
     sound.playBellTollAndShatter();
     this.renderer.carveSnow(p.x, p.z, 195, 0.9, false);
+    this.envState.recordImpact({
+      simX: p.x,
+      simY: p.y,
+      simZ: p.z,
+      radiusPx: 220,
+      impulseX: 0,
+      impulseY: 3.6,
+      impulseZ: 1.4,
+      kind: 'bell',
+    });
 
     this.activeBellWave = {
       x: p.x,
@@ -1792,6 +2103,25 @@ export class GameEngine {
 
     this.updateAdaptiveMusic();
     this.updateShake(dt);
+    // Pass III: Step authoritative world-owned environmental state ONLY while unpaused!
+    this.envState.step(dt, this.renderer.getWeather());
+
+    // Training Grounds: keep sparring partners alive, MP/Ult charged, and Hero healthy!
+    if (this.stage.isTraining) {
+      const activeH = this.player.hero;
+      this.heroMp[activeH] = Math.min(this.heroStats[activeH].maxMp, this.heroMp[activeH] + dt * 28);
+      if (this.heroHp[activeH] < this.heroStats[activeH].maxHp * 0.45) {
+        this.heroHp[activeH] = this.heroStats[activeH].maxHp;
+      }
+      this.ultCharge = Math.min(100, this.ultCharge + dt * 22);
+      for (const e of this.enemies) {
+        if (e.state === 'dead' || e.hp < e.maxHp * 0.25) {
+          e.state = 'idle';
+          e.hp = e.maxHp;
+          e.shielded = e.kind === 'shieldbearer';
+        }
+      }
+    }
     if (this.zoneBannerTimer > 0) {
       this.zoneBannerTimer -= dt;
       if (this.zoneBannerTimer <= 0) this.zoneBanner = null;
@@ -1989,9 +2319,15 @@ export class GameEngine {
       p.action === 'linkEntry';
 
     // Jump-cancel out of normal ground/air swings OR execute Ground Jump / Double Jump!
+    const bind = loadBindings();
+    const holdingDownAny =
+      this.keys.has(bind.moveDown) ||
+      this.keys.has('KeyS') ||
+      this.keys.has('ArrowDown') ||
+      this.gpMoveZ > 0.45;
     const dropThrough =
-      (this.keys.has('KeyS') || this.keys.has('ArrowDown')) &&
-      this.keys.has('Space') &&
+      holdingDownAny &&
+      (this.keys.has(bind.jump) || this.keys.has('Space') || this.gpJumpHeld) &&
       p.y < GROUND_Y - 10;
 
     if (
@@ -2001,6 +2337,10 @@ export class GameEngine {
       (p.grounded || p.coyoteTimer > 0 || p.jumpsRemaining > 0)
     ) {
       const isDoubleJump = !p.grounded && p.coyoteTimer <= 0;
+      if (isDoubleJump) {
+        this.trainingDoubleJumped = true;
+        if (this.trainingMoved) this.markTrainingDrill('moveJump');
+      }
       p.vy = isDoubleJump ? -780 : -850;
       p.grounded = false;
       p.coyoteTimer = 0;
@@ -2219,7 +2559,12 @@ export class GameEngine {
         p.facing = wishX > 0 ? 1 : -1;
       }
       if (p.grounded) {
-        p.action = Math.abs(wishX) > 0.01 || Math.abs(wishZ) > 0.01 ? 'run' : 'idle';
+        const moving = Math.abs(wishX) > 0.01 || Math.abs(wishZ) > 0.01;
+        if (moving) {
+          this.trainingMoved = true;
+          if (this.trainingDoubleJumped) this.markTrainingDrill('moveJump');
+        }
+        p.action = moving ? 'run' : 'idle';
       }
 
       if (this.counterReadyTimer > 0 && (this.attackBuffer > 0 || this.heavyBuffer > 0)) {
@@ -2387,7 +2732,12 @@ export class GameEngine {
       p.facing = aimInfo.aimFacing;
     }
 
-    const holdingDown = this.keys.has('KeyS') || this.keys.has('ArrowDown');
+    const bind = loadBindings();
+    const holdingDown =
+      this.keys.has(bind.moveDown) ||
+      this.keys.has('KeyS') ||
+      this.keys.has('ArrowDown') ||
+      this.gpMoveZ > 0.45;
     let style: SlashArc['style'] = 'crescent';
 
     if (!p.grounded) {
@@ -2398,6 +2748,7 @@ export class GameEngine {
         p.vy = 990;
         style = 'plunge';
         this.recordMoveStyle('plunge', 'DIVING PLUNGE', 12);
+        this.markTrainingDrill('airPlunge');
       } else if (p.airComboStep >= 2) {
         this.startAerialSpike();
         return;
@@ -2425,6 +2776,7 @@ export class GameEngine {
       p.vx = p.facing * 165;
       style = 'launcher';
       this.recordMoveStyle('launcher', 'SKY LAUNCHER', 14);
+      this.markTrainingDrill('airPlunge');
     } else {
       if (p.comboWindow > 0 && p.comboStep === 1) {
         p.comboStep = 2;
@@ -2435,6 +2787,7 @@ export class GameEngine {
         p.action = 'attack3';
         p.actionDuration = p.hero === 'garren' ? 0.3 : 0.24;
         style = 'heavy';
+        this.markTrainingDrill('lightCombo');
       } else {
         p.comboStep = 1;
         p.action = 'attack1';
@@ -2592,7 +2945,7 @@ export class GameEngine {
     }
   }
 
-  // Hero-Unique Heavy Branch Combos: M / G / Shift+Click (J->M, J->J->M, J->J->J->M)
+  // Hero-Unique Heavy Branch Combos: M / G / Y on Controller (X->Y, X->X->Y, X->X->X->Y, Up+Y Sky Launcher!)
   private startHeavyAttack() {
     if (this.counterReadyTimer > 0) {
       this.startCounterStrike();
@@ -2600,14 +2953,56 @@ export class GameEngine {
     }
 
     const p = this.player;
+    const bind = loadBindings();
+    const holdingDown =
+      this.keys.has(bind.moveDown) ||
+      this.keys.has('KeyS') ||
+      this.keys.has('ArrowDown') ||
+      this.gpMoveZ > 0.45;
+    const holdingUp =
+      this.keys.has(bind.moveUp) ||
+      this.keys.has('KeyW') ||
+      this.keys.has('ArrowUp') ||
+      this.gpMoveZ < -0.55;
+
     if (!p.grounded) {
+      if (holdingDown) {
+        p.action = 'plunge';
+        p.actionTimer = 0;
+        p.actionDuration = 0.45;
+        p.vy = 990;
+        this.recordMoveStyle('plunge', 'DIVING PLUNGE', 12);
+        this.markTrainingDrill('airPlunge');
+        return;
+      }
       this.startAerialSpike();
+      this.markTrainingDrill('airPlunge');
+      return;
+    }
+
+    // Dedicated Controller / Keyboard Sky Launcher shortcut: Up + Heavy (W+M / Up+Y)
+    if (holdingUp && p.comboWindow <= 0) {
+      p.comboStep = 0;
+      p.action = 'launcher';
+      p.actionTimer = 0;
+      p.actionDuration = 0.27;
+      p.comboWindow = 0.42;
+      p.vy = -510;
+      p.grounded = false;
+      p.vx = p.facing * 165;
+      sound.playHeavyBranch();
+      sound.playHeroSwing(p.hero, true);
+      this.recordMoveStyle('launcher', 'SKY LAUNCHER', 14);
+      this.markTrainingDrill('airPlunge');
       return;
     }
 
     const stats = this.heroStats[p.hero];
     const atkBuff = this.getActiveAtkMultiplier();
     const branchStep = p.comboWindow > 0 ? p.comboStep : 0;
+    if (branchStep >= 1) {
+      this.markTrainingDrill('heavyBranch');
+    }
     p.comboStep = 0;
     p.comboWindow = 0;
     p.hitIdsThisSwing.clear();
@@ -3033,6 +3428,7 @@ export class GameEngine {
     const atkBuff = this.getActiveAtkMultiplier();
     p.hitIdsThisSwing.clear();
     p.action = 'dashAttack';
+    this.markTrainingDrill('dashAttack');
     p.actionTimer = 0;
     p.actionDuration = 0.24;
     p.invulnTimer = Math.max(p.invulnTimer, 0.2);
@@ -3139,6 +3535,7 @@ export class GameEngine {
     this.counterReadyTimer = 0;
     p.hitIdsThisSwing.clear();
     p.action = 'counterStrike';
+    this.markTrainingDrill('dodgeOrUlt');
     p.actionTimer = 0;
     p.actionDuration = 0.28;
     p.invulnTimer = Math.max(p.invulnTimer, 0.42);
@@ -3250,6 +3647,7 @@ export class GameEngine {
     const stats = this.heroStats[p.hero];
     this.heroMp[p.hero] = Math.min(stats.maxMp, this.heroMp[p.hero] + 18);
     this.recordMoveStyle('bellStep', 'BELL-STEP DODGE!', 26);
+    this.markTrainingDrill('dodgeOrUlt');
     this.addUltCharge(14);
 
     // Chrono-slow nearest threatening foe
@@ -3307,6 +3705,10 @@ export class GameEngine {
     }
 
     this.heroMp[p.hero] -= mpCost;
+    this.trainingSkillUsed = true;
+    if (this.trainingSkillUsed && this.trainingAoeUsed && this.trainingBellUsed) {
+      this.markTrainingDrill('skillsAndBell');
+    }
     p.hitIdsThisSwing.clear();
     p.action = 'skill';
     p.actionTimer = 0;
@@ -3485,7 +3887,7 @@ export class GameEngine {
   }
 
   private tryCycleLinkSwap() {
-    const roster = playableHeroes(this.save.completedFinale);
+    const roster = playableHeroes(this.save);
     const idx = roster.indexOf(this.player.hero);
     for (let step = 1; step < roster.length; step++) {
       const next = roster[(idx + step) % roster.length];
@@ -3497,7 +3899,7 @@ export class GameEngine {
   }
 
   private tryLinkSwap(targetHero: HeroId) {
-    if (targetHero === this.player.hero || !playableHeroes(this.save.completedFinale).includes(targetHero)) return;
+    if (targetHero === this.player.hero || !playableHeroes(this.save).includes(targetHero)) return;
     if (this.heroHp[targetHero] <= 0) {
       this.showToast(`${HERO_PROFILES[targetHero].name} is downed!`, 1.4);
       return;
@@ -3608,7 +4010,7 @@ export class GameEngine {
     this.emitHud();
   }
 
-  private tryInteract() {
+  private tryInteract(): boolean {
     const p = this.player;
     for (const prop of this.props) {
       const dz = Math.abs((prop.z ?? -32) - p.z);
@@ -3616,7 +4018,7 @@ export class GameEngine {
       if (prop.kind === 'portal' || prop.kind === 'caveMouth') {
         if (this.parentWorld) this.leaveVault();
         else this.finishStage(true);
-        return;
+        return true;
       }
       if (
         !prop.opened &&
@@ -3627,21 +4029,50 @@ export class GameEngine {
           prop.kind === 'sideQuestKey')
       ) {
         this.openProp(prop);
-        return;
+        return true;
+      }
+      if (prop.kind === 'tollBell') {
+        this.triggerTollBell(prop);
+        return true;
+      }
+      if (prop.kind === 'loreTablet' && prop.loreId) {
+        const tablet = getLoreTabletById(prop.loreId);
+        if (tablet) {
+          const alreadyFound = (this.save.discoveredLoreIds || []).includes(tablet.id);
+          const isFirst = !prop.opened && !alreadyFound;
+          prop.opened = true;
+          sound.playLoreDiscovery();
+          if (isFirst) {
+            this.loreFoundThisRun += 1;
+            this.stageXp += tablet.xpReward;
+            this.stageEchoes += tablet.echoReward;
+            const xpRes = this.callbacks.onLiveXpGained(tablet.xpReward);
+            if (xpRes.leveledUp) {
+              this.levelsGainedThisRun += 1;
+              sound.playLevelUp();
+            }
+            this.spawnFloatingNumber(prop.x, prop.y - 54, `+${tablet.xpReward} XP · +${tablet.echoReward} Echo`, '#fbbf24', true, prop.z);
+            this.spawnParticles(prop.x, prop.y - 38, '#fde047', 22, 'spark', prop.z);
+          }
+          this.callbacks.onLoreDiscovered?.(tablet, isFirst);
+          this.emitHud();
+        }
+        return true;
       }
       if (prop.kind === 'secretDoor') {
-        if (!prop.opened && this.keysHeld <= 0) {
+        const needsKey = prop.requiresKey !== false;
+        if (!prop.opened && needsKey && this.keysHeld <= 0) {
           sound.playShieldClang();
           this.showToast('Sealed Vault Locked! Climb the Sky-Balconies for the Brass Vault Key.', 2.6);
-          return;
+          return true;
         }
         if (!prop.opened) {
-          this.keysHeld -= 1;
+          if (needsKey) this.keysHeld -= 1;
           this.secretsFound += 1;
           prop.opened = true;
         }
-        this.enterVault();
-        return;
+        this.enterSecretRoom(prop);
+        return true;
       }
       if (prop.kind === 'campfire' && !prop.opened) {
         prop.opened = true;
@@ -3657,9 +4088,10 @@ export class GameEngine {
         sound.playHeal();
         this.showToast('Rested at Ruin Campfire · Party Restored!', 2.2);
         this.spawnParticles(prop.x, prop.y - 26, '#fbbf24', 18, 'ember', prop.z);
-        return;
+        return true;
       }
     }
+    return false;
   }
 
   private captureWorld() {
@@ -3667,10 +4099,14 @@ export class GameEngine {
       length: this.worldLength, platforms: this.platforms, zones: this.zones, enemies: this.enemies,
       props: this.props, projectiles: this.projectiles, orbs: this.orbs, loot: this.groundLoot,
       position: { x: this.player.x, y: this.player.y, z: this.player.z, grounded: this.player.grounded },
+      envSnapshot: this.envState.serialize(),
     };
   }
 
-  private loadWorld(world: ReturnType<GameEngine['captureWorld']>, vault: boolean) {
+  private loadWorld(
+    world: ReturnType<GameEngine['captureWorld']>,
+    roomInfo?: { name: string; theme: StageConfig['theme'] } | null
+  ) {
     this.worldLength = world.length;
     this.platforms = world.platforms;
     this.zones = world.zones;
@@ -3679,6 +4115,7 @@ export class GameEngine {
     this.projectiles = world.projectiles;
     this.orbs = world.orbs;
     this.groundLoot = world.loot;
+    this.envState.deserialize(world.envSnapshot);
     Object.assign(this.player, world.position, {
       vx: 0, vy: 0, vz: 0, action: 'idle', actionTimer: 0, comboWindow: 0,
     });
@@ -3692,37 +4129,135 @@ export class GameEngine {
     this.activeBellWave = null;
     this.ultFlash = null;
     this.interactPrompt = null;
+    this.currentRoomName = roomInfo ? roomInfo.name : null;
     this.cameraX = Math.max(0, Math.min(this.worldLength - CAMERA_VIEW_W, this.player.x - CAMERA_VIEW_W * 0.45));
     this.renderer.dispose();
-    const roomStage: StageConfig = { ...this.stage, name: 'Sealed Vault', theme: 'abbey' };
-    this.renderer = new Hd2dSceneRenderer(this.mountEl, vault ? roomStage : this.stage, this.worldLength, this.platforms);
-    this.showBanner(vault ? 'SEALED VAULT' : this.stage.name, 2);
+    const roomStage: StageConfig = roomInfo
+      ? { ...this.stage, name: roomInfo.name, theme: roomInfo.theme }
+      : this.stage;
+    this.renderer = new Hd2dSceneRenderer(this.mountEl, roomStage, this.worldLength, this.platforms);
+    this.showBanner(roomInfo ? roomInfo.name.toUpperCase() : this.stage.name.toUpperCase(), 2.2);
   }
 
-  private enterVault() {
+  private enterSecretRoom(doorProp: WorldProp) {
     if (this.parentWorld) return;
     this.parentWorld = this.captureWorld();
-    if (!this.vaultWorld) {
-      this.vaultChestId = this.nextEntityId++;
-      this.vaultWorld = {
-        length: 1100, platforms: [], zones: [], enemies: [], projectiles: [], orbs: [], loot: [],
-        props: [
-          { id: this.nextEntityId++, kind: 'portal', x: 120, y: GROUND_Y, z: 0, hp: 1, maxHp: 1, opened: false, glowPhase: 0, hitFlash: 0 },
-          { id: this.vaultChestId, kind: 'chest', x: 710, y: GROUND_Y, z: -30, hp: 45, maxHp: 45, opened: false, glowPhase: 0, hitFlash: 0 },
-        ],
-        position: { x: 275, y: GROUND_Y, z: 0, grounded: true },
+    this.activeSecretDoorId = doorProp.id;
+
+    const kind = doorProp.roomKind ?? 'vault';
+    const roomLabel = doorProp.roomLabel ?? (kind === 'alcove' ? 'Hidden Brasswright Alcove' : kind === 'crypt' ? 'Deep Under-Crypt' : 'Sealed Reliquary Vault');
+    const roomTheme: StageConfig['theme'] =
+      kind === 'crypt' ? 'kiln' : kind === 'alcove' ? 'granary' : 'abbey';
+
+    let savedRoom = this.secretRooms.get(doorProp.id);
+    if (!savedRoom) {
+      const stageLore = getStageLoreTablets(this.stage.id);
+      const lvl = this.stage.recommendedLevel;
+      const pool = this.stage.enemyPool || ['shieldbearer', 'bellCultist', 'wraith', 'automaton'];
+      const roomLen = kind === 'alcove' ? 1450 : kind === 'crypt' ? 1700 : 1600;
+      const roomPlatforms: PlatformRect[] =
+        kind === 'alcove'
+          ? [{ x: 560, y: 462, w: 260 }]
+          : [
+              { x: 480, y: 462, w: 240 },
+              { x: 860, y: 342, w: 280 },
+            ];
+
+      const chestIdA = this.nextEntityId++;
+      this.vaultChestIds.add(chestIdA);
+      const roomProps: WorldProp[] = [
+        { id: this.nextEntityId++, kind: 'portal', x: 120, y: GROUND_Y, z: 0, hp: 1, maxHp: 1, opened: false, glowPhase: 0, hitFlash: 0, label: 'Return to Ruin' },
+        { id: chestIdA, kind: 'chest', x: roomLen - 320, y: GROUND_Y, z: -34, hp: 45, maxHp: 45, opened: false, glowPhase: 0, hitFlash: 0 },
+        { id: this.nextEntityId++, kind: 'ore', x: roomLen - 520, y: GROUND_Y, z: 72, hp: 3, maxHp: 3, opened: false, glowPhase: 0, hitFlash: 0 },
+      ];
+
+      if (kind === 'vault' || kind === 'crypt') {
+        const chestIdB = this.nextEntityId++;
+        this.vaultChestIds.add(chestIdB);
+        roomProps.push(
+          { id: chestIdB, kind: 'chest', x: 990, y: 342, z: -58, hp: 45, maxHp: 45, opened: false, glowPhase: 0, hitFlash: 0 },
+          { id: this.nextEntityId++, kind: 'bellCache', x: 590, y: 462, z: -58, hp: 3, maxHp: 3, opened: false, glowPhase: 0, hitFlash: 0, label: 'Hidden Bell Coffer' }
+        );
+      } else {
+        roomProps.push({
+          id: this.nextEntityId++,
+          kind: 'bellCache',
+          x: 690,
+          y: 462,
+          z: -58,
+          hp: 3,
+          maxHp: 3,
+          opened: false,
+          glowPhase: 0,
+          hitFlash: 0,
+          label: 'Alcove Bell Cache',
+        });
+      }
+
+      // Place the stage's hidden Secret Lore Tablet inside the Sealed Vault (or Alcove if no vault)
+      if (stageLore.secret && (kind === 'vault' || (kind === 'alcove' && this.totalSecrets === 1))) {
+        roomProps.push({
+          id: this.nextEntityId++,
+          kind: 'loreTablet',
+          x: roomLen - 180,
+          y: GROUND_Y,
+          z: -62,
+          hp: 2,
+          maxHp: 2,
+          opened: false,
+          glowPhase: 1.4,
+          hitFlash: 0,
+          label: stageLore.secret.title,
+          loreId: stageLore.secret.id,
+        });
+      }
+
+      // Populate side-chamber guardians cleanly via temporary swap
+      const savedEnemies = this.enemies;
+      this.enemies = [];
+      if (kind === 'alcove') {
+        this.spawnEnemy(pool[0], 760, GROUND_Y, 0, lvl, -1, false, true);
+        this.spawnEnemy(pool[1 % pool.length], 980, GROUND_Y, -45, lvl, -1, false, false);
+      } else if (kind === 'vault') {
+        this.spawnEnemy(pool[0], 720, GROUND_Y, -25, lvl + 1, -1, false, true);
+        this.spawnEnemy(pool[2 % pool.length], 980, GROUND_Y, 45, lvl + 1, -1, false, true);
+      } else {
+        // Deep Under-Crypt Mini-Boss Guardian + flankers!
+        this.spawnEnemy(pool[0], 760, GROUND_Y, -55, lvl + 1, -1, false, true);
+        this.spawnEnemy('bossWarden', 1080, GROUND_Y, 0, lvl + 1, -1, false, true);
+        this.spawnEnemy(pool[1 % pool.length], 960, 342, -55, lvl + 1, -1, false, false);
+      }
+      const roomEnemies = this.enemies;
+      this.enemies = savedEnemies;
+
+      savedRoom = {
+        length: roomLen,
+        platforms: roomPlatforms,
+        zones: [],
+        enemies: roomEnemies,
+        projectiles: [],
+        orbs: [],
+        loot: [],
+        props: roomProps,
+        position: { x: 245, y: GROUND_Y, z: 0, grounded: true },
+        envSnapshot: { version: 1 as const, ambientMoisture: 0.25, ambientSnow: 0, cells: [] },
       };
+      this.secretRooms.set(doorProp.id, savedRoom);
     }
-    this.loadWorld(this.vaultWorld, true);
+    this.loadWorld(savedRoom, { name: roomLabel, theme: roomTheme });
   }
 
   private leaveVault() {
     const parent = this.parentWorld;
     if (!parent) return;
-    this.vaultWorld = this.captureWorld();
-    this.vaultWorld.position = { x: 275, y: GROUND_Y, z: 0, grounded: true };
+    if (this.activeSecretDoorId !== null) {
+      const snap = this.captureWorld();
+      snap.position = { x: 245, y: GROUND_Y, z: 0, grounded: true };
+      this.secretRooms.set(this.activeSecretDoorId, snap);
+    }
+    this.activeSecretDoorId = null;
     this.parentWorld = null;
-    this.loadWorld(parent, false);
+    this.loadWorld(parent, null);
   }
 
   private checkPlayerMeleeHit(
@@ -3823,6 +4358,17 @@ export class GameEngine {
     }
 
     for (const prop of this.props) {
+      if (prop.kind === 'tollBell' && !p.hitIdsThisSwing.has(prop.id + 10000)) {
+        if (
+          Math.abs(prop.x - hitX) <= reach * 0.85 &&
+          Math.abs(prop.y - 46 - hitY) <= 95 &&
+          Math.abs((prop.z ?? -86) - p.z) <= 98
+        ) {
+          p.hitIdsThisSwing.add(prop.id + 10000);
+          this.triggerTollBell(prop);
+          continue;
+        }
+      }
       if (prop.opened || p.hitIdsThisSwing.has(prop.id + 10000)) continue;
       if (
         prop.kind === 'crate' ||
@@ -4071,13 +4617,86 @@ export class GameEngine {
     });
   }
 
+  /**
+   * Vertical Slice Environmental Interaction: Striking or ringing the Mossbound Toll-Bell
+   * unleashes a resonant harmonic wave that staggers & breaks shields on nearby foes,
+   * disturbs loose debris, and resonantly unseals the Concealed Postern Cave Alcove!
+   */
+  private triggerTollBell(prop: WorldProp) {
+    if (prop.hitFlash > 0.25) return; // Brief resonance ring cooldown
+    prop.hitFlash = 2.6;
+    const pz = prop.z ?? -86;
+    sound.playWaystoneBellStrike();
+    this.shakeTimer = Math.max(this.shakeTimer, 0.24);
+    this.shakeMag = Math.max(this.shakeMag, 6.5);
+
+    this.activeBellWave = {
+      x: prop.x,
+      y: prop.y - 42,
+      z: pz,
+      color: '#f59e0b',
+      glowColor: '#fef08a',
+      bellId: 'sunderToller',
+      timer: 0,
+      duration: 0.72,
+    };
+    this.spawnParticles(prop.x, prop.y - 54, '#fde047', 22, 'spark', pz);
+    this.spawnFloatingNumber(prop.x, prop.y - 84, 'HARMONIC TOLL!', '#fef08a', true, pz);
+
+    // Resonant combat payoff: shatter shields & stagger nearby scavengers!
+    let staggeredCount = 0;
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      if (Math.hypot(e.x - prop.x, (e.z ?? 0) - pz) <= 460) {
+        if (e.shielded) {
+          e.shielded = false;
+          sound.playShieldBreak();
+          this.spawnFloatingNumber(e.x, e.y - 78, 'SHIELD SHATTERED!', '#38bdf8', true, e.z);
+        }
+        e.hp = Math.max(1, e.hp - 18);
+        e.brokenTimer = Math.max(e.brokenTimer ?? 0, 2.2);
+        e.stunTimer = Math.max(e.stunTimer ?? 0, 1.4);
+        e.posture = 0;
+        e.hitFlash = 0.22;
+        e.state = 'hurt';
+        e.stateTimer = 0.55;
+        staggeredCount++;
+      }
+    }
+
+    // Exploration payoff: resonantly unseal the Concealed Postern Cave Alcove nearby!
+    let unsealedCave = false;
+    if (!prop.opened) {
+      prop.opened = true;
+      for (const other of this.props) {
+        if (other.kind === 'secretDoor' && !other.requiresKey && !other.opened) {
+          other.opened = true;
+          unsealedCave = true;
+          this.spawnParticles(other.x, other.y - 42, '#fbbf24', 24, 'spark', other.z ?? -128);
+          break;
+        }
+      }
+    }
+
+    if (unsealedCave) {
+      this.zoneBanner = 'THE MOSSBOUND BELL TOLLS — POSTERN CAVE UNSEALED!';
+      this.zoneBannerTimer = 3.6;
+      this.recentToast = 'Resonant Toll opened the Hidden Postern Cave nearby!';
+      this.recentToastTimer = 3.4;
+    } else if (staggeredCount > 0) {
+      this.recentToast = `Toll-Bell Resonance staggered ${staggeredCount} foe${staggeredCount > 1 ? 's' : ''}!`;
+      this.recentToastTimer = 2.4;
+    }
+    this.emitHud();
+  }
+
   private openProp(prop: WorldProp) {
     if (prop.opened) return;
     prop.opened = true;
     sound.playChest();
     const pz = prop.z ?? -32;
 
-    if (prop.kind === 'chest' && prop.id !== this.vaultChestId) {
+    if (prop.kind === 'chest' && !this.vaultChestIds.has(prop.id)) {
       this.chestsOpened += 1;
       const gold = 30 + this.stage.recommendedLevel * 13;
       this.stageGold += gold;
@@ -4107,14 +4726,15 @@ export class GameEngine {
       this.showToast('Carry this key to the Sealed Vault Gate on the upper right balcony!', 3.2);
       this.spawnFloatingNumber(prop.x, prop.y - 46, '+1 VAULT KEY', '#fbbf24', true, pz);
       this.spawnParticles(prop.x, prop.y - 30, '#fde047', 22, 'spark', pz);
-    } else if (prop.id === this.vaultChestId) {
+    } else if (this.vaultChestIds.has(prop.id)) {
       sound.playStageClear();
-      const gold = Math.round((120 + this.stage.recommendedLevel * 28) * this.getDifficultyMult().reward);
+      const gold = Math.round((130 + this.stage.recommendedLevel * 30) * this.getDifficultyMult().reward);
       this.stageGold += gold;
-      this.showBanner('VAULT TREASURE RECOVERED', 2.6);
+      this.showBanner('SECRET CHAMBER TREASURE', 2.6);
       this.spawnParticles(prop.x, prop.y - 38, '#5eead4', 30, 'spark', pz);
       this.spawnFloatingNumber(prop.x, prop.y - 54, `+${gold} Silver!`, '#fbbf24', true, pz);
-      const relicLoot = generateEquipmentLoot(this.stage.recommendedLevel + 1, 'Epic');
+      const rarity = this.stage.recommendedLevel >= 12 ? 'Relic' : 'Epic';
+      const relicLoot = generateEquipmentLoot(this.stage.recommendedLevel + 2, rarity);
       this.spawnGroundLoot(prop.x - 24, prop.y - 24, pz, relicLoot);
       const mat = 'ancientBronze' as MaterialId;
       this.materialsFound[mat] = (this.materialsFound[mat] || 0) + 2;
@@ -4689,7 +5309,7 @@ export class GameEngine {
     this.spawnParticles(p.x, p.y - 46, '#ef4444', 12, 'spark', p.z);
 
     if (this.heroHp[p.hero] <= 0) {
-      const survivor = playableHeroes(this.save.completedFinale).find((h) => this.heroHp[h] > 0);
+      const survivor = playableHeroes(this.save).find((h) => this.heroHp[h] > 0);
       if (survivor) {
         this.showToast(
           `${HERO_PROFILES[p.hero].name} fell! ${HERO_PROFILES[survivor].name} steps in!`,
@@ -4965,11 +5585,18 @@ export class GameEngine {
         this.openProp(prop);
       } else if (!prop.opened && prop.kind === 'sideQuestKey') {
         this.openProp(prop);
+      } else if (prop.kind === 'loreTablet') {
+        this.interactPrompt = `Press [F / A] to Read Inscription · ${prop.label ?? 'Ancient Brasswright Stele'}`;
       } else if (prop.kind === 'secretDoor') {
-        this.interactPrompt = prop.opened ? 'Press [F] to enter the vault' :
-          this.keysHeld > 0
-            ? 'Press [F] to Unlock Sealed Secret Vault! (Consumes 1 Brass Key)'
-            : 'Locked Secret Vault — Find the Brass Vault Key on the Sky-Balconies!';
+        const needsKey = prop.requiresKey !== false;
+        const doorName = prop.roomLabel ?? 'Secret Vault';
+        this.interactPrompt = prop.opened
+          ? `Press [F / A] to Enter ${doorName}`
+          : !needsKey
+            ? `Press [F / A] to Enter ${doorName} (Secret Chamber!)`
+            : this.keysHeld > 0
+              ? `Press [F / A] to Unlock ${doorName}! (Consumes 1 Brass Key)`
+              : `Locked ${doorName} — Find the Brass Vault Key on the Sky-Balconies!`;
       } else if (!prop.opened && prop.kind === 'bellCache') {
         this.interactPrompt = 'Attack or Press [F] to Crack Lead-Lined Artificial Bell Coffer';
       } else if (!prop.opened && prop.kind === 'chest') {
@@ -5111,6 +5738,9 @@ export class GameEngine {
       relicRecovered: this.relicRecovered,
       bellsUsed: this.bellsUsedThisRun,
       bellFound: this.bellFoundThisRun,
+      loreFound: this.loreFoundThisRun,
+      secretsFound: this.secretsFound,
+      totalSecrets: this.totalSecrets,
     });
   }
 
@@ -5174,7 +5804,7 @@ export class GameEngine {
       lastMoveName: this.lastMoveTimer > 0 ? this.lastMoveName : null,
       counterReady: this.counterReadyTimer > 0,
       comboBranchHint: this.getComboBranchHint(),
-      zoneBanner: this.zoneBanner,
+      zoneBanner: this.studioActive ? null : this.zoneBanner,
       goIndicator: this.goIndicatorTimer > 0,
       boss: activeBoss
         ? {
@@ -5199,7 +5829,85 @@ export class GameEngine {
       keysHeld: this.keysHeld,
       secretsFound: this.secretsFound,
       totalSecrets: this.totalSecrets,
+      currentRoomName: this.currentRoomName,
+      loreDiscoveredInStage: this.loreFoundThisRun,
+      usingGamepad: this.usingGamepad,
+      volumetricBenchmark: this.renderer.getBenchmarkTelemetry(),
+      training: this.stage.isTraining
+        ? {
+            drills: this.trainingDrills.map((d) => ({ ...d })),
+            allComplete: this.trainingDrills.every((d) => d.done),
+          }
+        : null,
     });
+  }
+
+  public toggleVolumetricBenchmark(): boolean {
+    if (!this.renderer.isVolumetricBenchmarkAvailable()) return false;
+    const next = !this.renderer.isVolumetricBenchmarkEnabled();
+    this.renderer.setVolumetricBenchmark(next, true);
+    this.recentToast = next
+      ? 'Project Volumetric ON · Art Pass II Tollhouse (F9)'
+      : 'Classic HD-2D Baseline · Comparison Mode (F9)';
+    this.recentToastTimer = 2.6;
+    this.emitHud();
+    return next;
+  }
+
+  public setAlinaComparisonMode(
+    mode: 'classic' | 'hdSprite' | 'voxel' | 'hybrid' | 'foundry'
+  ): string {
+    const next = this.renderer.setAlinaComparisonMode(mode);
+    this.recentToast =
+      next === 'foundry' ? 'Alina Lab: E · Project Foundry [F10]' : next === 'hybrid'
+        ? 'Alina Lab: Approach D · Handcrafted Hybrid Miniature [F10]'
+        : next === 'voxel'
+          ? 'Alina Lab: Approach C · Refined High-Density Voxel Miniature [F10]'
+          : next === 'hdSprite'
+            ? 'Alina Lab: Approach B · Hi-Detail Reference Sprite [F10]'
+            : 'Alina Lab: Approach A · Classic Pixel Sprite [F10]';
+    this.recentToastTimer = 2.6;
+    this.emitHud();
+    return next;
+  }
+
+  public toggleAlinaVoxelComparison(): string {
+    const next = this.renderer.cycleAlinaComparisonMode();
+    return this.setAlinaComparisonMode(next);
+  }
+
+  public toggleGroundingDebug(): boolean {
+    const next = this.renderer.toggleGroundingDebug();
+    this.recentToast = next
+      ? 'Grounding Debug ON · Cyan=Sim · Green=Floor · Magenta=Origin · Yellow=Soles [F7]'
+      : 'Grounding Debug OFF [F7]';
+    this.recentToastTimer = 2.4;
+    this.emitHud();
+    return next;
+  }
+
+  public toggleInspectCamera(): boolean {
+    const next = this.renderer.toggleInspectCamera();
+    if (!next) this.studioActive = false;
+    this.recentToast = next
+      ? 'Character Inspection Studio OPEN [F8] · Distance, Rotation, Lighting & Anim Preview'
+      : 'Character Inspection Studio CLOSED · Standard HD-2D Camera [F8]';
+    this.recentToastTimer = 2.4;
+    this.emitHud();
+    return next;
+  }
+
+  public updateInspectStudio(patch: {
+    active?: boolean;
+    distance?: number;
+    rotationDeg?: number;
+    autoRotate?: boolean;
+    lighting?: 'gameplay' | 'neutral';
+    slowCombat?: boolean; previewAnim?: 'live' | 'idle' | 'run' | 'attack' | 'heavy1' | 'heavy2' | 'heavyFinisher' | 'dodge';
+  }) {
+    if (patch.active === false || patch.previewAnim === 'live') this.studioActive = false;
+    this.renderer.updateInspectStudio(patch);
+    this.emitHud();
   }
 
   // ==================== THREE.JS HD-2D DIORAMA RENDER ====================
@@ -5259,8 +5967,8 @@ export class GameEngine {
       cameraX: this.cameraX,
       shakeX,
       shakeY,
-      worldTime: this.worldTime,
-      player: this.player,
+      worldTime: this.worldTime + this.studioTime,
+      player: this.studioActive ? { ...this.player, invulnTimer: 0 } : this.player,
       heroAuraColor: auraColor,
       enemies: this.enemies,
       props: this.props,
@@ -5280,6 +5988,8 @@ export class GameEngine {
       cameraZoomPunch: this.camPunch,
       cameraFocusX: this.camPunchFocusX,
       cameraFocusZ: this.camPunchFocusZ,
+      envState: this.envState,
+      heroEquipment: resolveEquipmentVisualFromSave(this.save, 'alina', auraColor),
     });
   }
 }

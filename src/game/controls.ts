@@ -41,9 +41,9 @@ export const CONTROL_META: Array<{
   { action: 'cycleBell', label: 'Cycle Equipped Bell', group: 'Combat', gamepadHint: 'Back / Select' },
   { action: 'linkSwap', label: 'Link Swap Companion', group: 'Party & System', gamepadHint: 'LB / L1' },
   { action: 'heal', label: 'Use Ration (Heal)', group: 'Party & System', gamepadHint: 'L3 (Left Stick Press)' },
-  { action: 'interact', label: 'Interact / Talk / Open Vault', group: 'Party & System', gamepadHint: 'D-Pad? / A near prompt' },
-  { action: 'gear', label: 'Stats & Loot Satchel', group: 'Party & System', gamepadHint: 'Keyboard [I]' },
-  { action: 'pause', label: 'Pause Menu', group: 'Party & System', gamepadHint: 'Start / Menu' },
+  { action: 'interact', label: 'Interact / Talk / Open Vault', group: 'Party & System', gamepadHint: 'A / Cross near prompt' },
+  { action: 'gear', label: 'Stats & Loot Satchel', group: 'Party & System', gamepadHint: 'Back/Select (Camp) · Start → Gear' },
+  { action: 'pause', label: 'Pause / Camp Directory', group: 'Party & System', gamepadHint: 'Start / Menu (B = Back, LB/RB = Tabs)' },
 ];
 
 export const DEFAULT_BINDINGS: ControlBindings = {
@@ -158,7 +158,10 @@ export class GamepadPoller {
       return { connected: false, id: '', moveX: 0, moveZ: 0, aimX: 0, aimY: 0, jumpHeld: false, justPressed };
     }
 
-    const pressed = (idx: number) => Boolean(gp.buttons[idx]?.pressed);
+    const pressed = (idx: number) => {
+      const b = gp.buttons[idx];
+      return Boolean(b && (b.pressed || b.value > 0.28));
+    };
     const edge = (idx: number) => pressed(idx) && !this.prevButtons[idx];
 
     let moveX = applyDeadzone(gp.axes[0] ?? 0);
@@ -185,7 +188,7 @@ export class GamepadPoller {
     if (edge(11)) justPressed.add('bell');
     if (edge(0)) justPressed.add('interact');
 
-    this.prevButtons = gp.buttons.map((b) => Boolean(b?.pressed));
+    this.prevButtons = gp.buttons.map((b) => Boolean(b && (b.pressed || b.value > 0.28)));
     return {
       connected: true,
       id: gp.id,

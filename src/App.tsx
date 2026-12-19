@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { CombatHud } from './components/CombatHud';
 import { ControlsModal } from './components/ControlsModal';
+import { GamepadUiController } from './components/GamepadUiController';
+import { LoadingScreen } from './components/LoadingScreen';
+import { LoreTabletModal } from './components/LoreTabletModal';
 import { PartyGearPanel } from './components/PartyGearPanel';
 import {
   PauseModal,
@@ -10,8 +13,10 @@ import {
 } from './components/StageResultModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TownHub } from './components/TownHub';
-import { STAGES } from './game/data';
+import { FORGE_TIERS, playableHeroes, STAGES, TRAINING_STAGE } from './game/data';
 import { GameEngine } from './game/GameEngine';
+import { prewarmHeroSpriteTextures } from './game/Hd2dTextures';
+import { WORLD_LORE_TABLETS, type WorldLoreTablet } from './game/lore';
 import { clearSave, createInitialSave, grantXp, loadSave, persistSave } from './game/save';
 import { sound } from './game/sound';
 import type {
@@ -41,7 +46,18 @@ export default function App() {
   const [lastSummary, setLastSummary] = useState<StageRunSummary | null>(null);
   const [gearDrawerOpen, setGearDrawerOpen] = useState(false);
   const [controlsOpen, setControlsOpen] = useState<'controls' | 'saves' | null>(null);
+  const [activeLoreTablet, setActiveLoreTablet] = useState<{
+    tablet: WorldLoreTablet;
+    isFirstTime: boolean;
+  } | null>(null);
   const [muted, setMuted] = useState<boolean>(() => sound.isMuted());
+  const [loadingState, setLoadingState] = useState<{
+    title: string;
+    subtitle: string;
+    progress: number;
+    statusText: string;
+  } | null>(null);
+  const loadSeqRef = useRef(0);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
@@ -82,13 +98,69 @@ export default function App() {
     };
   }, []);
 
+  const transitionWithLoading = useCallback(
+    (title: string, subtitle: string, commitDestination: () => void) => {
+      const seq = ++loadSeqRef.current;
+      const curSave = saveRef.current;
+      const heroes = playableHeroes(curSave);
+      const entries = heroes.map((h) => {
+        const tierIdx = Math.max(0, Math.min(FORGE_TIERS.length - 1, (curSave.weaponTiers[h] || 1) - 1));
+        return { hero: h, auraColor: FORGE_TIERS[tierIdx]?.auraColor ?? '#d9a441' };
+      });
+
+      setLoadingState({
+        title,
+        subtitle,
+        progress: 0.08,
+        statusText: 'Preparing Aressian ruins...',
+      });
+
+      void prewarmHeroSpriteTextures(entries, (ratio, statusText) => {
+        if (loadSeqRef.current !== seq) return;
+        setLoadingState({
+          title,
+          subtitle,
+          progress: 0.1 + ratio * 0.72,
+          statusText,
+        });
+      }).then(() => {
+        if (loadSeqRef.current !== seq) return;
+        setLoadingState({
+          title,
+          subtitle,
+          progress: 0.9,
+          statusText: 'Igniting HD-2D shaders...',
+        });
+        commitDestination();
+        // Keep the loading veil up for 2 brief frames while Three.js mounts & compiles initial shaders
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (loadSeqRef.current !== seq) return;
+            setLoadingState({
+              title,
+              subtitle,
+              progress: 1.0,
+              statusText: 'Ready',
+            });
+            window.setTimeout(() => {
+              if (loadSeqRef.current === seq) setLoadingState(null);
+            }, 140);
+          });
+        });
+      });
+    },
+    []
+  );
+
   const handleStartOrContinue = useCallback(() => {
     if (!savedRecord) {
       persistSave(save);
       setSavedRecord(save);
     }
-    setScreen('TOWN');
-  }, [savedRecord, save]);
+    transitionWithLoading('Wayside Salvage Camp', 'Borderland Outpost · Base', () => {
+      setScreen('TOWN');
+    });
+  }, [savedRecord, save, transitionWithLoading]);
 
   const handleStartStage = useCallback(
     (stage: StageConfig, diff?: RunDifficulty) => {
@@ -97,14 +169,16 @@ export default function App() {
         setSavedRecord(save);
       }
       if (diff) setDifficulty(diff);
-      setActiveStage(stage);
-      setLastSummary(null);
-      setGearDrawerOpen(false);
-      setHud(null);
-      setRunId((n) => n + 1);
-      setScreen('PLAYING');
+      transitionWithLoading(stage.name, `${stage.chapterLabel} · ${stage.region}`, () => {
+        setActiveStage(stage);
+        setLastSummary(null);
+        setGearDrawerOpen(false);
+        setHud(null);
+        setRunId((n) => n + 1);
+        setScreen('PLAYING');
+      });
     },
-    [savedRecord, save]
+    [savedRecord, save, transitionWithLoading]
   );
 
   const handleResetSave = useCallback(() => {
@@ -133,6 +207,24 @@ export default function App() {
         ...current,
         inventory: [item, ...current.inventory].slice(0, 60),
       });
+    },
+    [commitSave]
+  );
+
+  const handleLoreDiscovered = useCallback(
+    (tablet: WorldLoreTablet, isFirstTime: boolean) => {
+      if (isFirstTime) {
+        const current = saveRef.current;
+        const prevIds = current.discoveredLoreIds || [];
+        if (!prevIds.includes(tablet.id)) {
+          commitSave({
+            ...current,
+            discoveredLoreIds: [...prevIds, tablet.id],
+            salvageEchoes: current.salvageEchoes + tablet.echoReward,
+          });
+        }
+      }
+      setActiveLoreTablet({ tablet, isFirstTime });
     },
     [commitSave]
   );
@@ -222,10 +314,23 @@ export default function App() {
           ? [...(current.clearedStages || []), rawSummary.stageId]
           : current.clearedStages || [];
 
+      const isFirstTrainingClear =
+        rawSummary.victory && rawSummary.stageId === TRAINING_STAGE.id && !current.completedTraining;
+      const nextBells = isFirstTrainingClear
+        ? {
+            ...current.artificialBells,
+            stillchime: (current.artificialBells.stillchime || 0) + 1,
+          }
+        : current.artificialBells;
+
+      const prevRoster = playableHeroes(current);
       const updated: SaveData = {
         ...current,
         gold: current.gold + rawSummary.goldEarned,
         salvageEchoes: current.salvageEchoes + rawSummary.echoesAbsorbed,
+        outpostStamps: current.outpostStamps + (isFirstTrainingClear ? 1 : 0),
+        artificialBells: nextBells,
+        completedTraining: current.completedTraining || isFirstTrainingClear,
         materials: nextMaterials,
         relicsFound: nextRelics,
         clearedStages: nextCleared,
@@ -237,6 +342,9 @@ export default function App() {
         completedFinale:
           current.completedFinale || (rawSummary.victory && rawSummary.isFinalApproach),
       };
+      const nextRoster = playableHeroes(updated);
+      const newlyRecruitedHero =
+        nextRoster.find((h) => !prevRoster.includes(h)) ?? null;
 
       commitSave(updated);
 
@@ -245,7 +353,8 @@ export default function App() {
       }
 
       setGearDrawerOpen(false);
-      setLastSummary(rawSummary);
+      setActiveLoreTablet(null);
+      setLastSummary({ ...rawSummary, newlyRecruitedHero });
       if (rawSummary.victory && rawSummary.isFinalApproach) {
         setScreen('PROLOGUE_FINALE');
       } else {
@@ -269,6 +378,7 @@ export default function App() {
       onHudUpdate: (snapshot) => setHud(snapshot),
       onLiveXpGained: handleLiveXpGained,
       onLootCollected: handleLootCollected,
+      onLoreDiscovered: handleLoreDiscovered,
       onBellConsumed: handleBellConsumed,
       onBellFoundInStage: handleBellFoundInStage,
       onBellEquippedChange: handleBellEquippedChange,
@@ -306,9 +416,11 @@ export default function App() {
 
   useEffect(() => {
     if (engineRef.current) {
-      engineRef.current.setPaused(screen !== 'PLAYING' || gearDrawerOpen);
+      engineRef.current.setPaused(
+        screen !== 'PLAYING' || gearDrawerOpen || activeLoreTablet !== null || controlsOpen !== null
+      );
     }
-  }, [screen, gearDrawerOpen]);
+  }, [screen, gearDrawerOpen, activeLoreTablet, controlsOpen]);
 
   const handleHudAction = useCallback(
     (
@@ -337,12 +449,15 @@ export default function App() {
   if (screen === 'TITLE') {
     return (
       <>
+        <GamepadUiController />
+        {loadingState && <LoadingScreen {...loadingState} />}
         <TitleScreen
           existingSave={savedRecord}
           muted={muted}
           onToggleMute={handleToggleMute}
           onOpenControls={(tab = 'controls') => setControlsOpen(tab)}
           onStartOrContinue={handleStartOrContinue}
+          onStartTraining={() => handleStartStage(TRAINING_STAGE)}
           onQuickPlayStage1={() => handleStartStage(STAGES[0])}
           onResetSave={handleResetSave}
         />
@@ -363,21 +478,27 @@ export default function App() {
 
   if (screen === 'TOWN') {
     return (
-      <TownHub
-        save={save}
-        muted={muted}
-        difficulty={difficulty}
-        onChangeDifficulty={setDifficulty}
-        onToggleMute={handleToggleMute}
-        onUpdateSave={(next) => commitSave(next)}
-        onStartStage={handleStartStage}
-        onBackToTitle={() => setScreen('TITLE')}
-      />
+      <>
+        <GamepadUiController />
+        {loadingState && <LoadingScreen {...loadingState} />}
+        <TownHub
+          save={save}
+          muted={muted}
+          difficulty={difficulty}
+          onChangeDifficulty={setDifficulty}
+          onToggleMute={handleToggleMute}
+          onUpdateSave={(next) => commitSave(next)}
+          onStartStage={handleStartStage}
+          onBackToTitle={() => setScreen('TITLE')}
+        />
+      </>
     );
   }
 
   return (
     <div className="relative w-screen h-dvh overflow-hidden bg-[#0c0907] select-none">
+      <GamepadUiController />
+      {loadingState && <LoadingScreen {...loadingState} />}
       <div className="relative w-full h-full bg-[#120e0b] overflow-hidden">
         <div
           ref={viewportRef}
@@ -387,20 +508,41 @@ export default function App() {
         {hud && (
           <CombatHud
             hud={hud}
-            completedFinale={save.completedFinale}
+            partyRoster={playableHeroes(save)}
             stageName={activeStage.name}
             muted={muted}
             onToggleMute={handleToggleMute}
             onPause={() => setScreen('PAUSED')}
             onOpenGear={() => setGearDrawerOpen(true)}
             onSwapHero={handleSwapHero}
+            onToggleVolumetric={() => engineRef.current?.toggleVolumetricBenchmark()}
+            onToggleAlinaMode={() => engineRef.current?.toggleAlinaVoxelComparison()}
+            onSelectAlinaMode={(mode) => engineRef.current?.setAlinaComparisonMode(mode)}
+            onToggleInspectCamera={() => engineRef.current?.toggleInspectCamera()}
+            onUpdateInspectStudio={(patch) => engineRef.current?.updateInspectStudio(patch)}
+            onToggleGroundingDebug={() => engineRef.current?.toggleGroundingDebug()}
             onAction={handleHudAction}
+          />
+        )}
+
+        {activeLoreTablet && (
+          <LoreTabletModal
+            tablet={activeLoreTablet.tablet}
+            isFirstTime={activeLoreTablet.isFirstTime}
+            totalDiscovered={(save.discoveredLoreIds || []).length}
+            totalTablets={WORLD_LORE_TABLETS.length}
+            onClose={() => setActiveLoreTablet(null)}
           />
         )}
 
         {/* Mid-Stage Character Attributes & Loot Equipment Modal (Press I) */}
         {gearDrawerOpen && (
-          <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0c0907]/90 p-3 sm:p-4 overflow-hidden">
+          <div
+            data-gamepad-ui="true"
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-40 flex items-center justify-center bg-[#0c0907]/90 p-3 sm:p-4 overflow-hidden"
+          >
             <div className="w-full max-w-5xl max-h-[88dvh] overflow-y-auto bg-[#16120f] border border-[#524336] rounded-lg p-5 sm:p-6 space-y-4 shadow-2xl">
               <div className="flex items-center justify-between border-b border-[#342a21] pb-3.5">
                 <div>
@@ -411,11 +553,13 @@ export default function App() {
                 </div>
                 <button
                   type="button"
+                  data-gamepad-back="true"
+                  data-gamepad-start="true"
                   onClick={() => setGearDrawerOpen(false)}
                   className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659] rounded-md transition-colors"
                 >
                   <X className="w-4 h-4" />
-                  <span>Resume Raid (I)</span>
+                  <span>Resume Raid (I / B)</span>
                 </button>
               </div>
 
@@ -439,7 +583,11 @@ export default function App() {
             }}
             onOpenControls={() => setControlsOpen('controls')}
             onRestart={() => handleStartStage(activeStage)}
-            onRetreatToTown={() => setScreen('TOWN')}
+            onRetreatToTown={() =>
+              transitionWithLoading('Wayside Salvage Camp', 'Borderland Outpost · Base', () => {
+                setScreen('TOWN');
+              })
+            }
           />
         )}
 
@@ -455,7 +603,11 @@ export default function App() {
         {(screen === 'STAGE_CLEAR' || screen === 'GAME_OVER') && lastSummary && (
           <StageResultModal
             summary={lastSummary}
-            onReturnToTown={() => setScreen('TOWN')}
+            onReturnToTown={() =>
+              transitionWithLoading('Wayside Salvage Camp', 'Borderland Outpost · Base', () => {
+                setScreen('TOWN');
+              })
+            }
             onReplay={() => handleStartStage(activeStage)}
           />
         )}
@@ -463,7 +615,11 @@ export default function App() {
         {screen === 'PROLOGUE_FINALE' && lastSummary && (
           <PrologueFinaleModal
             summary={lastSummary}
-            onReturnToTown={() => setScreen('TOWN')}
+            onReturnToTown={() =>
+              transitionWithLoading('Wayside Salvage Camp', 'Borderland Outpost · Base', () => {
+                setScreen('TOWN');
+              })
+            }
             onReplay={() => handleStartStage(activeStage)}
           />
         )}

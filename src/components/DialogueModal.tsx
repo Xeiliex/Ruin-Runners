@@ -132,6 +132,7 @@ export function DialogueModal({
 
   return (
     <div
+      data-gamepad-ui="true"
       role="dialog"
       aria-modal="true"
       aria-label={`Dialogue with ${compProf.name}`}
@@ -151,6 +152,7 @@ export function DialogueModal({
               </div>
               <button
                 type="button"
+                data-gamepad-back="true"
                 onClick={onClose}
                 className="flex items-center gap-1 text-[11px] font-mono text-[#a89b88] hover:text-[#faf4ea]"
               >
@@ -167,6 +169,7 @@ export function DialogueModal({
                   <button
                     key={ch.id}
                     type="button"
+                    data-gamepad-autofocus={idx === 0 ? 'true' : undefined}
                     onClick={() => handleSelectChoice(ch)}
                     className={`group flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left transition-colors ${
                       isAction
@@ -201,6 +204,7 @@ export function DialogueModal({
 
         {/* Bottom-Docked HD-2D JRPG Dialogue Frame */}
         <div
+          data-gamepad-advance={!inChoices ? 'true' : undefined}
           onClick={handleAdvance}
           className="cursor-pointer select-none bg-[#120e0b]/95 backdrop-blur-md border-2 border-[#755a36] rounded-xl p-3.5 sm:p-4 shadow-[0_14px_45px_rgba(0,0,0,0.8)] flex items-stretch gap-3.5 sm:gap-4"
         >
@@ -234,6 +238,7 @@ export function DialogueModal({
                 </div>
                 <button
                   type="button"
+                  data-gamepad-back="true"
                   onClick={(e) => {
                     e.stopPropagation();
                     onClose();

@@ -75,7 +75,8 @@ export function PartyGearPanel({
   onNotify,
   compact = false,
 }: PartyGearPanelProps) {
-  const [selectedHero, setSelectedHero] = useState<HeroId>(playableHeroes(save.completedFinale).includes(initialHero) ? initialHero : "alina");
+  const roster = playableHeroes(save);
+  const [selectedHero, setSelectedHero] = useState<HeroId>(roster.includes(initialHero) ? initialHero : 'alina');
   const [selectedItem, setSelectedItem] = useState<string>();
   const [slotFilter, setSlotFilter] = useState<GearSlot | 'all'>('all');
 
@@ -174,11 +175,20 @@ export function PartyGearPanel({
             <p className="text-xs text-[#d3b88f]">Level {save.level} · {save.xp}/{xpNeeded} XP</p>
           </div>
         </div>
-        {save.completedFinale && (
+        {roster.length > 1 && (
           <div className="mt-3 flex flex-wrap gap-1" aria-label="Party members">
-            {playableHeroes(save.completedFinale).map((hero) => (
-              <button key={hero} type="button" aria-pressed={selectedHero === hero} className={silverButton}
-                onClick={() => setSelectedHero(hero)}>{HERO_PROFILES[hero].name}</button>
+            {roster.map((hero) => (
+              <button
+                key={hero}
+                type="button"
+                data-gamepad-tab="true"
+                data-gamepad-active={selectedHero === hero ? 'true' : 'false'}
+                aria-pressed={selectedHero === hero}
+                className={silverButton}
+                onClick={() => setSelectedHero(hero)}
+              >
+                {HERO_PROFILES[hero].name}
+              </button>
             ))}
           </div>
         )}
@@ -294,12 +304,27 @@ export function PartyGearPanel({
               </table>
               <p className="mt-2 text-xs leading-relaxed text-[#bfaa90]">{inspected.flavor}</p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" disabled={owner === selectedHero}
+                <button
+                  type="button"
+                  data-gamepad-primary="true"
+                  data-gamepad-label="Equip"
+                  disabled={owner === selectedHero}
                   className="rounded bg-[#d9a441] px-3 py-2 text-xs font-semibold text-[#140f0b] hover:bg-[#e5b659] disabled:bg-[#2a221c] disabled:text-[#ac9a83]"
-                  onClick={() => handleEquipItem(inspected)}>
-                  {owner === selectedHero ? 'Equipped' : owner ? `Equip from ${HERO_PROFILES[owner].name}` : 'Equip'}
+                  onClick={() => handleEquipItem(inspected)}
+                >
+                  {owner === selectedHero ? 'Equipped' : owner ? `Equip from ${HERO_PROFILES[owner].name} (X)` : 'Equip (X)'}
                 </button>
-                {!owner && <button type="button" className={silverButton} onClick={() => handleSellItem(inspected)}>Salvage (+{inspected.sellValue}S)</button>}
+                {!owner && (
+                  <button
+                    type="button"
+                    data-gamepad-secondary="true"
+                    data-gamepad-label="Salvage"
+                    className={silverButton}
+                    onClick={() => handleSellItem(inspected)}
+                  >
+                    Salvage (+{inspected.sellValue}S · Y)
+                  </button>
+                )}
               </div>
             </div>
           </div>

@@ -50,3 +50,11 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #5c4c3d;
 }
+
+/* Crisp golden Tactics Bell focus cursor when navigating UI via Gamepad */
+body.gamepad-active :is(button, a, input, select, [tabindex]):focus {
+  outline: 2px solid #fbbf24 !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(217, 164, 65, 0.28), 0 0 18px rgba(251, 191, 36, 0.24) !important;
+  border-color: #fbbf24 !important;
+}

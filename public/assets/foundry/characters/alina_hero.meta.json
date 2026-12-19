@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "1.0.0",
+  "assetId": "alina_hero",
+  "category": "characters",
+  "blenderVersion": "5.3.1",
+  "runtimeUrl": "/assets/foundry/characters/alina_hero.glb",
+  "sourceBlend": "/Users/wintercoker/Desktop/Project-Foundry/assets/characters/alina/alina_hero.blend",
+  "glbBytes": 427840,
+  "glbSha256Short": "8e32f1064901e353",
+  "exportDurationMs": 3531.41,
+  "validation": {
+    "valid": true,
+    "errors": [],
+    "warnings": [],
+    "meshCount": 1,
+    "triangleCount": 2556,
+    "triangleBudget": 15000,
+    "uvMeshCount": 1,
+    "colorAttrMeshCount": 1,
+    "boneCount": 30,
+    "sockets": [
+      "Socket_BackMount",
+      "Socket_Cloak",
+      "Socket_Headgear",
+      "Socket_LeftPauldron",
+      "Socket_OffHand",
+      "Socket_RightPauldron",
+      "SwordGrip"
+    ],
+    "clips": [
+      "Idle",
+      "Run",
+      "Slash"
+    ],
+    "materials": [
+      "PF_Cloth_AlinaMiniature"
+    ],
+    "materialRegistryKeys": [
+      "Cloth"
+    ],
+    "boundsBlenderZUp": {
+      "min": [
+        -0.435,
+        -0.34615,
+        -0.0
+      ],
+      "max": [
+        0.52419,
+        0.44608,
+        1.755
+      ],
+      "size": [
+        0.95919,
+        0.79222,
+        1.755
+      ]
+    },
+    "boundsThreeYUp": {
+      "min": [
+        -0.435,
+        -0.0,
+        -0.44608
+      ],
+      "max": [
+        0.52419,
+        1.755,
+        0.34615
+      ],
+      "size": [
+        0.95919,
+        1.755,
+        0.79222
+      ]
+    }
+  },
+  "previews": [
+    "Front.png",
+    "ThreeQuarter.png",
+    "Back.png"
+  ],
+  "extra": {
+    "displayName": "Alina \u2014 Foundry Hero Rig",
+    "storyIdentity": "Aressian Ruin-Runner & Bell-Bearer",
+    "groundingMetrics": {
+      "hipOffsetY": 0.0,
+      "thighLength": 0.265,
+      "shinToSoleLength": 0.395
+    },
+    "visualScaleHint": 1.03
+  }
+}

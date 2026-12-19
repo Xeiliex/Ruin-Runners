@@ -1,4 +1,4 @@
-import { ArrowRight, Flame, Pause, RefreshCw, Shield, Sparkles, Volume2, VolumeX, Zap } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Flame, Pause, RefreshCw, Shield, Sparkles, Volume2, VolumeX, Zap } from 'lucide-react';
 import {
   ARTIFICIAL_BELLS,
   ARTIFICIAL_BELL_ORDER,
@@ -21,13 +21,27 @@ const STYLE_RANK_STYLES: Record<NonNullable<HudSnapshot['styleRank']>, string> =
 
 interface CombatHudProps {
   hud: HudSnapshot;
-  completedFinale: boolean;
+  partyRoster?: readonly HeroId[];
+  completedFinale?: boolean;
   stageName: string;
   muted: boolean;
   onToggleMute: () => void;
   onPause: () => void;
   onOpenGear: () => void;
   onSwapHero: (heroId: HeroId) => void;
+  onToggleVolumetric?: () => void;
+  onToggleAlinaMode?: () => void;
+  onSelectAlinaMode?: (mode: 'classic' | 'hdSprite' | 'voxel' | 'hybrid' | 'foundry') => void;
+  onToggleInspectCamera?: () => void;
+  onUpdateInspectStudio?: (patch: {
+    active?: boolean;
+    distance?: number;
+    rotationDeg?: number;
+    autoRotate?: boolean;
+    lighting?: 'gameplay' | 'neutral';
+    slowCombat?: boolean; previewAnim?: 'live' | 'idle' | 'run' | 'attack' | 'heavy1' | 'heavy2' | 'heavyFinisher' | 'dodge';
+  }) => void;
+  onToggleGroundingDebug?: () => void;
   onAction: (
     action:
       | 'attack'
@@ -46,18 +60,26 @@ interface CombatHudProps {
 
 export function CombatHud({
   hud,
-  completedFinale,
+  partyRoster,
+  completedFinale = false,
   stageName,
   muted,
   onToggleMute,
   onPause,
   onOpenGear,
   onSwapHero,
+  onToggleVolumetric,
+  onToggleAlinaMode,
+  onSelectAlinaMode,
+  onToggleInspectCamera,
+  onUpdateInspectStudio,
+  onToggleGroundingDebug,
   onAction,
 }: CombatHudProps) {
   const activeHero = hud.activeHero;
   const activeProfile = HERO_PROFILES[activeHero];
-  const reserveHeroes = playableHeroes(completedFinale).filter((h) => h !== activeHero);
+  const roster = partyRoster ?? playableHeroes(completedFinale);
+  const reserveHeroes = roster.filter((h) => h !== activeHero);
 
   const hpPct = Math.max(
     0,
@@ -72,6 +94,17 @@ export function CombatHud({
   const ultReady = hud.ultCharge >= 100;
   const aoeReady = hud.aoeCooldown <= 0.01 && hud.mp[activeHero] >= 24;
   const linkReady = hud.linkCooldown <= 0.01;
+
+  const gp = Boolean(hud.usingGamepad);
+  const keyAtk = gp ? 'X' : 'J';
+  const keyHeavy = gp ? 'Y' : 'M';
+  const keySkill = gp ? 'RB' : 'K';
+  const keyAoe = gp ? 'LT' : 'U';
+  const keyUlt = gp ? 'RT' : 'V';
+  const keyBell = gp ? 'R3' : 'R';
+  const keyDash = gp ? 'B' : '⇧';
+  const keyLink = gp ? 'LB' : 'Q';
+  const keyHeal = gp ? 'L3' : 'E';
 
   const equippedBellDef = ARTIFICIAL_BELLS[hud.equippedBell];
   const equippedBellCount = hud.artificialBells[hud.equippedBell] || 0;
@@ -173,7 +206,14 @@ export function CombatHud({
         <div className="pointer-events-auto flex items-center gap-2.5 bg-[#15110e]/90 backdrop-blur-md border border-[#45382c] rounded-lg px-3 py-2 shadow-xl">
           <div className="text-right space-y-1">
             <div className="font-display text-xs sm:text-sm font-bold text-[#faf4ea] whitespace-nowrap">
-              {stageName}
+              {hud.currentRoomName ? (
+                <span>
+                  <span className="text-[#5eead4]">{hud.currentRoomName}</span>
+                  <span className="text-[#786a59] font-normal"> · {stageName}</span>
+                </span>
+              ) : (
+                stageName
+              )}
             </div>
             <div className="flex items-center justify-end gap-2 text-[11px] font-mono tabular-nums text-[#d6cab8]">
               <span className="text-[#fbbf24]">{hud.stageGold}S</span>
@@ -255,6 +295,321 @@ export function CombatHud({
           </div>
         </div>
       </div>
+
+      {/* Contained Phase C Volumetric Benchmark Toggle & Live GPU Telemetry (Mossbound Tollhouse Only) */}
+      {hud.volumetricBenchmark?.available && (
+        <div className="flex justify-end mt-1.5">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2 bg-[#14100d]/88 backdrop-blur-md border border-[#45382c] rounded-md px-2.5 py-1 text-[10px] font-mono tabular-nums text-[#d6cab8] shadow-lg">
+            <button
+              type="button"
+              onClick={onToggleVolumetric}
+              title="Toggle Classic HD-2D vs Project Volumetric Benchmark [F9]"
+              className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                hud.volumetricBenchmark.enabled
+                  ? 'bg-[#d9a441] text-[#140f0b] hover:bg-[#e8b85b]'
+                  : 'bg-[#2a221c] text-[#e5d5bc] border border-[#5c4a38] hover:border-[#d9a441]'
+              }`}
+            >
+              {hud.volumetricBenchmark.enabled ? 'VOLUMETRIC ON' : 'CLASSIC BASELINE'} [F9]
+            </button>
+            {(onSelectAlinaMode || onToggleAlinaMode) && hud.activeHero === 'alina' && (
+              <div
+                className="flex items-center gap-0.5 bg-[#1c1713] border border-[#4a3c2f] rounded p-0.5"
+                title="Compare Alina Renderers at Identical Camera, Lighting, Scale & Grounding [F10 to Cycle]"
+              >
+                {(
+                  [
+                    { id: 'classic', label: 'A: Classic', active: 'bg-[#e5d5bc] text-[#140f0b]' },
+                    { id: 'hdSprite', label: 'B: Hi-Bit', active: 'bg-[#10b981] text-[#052e16]' },
+                    { id: 'voxel', label: 'C: Voxel', active: 'bg-[#38bdf8] text-[#0c1524]' },
+                    { id: 'hybrid', label: 'D: Hybrid', active: 'bg-[#a855f7] text-[#faf5ff]' },
+                    { id: 'foundry', label: 'E: Foundry', active: 'bg-[#c97844] text-[#160e08]' },
+                  ] as const
+                ).map((opt) => {
+                  const isActive = (hud.volumetricBenchmark?.alinaMode ?? 'classic') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        onSelectAlinaMode ? onSelectAlinaMode(opt.id) : onToggleAlinaMode?.()
+                      }
+                      className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
+                        isActive
+                          ? opt.active
+                          : 'text-[#b5a795] hover:text-[#f6efe2] hover:bg-[#2a221c]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+                <span className="px-1 text-[#8c7e6c]">[F10]</span>
+              </div>
+            )}
+            {onToggleInspectCamera && (
+              <button
+                type="button"
+                onClick={onToggleInspectCamera}
+                title="Toggle Closer Character Inspection Camera [F8]"
+                className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                  hud.volumetricBenchmark.inspectCamera
+                    ? 'bg-[#5eead4] text-[#042f2e] hover:bg-[#99f6e4]'
+                    : 'bg-[#241e18] text-[#d6cab8] border border-[#4a3c2f] hover:border-[#5eead4]'
+                }`}
+              >
+                {hud.volumetricBenchmark.inspectCamera ? 'CAM: INSPECT' : 'CAM: DIORAMA'} [F8]
+              </button>
+            )}
+            {onToggleGroundingDebug && (
+              <button
+                type="button"
+                onClick={onToggleGroundingDebug}
+                title="Toggle Grounding Debug Overlay (Sim, Collision, Origin, Floor, Soles) [F7]"
+                className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                  hud.volumetricBenchmark.groundingDebug
+                    ? 'bg-[#4ade80] text-[#052e16] hover:bg-[#86efac]'
+                    : 'bg-[#241e18] text-[#d6cab8] border border-[#4a3c2f] hover:border-[#4ade80]'
+                }`}
+              >
+                {hud.volumetricBenchmark.groundingDebug ? 'GROUND: ON' : 'GROUND'} [F7]
+              </button>
+            )}
+            <span className="text-[#6ee7b7]">{hud.volumetricBenchmark.fps} FPS</span>
+            <span className="text-[#9c8e7b]">
+              med {hud.volumetricBenchmark.medianMs}ms / p95 {hud.volumetricBenchmark.p95Ms}ms
+            </span>
+            <span className="text-[#7dd3fc]">
+              {hud.volumetricBenchmark.drawCalls} calls ·{' '}
+              {(hud.volumetricBenchmark.triangles / 1000).toFixed(1)}k tris
+            </span>
+            <span className="hidden md:inline text-[#c4b7a5]">
+              geo {hud.volumetricBenchmark.geometries} · tex {hud.volumetricBenchmark.textures}
+              {hud.volumetricBenchmark.enabled
+                ? ` · ${(hud.volumetricBenchmark.voxelCount / 1000).toFixed(1)}k vox (+${hud.volumetricBenchmark.voxelDrawCalls}c)`
+                : ''}
+            </span>
+            {(hud.volumetricBenchmark.carvedVoxels ?? 0) > 0 && (
+              <span className="text-[#fbbf24]">
+                carved {hud.volumetricBenchmark.carvedVoxels} · debris{' '}
+                {(hud.volumetricBenchmark.activeDebris ?? 0) + (hud.volumetricBenchmark.settledDebris ?? 0)}/
+                {hud.volumetricBenchmark.maxDebrisCap ?? 160}
+              </span>
+            )}
+            {hud.volumetricBenchmark.pathBendDeg !== undefined &&
+              Math.abs(hud.volumetricBenchmark.pathBendDeg) >= 1 && (
+                <span className="hidden lg:inline text-[#a7f3d0]">
+                  bend {hud.volumetricBenchmark.pathBendDeg > 0 ? '+' : ''}
+                  {hud.volumetricBenchmark.pathBendDeg}°
+                </span>
+              )}
+          </div>
+        </div>
+      )}
+
+      {/* Volume IV-C (Section 4): Dedicated Character Inspection Studio Panel (F8) — Technical Art Only */}
+      {hud.volumetricBenchmark?.available &&
+        hud.volumetricBenchmark.inspectCamera &&
+        onUpdateInspectStudio && (
+          <div className="flex justify-end mt-1.5">
+            <div className="pointer-events-auto w-[300px] sm:w-[332px] bg-[#120f0d]/92 backdrop-blur-md border border-[#5eead4]/55 rounded-md p-2.5 text-[10px] font-mono text-[#e5d8c5] shadow-2xl space-y-2">
+              <div className="flex items-center justify-between border-b border-[#3a3026] pb-1.5">
+                <span className="font-semibold text-[#5eead4] tracking-wide">
+                  ARTISAN INSPECTION STUDIO [F8]
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onUpdateInspectStudio({ active: false })}
+                  className="px-1.5 py-0.5 rounded bg-[#2a221c] hover:bg-[#3d3128] text-[#cbd5e1]"
+                >
+                  Close
+                </button>
+              </div>
+
+              {/* Camera Distance */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#b5a795]">Camera Distance</span>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[#7dd3fc] tabular-nums">
+                      {(hud.volumetricBenchmark.inspectDistance ?? 6.2).toFixed(1)}m
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateInspectStudio({ distance: 4.8 })}
+                      className="px-1.5 py-0.5 rounded bg-[#241e18] hover:bg-[#362c24] border border-[#4a3c2f]"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateInspectStudio({ distance: 19.5 })}
+                      className="px-1.5 py-0.5 rounded bg-[#241e18] hover:bg-[#362c24] border border-[#4a3c2f]"
+                    >
+                      Gameplay
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={3.8}
+                  max={19.5}
+                  step={0.2}
+                  value={hud.volumetricBenchmark.inspectDistance ?? 6.2}
+                  onChange={(e) =>
+                    onUpdateInspectStudio({ distance: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-[#5eead4] h-1.5 cursor-pointer"
+                />
+              </div>
+
+              {/* Model Rotation & Turntable */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#b5a795]">Model Rotation</span>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[#fde68a] tabular-nums">
+                      {hud.volumetricBenchmark.inspectRotationDeg ?? 22}°
+                    </span>
+                    {(
+                      [
+                        { label: 'Front', deg: 0 },
+                        { label: '3/4', deg: 26 },
+                        { label: 'Side', deg: 90 },
+                        { label: 'Back', deg: 180 },
+                      ] as const
+                    ).map((p) => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() =>
+                          onUpdateInspectStudio({ rotationDeg: p.deg, autoRotate: false })
+                        }
+                        className="px-1 py-0.5 rounded bg-[#241e18] hover:bg-[#362c24] border border-[#4a3c2f]"
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateInspectStudio({
+                          autoRotate: !hud.volumetricBenchmark?.inspectAutoRotate,
+                        })
+                      }
+                      className={`px-1.5 py-0.5 rounded font-semibold ${
+                        hud.volumetricBenchmark.inspectAutoRotate
+                          ? 'bg-[#d9a441] text-[#140f0b]'
+                          : 'bg-[#241e18] border border-[#4a3c2f]'
+                      }`}
+                    >
+                      Spin
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={-180}
+                  max={180}
+                  step={1}
+                  value={hud.volumetricBenchmark.inspectRotationDeg ?? 22}
+                  onChange={(e) =>
+                    onUpdateInspectStudio({
+                      rotationDeg: parseInt(e.target.value, 10),
+                      autoRotate: false,
+                    })
+                  }
+                  className="w-full accent-[#fbbf24] h-1.5 cursor-pointer"
+                />
+              </div>
+
+              {/* Lighting Mode Toggle */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#b5a795]">Lighting</span>
+                <div className="flex gap-1">
+                  {(
+                    [
+                      { id: 'gameplay', label: 'Gameplay' },
+                      { id: 'neutral', label: 'Neutral Studio' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = (hud.volumetricBenchmark?.inspectLighting ?? 'gameplay') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onUpdateInspectStudio({ lighting: opt.id })}
+                        className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                          active
+                            ? 'bg-[#e2e8f0] text-[#0f172a]'
+                            : 'bg-[#241e18] text-[#b5a795] border border-[#4a3c2f] hover:text-[#f6efe2]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Non-Destructive Animation Preview Selector */}
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[#b5a795]">Preview</span>
+                <div className="flex flex-wrap gap-1 justify-end">
+                  {(
+                    [
+                      { id: 'live', label: 'Live' },
+                      { id: 'idle', label: 'Idle' },
+                      { id: 'run', label: 'Run' },
+                      { id: 'attack', label: 'Combo' },
+                      { id: 'heavy1', label: 'Pommel' },
+                      { id: 'heavy2', label: 'Cyclone' },
+                      { id: 'heavyFinisher', label: 'Sunburst' },
+                      { id: 'dodge', label: 'Dodge' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = (hud.volumetricBenchmark?.inspectPreviewAnim ?? 'live') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onUpdateInspectStudio({ previewAnim: opt.id })}
+                        className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
+                          active
+                            ? 'bg-[#a855f7] text-[#faf5ff]'
+                            : 'bg-[#241e18] text-[#b5a795] border border-[#4a3c2f] hover:text-[#f6efe2]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-[#b5a795]">Combat speed</span>
+                <button type="button" className="rounded border border-[#705333] px-2 py-0.5 text-[#ffce85]"
+                  onClick={() => onUpdateInspectStudio({slowCombat: !hud.volumetricBenchmark?.slowCombat})}>
+                  {hud.volumetricBenchmark?.slowCombat ? '0.3× · Slow' : '1× · Normal'}
+                </button>
+              </div>
+              {/* Live Character Asset Telemetry */}
+              <div className="flex items-center justify-between pt-1 border-t border-[#3a3026] text-[9px] text-[#9c8e7b] tabular-nums">
+                <span>
+                  {hud.volumetricBenchmark.charMeshes ?? 0} meshes ·{' '}
+                  {(hud.volumetricBenchmark.charTris ?? 0).toLocaleString()} tris
+                </span>
+                <span>
+                  anim {(hud.volumetricBenchmark.charAnimMs ?? 0).toFixed(3)}ms
+                  {hud.volumetricBenchmark.charTexRes
+                    ? ` · ${hud.volumetricBenchmark.charTexRes}² PBR`
+                    : ''}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
 
       {/* Center Banners, Active Buffs, GO Indicator & Style Readout */}
       <div className="relative flex-1 flex items-center justify-center">
@@ -403,6 +758,52 @@ export function CombatHud({
           </div>
         )}
 
+        {/* Interactive Combat Training Checklist Overlay (Bellmarch Sparring Yard) */}
+        {hud.training && (
+          <div className="pointer-events-none fixed left-3 sm:left-4 top-28 z-20 w-64 sm:w-72 bg-[#14100d]/92 backdrop-blur-md border border-[#5c4832] rounded-xl p-3 space-y-2 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#342a21] pb-1.5">
+              <span className="font-display text-xs font-bold tracking-wider uppercase text-[#fbbf24]">
+                Combat Drills ({hud.training.drills.filter((d) => d.done).length}/
+                {hud.training.drills.length})
+              </span>
+              <span className="text-[10px] font-mono text-[#9e9180]">
+                {gp ? 'Controller' : 'Keyboard'}
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {hud.training.drills.map((d) => (
+                <div
+                  key={d.id}
+                  className={`flex items-start gap-2 text-[11px] rounded px-2 py-1 border ${
+                    d.done
+                      ? 'bg-[#122219]/85 border-[#2f6e49]/70 text-[#86efac]'
+                      : 'bg-[#1b1510]/85 border-[#382d22] text-[#ede3d2]'
+                  }`}
+                >
+                  <CheckCircle2
+                    className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
+                      d.done ? 'text-[#4ade80]' : 'text-[#5c4d3c]'
+                    }`}
+                  />
+                  <div className="min-w-0 leading-tight">
+                    <div className={`font-medium ${d.done ? 'line-through opacity-80' : ''}`}>
+                      {d.title}
+                    </div>
+                    <div className="text-[10px] font-mono text-[#fbbf24] mt-0.5">
+                      {gp ? d.gpHint : d.kbHint}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {hud.training.allComplete && (
+              <div className="text-[10px] font-mono text-[#6ee7b7] pt-1 border-t border-[#342a21]">
+                All drills mastered! Walk through the right Exit Archway to claim your reward.
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Centered Tactical Skill Dock with Artificial Bell Slot Integrated */}
         <div className="flex justify-center">
           <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 bg-[#14100d]/90 backdrop-blur-md border border-[#3a3027] rounded-xl px-2.5 py-1.5 shadow-2xl text-xs">
@@ -415,7 +816,7 @@ export function CombatHud({
               className="relative px-2.5 py-1.5 bg-[#241d18] hover:bg-[#332922] border border-[#4a3d31] rounded-lg text-[#f5efe6] font-medium whitespace-nowrap"
             >
               <span>{activeHero === 'sareth' ? 'Shoot' : 'Attack'}</span>
-              <kbd className="ml-1.5 text-[10px] font-mono text-[#d9a441]">J</kbd>
+              <kbd className="ml-1.5 text-[10px] font-mono text-[#d9a441]">{keyAtk}</kbd>
             </button>
 
             <button
@@ -424,7 +825,7 @@ export function CombatHud({
                 e.currentTarget.blur();
                 onAction('heavy');
               }}
-              title={hud.comboBranchHint || 'Heavy Branch Combo (M / G)'}
+              title={hud.comboBranchHint || 'Heavy Branch Combo (M / G / Y)'}
               className={`px-2.5 py-1.5 border rounded-lg font-medium whitespace-nowrap transition-colors ${
                 hud.comboBranchHint
                   ? 'bg-[#3b2713] border-[#f59e0b] text-[#fde047]'
@@ -434,7 +835,7 @@ export function CombatHud({
               <span>
                 {hud.counterReady ? 'Riposte!' : hud.comboBranchHint || 'Heavy'}
               </span>
-              <kbd className="ml-1.5 text-[10px] font-mono opacity-80">M</kbd>
+              <kbd className="ml-1.5 text-[10px] font-mono opacity-80">{keyHeavy}</kbd>
             </button>
 
             <button
@@ -446,7 +847,7 @@ export function CombatHud({
               className="px-2.5 py-1.5 bg-[#1a222b] hover:bg-[#232f3b] border border-[#365066] rounded-lg text-[#7dd3fc] font-medium whitespace-nowrap"
             >
               <span>{activeProfile.skillName.split(' ')[0]}</span>
-              <kbd className="ml-1.5 text-[10px] font-mono opacity-80">K</kbd>
+              <kbd className="ml-1.5 text-[10px] font-mono opacity-80">{keySkill}</kbd>
             </button>
 
             <button
@@ -465,7 +866,7 @@ export function CombatHud({
             >
               <Flame className="w-3.5 h-3.5" />
               <span>{activeProfile.aoeName.split(' ')[0]}</span>
-              <kbd className="ml-0.5 text-[10px] font-mono opacity-80">U</kbd>
+              <kbd className="ml-0.5 text-[10px] font-mono opacity-80">{keyAoe}</kbd>
             </button>
 
             <button
@@ -484,7 +885,7 @@ export function CombatHud({
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>{ultReady ? 'ULT!' : `${hud.ultCharge}%`}</span>
-              <kbd className="ml-0.5 text-[10px] font-mono opacity-80">V</kbd>
+              <kbd className="ml-0.5 text-[10px] font-mono opacity-80">{keyUlt}</kbd>
             </button>
 
             {/* Integrated Artificial Bell Tile + Cycle */}
@@ -496,7 +897,7 @@ export function CombatHud({
                   e.currentTarget.blur();
                   onAction('bell');
                 }}
-                title={`${equippedBellDef.name} (Press R — Shatters on single toll)`}
+                title={`${equippedBellDef.name} (Shatters on single toll)`}
                 className={`flex items-center gap-1.5 px-2 py-1 border rounded-lg font-medium whitespace-nowrap ${
                   bellReady
                     ? 'bg-[#2a2115] hover:bg-[#3b2e1d] border-[#b45309] text-[#fde047]'
@@ -509,7 +910,7 @@ export function CombatHud({
                   size={20}
                 />
                 <span>×{equippedBellCount}</span>
-                <kbd className="text-[10px] font-mono opacity-80">R</kbd>
+                <kbd className="text-[10px] font-mono opacity-80">{keyBell}</kbd>
               </button>
 
               <button
@@ -518,7 +919,7 @@ export function CombatHud({
                   e.currentTarget.blur();
                   onAction('cycleBell');
                 }}
-                title="Cycle Artificial Bell (B)"
+                title="Cycle Artificial Bell (B / Select)"
                 className="p-1.5 text-[#c8bba8] hover:text-[#fbbf24] bg-[#211a14] border border-[#3d3126] rounded-lg transition-colors"
               >
                 <RefreshCw className="w-3 h-3" />
@@ -534,7 +935,7 @@ export function CombatHud({
                 }}
                 className="px-2 py-1.5 bg-[#221c17] hover:bg-[#2f2720] border border-[#45382c] rounded-lg text-[#e5d5bc] whitespace-nowrap"
               >
-                Dash <kbd className="text-[10px] font-mono text-[#7dd3fc]">⇧</kbd>
+                Dash <kbd className="text-[10px] font-mono text-[#7dd3fc]">{keyDash}</kbd>
               </button>
               {reserveHeroes.length > 0 && (
               <button
@@ -545,7 +946,7 @@ export function CombatHud({
                 }}
                 className="px-2 py-1.5 bg-[#292015] hover:bg-[#382b1c] border border-[#735522] rounded-lg text-[#fbbf24] whitespace-nowrap"
               >
-                Link <kbd className="text-[10px] font-mono">Q</kbd>
+                Link <kbd className="text-[10px] font-mono">{keyLink}</kbd>
               </button>
               )}
               <button
@@ -557,7 +958,7 @@ export function CombatHud({
                 title={`Drink Ration (${hud.rations} left)`}
                 className="px-2 py-1.5 bg-[#192620] hover:bg-[#21332b] border border-[#2f5e48] rounded-lg text-[#6ee7b7] whitespace-nowrap"
               >
-                ×{hud.rations} <kbd className="text-[10px] font-mono">E</kbd>
+                ×{hud.rations} <kbd className="text-[10px] font-mono">{keyHeal}</kbd>
               </button>
             </div>
           </div>

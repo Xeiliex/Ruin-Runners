@@ -1,0 +1,159 @@
+{
+  "schemaVersion": "1.0.0",
+  "pipeline": "Project Foundry Phase I",
+  "assetCount": 4,
+  "assets": {
+    "tollhouse_waystone_arch": {
+      "assetId": "tollhouse_waystone_arch",
+      "category": "architecture",
+      "runtimeUrl": "/assets/foundry/architecture/tollhouse_waystone_arch.glb",
+      "metaUrl": "/assets/foundry/architecture/tollhouse_waystone_arch.meta.json",
+      "glbBytes": 168924,
+      "glbSha256Short": "ed4d38660ea99a71",
+      "triangleCount": 1832,
+      "materialRegistryKeys": [
+        "Bronze",
+        "Glass",
+        "Iron",
+        "Stone",
+        "Vegetation"
+      ],
+      "sockets": [
+        "Socket_LanternLight"
+      ],
+      "clips": [],
+      "boundsThreeYUp": {
+        "min": [
+          -1.44923,
+          0.0,
+          -0.36
+        ],
+        "max": [
+          1.58443,
+          3.52,
+          0.4
+        ],
+        "size": [
+          3.03366,
+          3.52,
+          0.76
+        ]
+      }
+    },
+    "alina_hero": {
+      "assetId": "alina_hero",
+      "category": "characters",
+      "runtimeUrl": "/assets/foundry/characters/alina_hero.glb",
+      "metaUrl": "/assets/foundry/characters/alina_hero.meta.json",
+      "glbBytes": 427840,
+      "glbSha256Short": "8e32f1064901e353",
+      "triangleCount": 2556,
+      "materialRegistryKeys": [
+        "Cloth"
+      ],
+      "sockets": [
+        "Socket_BackMount",
+        "Socket_Cloak",
+        "Socket_Headgear",
+        "Socket_LeftPauldron",
+        "Socket_OffHand",
+        "Socket_RightPauldron",
+        "SwordGrip"
+      ],
+      "clips": [
+        "Idle",
+        "Run",
+        "Slash"
+      ],
+      "boundsThreeYUp": {
+        "min": [
+          -0.435,
+          -0.0,
+          -0.44608
+        ],
+        "max": [
+          0.52419,
+          1.755,
+          0.34615
+        ],
+        "size": [
+          0.95919,
+          1.755,
+          0.79222
+        ]
+      }
+    },
+    "scavenger_brigand": {
+      "assetId": "scavenger_brigand",
+      "category": "creatures",
+      "runtimeUrl": "/assets/foundry/creatures/scavenger_brigand.glb",
+      "metaUrl": "/assets/foundry/creatures/scavenger_brigand.meta.json",
+      "glbBytes": 402924,
+      "glbSha256Short": "9620a7e91b021801",
+      "triangleCount": 2156,
+      "materialRegistryKeys": [
+        "Cloth"
+      ],
+      "sockets": [
+        "Socket_Headgear",
+        "WeaponGrip"
+      ],
+      "clips": [
+        "Attack",
+        "Hurt",
+        "Idle",
+        "Walk",
+        "Windup"
+      ],
+      "boundsThreeYUp": {
+        "min": [
+          -0.55467,
+          0.0,
+          -0.35385
+        ],
+        "max": [
+          0.47,
+          1.77,
+          1.05317
+        ],
+        "size": [
+          1.02467,
+          1.77,
+          1.40701
+        ]
+      }
+    },
+    "mossbound_cypress_pine": {
+      "assetId": "mossbound_cypress_pine",
+      "category": "vegetation",
+      "runtimeUrl": "/assets/foundry/vegetation/mossbound_cypress_pine.glb",
+      "metaUrl": "/assets/foundry/vegetation/mossbound_cypress_pine.meta.json",
+      "glbBytes": 72336,
+      "glbSha256Short": "c322013a054856dc",
+      "triangleCount": 390,
+      "materialRegistryKeys": [
+        "Timber",
+        "Vegetation"
+      ],
+      "sockets": [],
+      "clips": [],
+      "boundsThreeYUp": {
+        "min": [
+          -1.39805,
+          0.0,
+          -1.32026
+        ],
+        "max": [
+          1.37822,
+          4.67994,
+          1.42557
+        ],
+        "size": [
+          2.77627,
+          4.67994,
+          2.74583
+        ]
+      }
+    }
+  }
+}

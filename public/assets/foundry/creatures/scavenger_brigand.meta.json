@@ -1,0 +1,97 @@
+{
+  "schemaVersion": "1.0.0",
+  "assetId": "scavenger_brigand",
+  "category": "creatures",
+  "blenderVersion": "5.3.1",
+  "runtimeUrl": "/assets/foundry/creatures/scavenger_brigand.glb",
+  "sourceBlend": "/Users/wintercoker/Desktop/Project-Foundry/assets/creatures/scavenger_brigand/scavenger_brigand.blend",
+  "glbBytes": 402924,
+  "glbSha256Short": "9620a7e91b021801",
+  "exportDurationMs": 1160.32,
+  "validation": {
+    "valid": true,
+    "errors": [],
+    "warnings": [],
+    "meshCount": 1,
+    "triangleCount": 2156,
+    "triangleBudget": 12000,
+    "uvMeshCount": 1,
+    "colorAttrMeshCount": 1,
+    "boneCount": 19,
+    "sockets": [
+      "Socket_Headgear",
+      "WeaponGrip"
+    ],
+    "clips": [
+      "Attack",
+      "Hurt",
+      "Idle",
+      "Walk",
+      "Windup"
+    ],
+    "materials": [
+      "PF_Cloth_ScavengerBrigand"
+    ],
+    "materialRegistryKeys": [
+      "Cloth"
+    ],
+    "boundsBlenderZUp": {
+      "min": [
+        -0.55467,
+        -1.05317,
+        0.0
+      ],
+      "max": [
+        0.47,
+        0.35385,
+        1.77
+      ],
+      "size": [
+        1.02467,
+        1.40701,
+        1.77
+      ]
+    },
+    "boundsThreeYUp": {
+      "min": [
+        -0.55467,
+        0.0,
+        -0.35385
+      ],
+      "max": [
+        0.47,
+        1.77,
+        1.05317
+      ],
+      "size": [
+        1.02467,
+        1.77,
+        1.40701
+      ]
+    }
+  },
+  "previews": [
+    "Front.png",
+    "ThreeQuarter.png",
+    "Back.png"
+  ],
+  "extra": {
+    "displayName": "River-Bend Scavenger Brigand",
+    "enemyKinds": [
+      "brigand",
+      "bossBrigand"
+    ],
+    "boneCount": 19,
+    "clips": [
+      "Idle",
+      "Walk",
+      "Windup",
+      "Attack",
+      "Hurt"
+    ],
+    "sockets": [
+      "WeaponGrip",
+      "Socket_Headgear"
+    ]
+  }
+}

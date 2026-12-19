@@ -32,8 +32,33 @@ export const ASSETS = {
 
 export const HERO_ORDER: HeroId[] = ['alina', 'sareth', 'garren', 'vespera'];
 
-export function playableHeroes(completedFinale: boolean): readonly HeroId[] {
-  return completedFinale ? HERO_ORDER : ['alina'];
+export type PartyProgressInput =
+  | boolean
+  | {
+      completedFinale?: boolean;
+      unlockedStageIndex?: number;
+      clearedStages?: string[];
+    };
+
+/**
+ * Progressive story party recruitment:
+ * - Ruin I (Start): Alina
+ * - After Ruin II (Sunken Granary): Sareth joins
+ * - After Ruin IV (Drowned Abbey): Ser Garren joins
+ * - After Ruin VI (Oakhaven Cellars) or Finale: Vespera joins (full 4-hero squad!)
+ */
+export function playableHeroes(progress: PartyProgressInput): readonly HeroId[] {
+  if (typeof progress === 'boolean') {
+    return progress ? HERO_ORDER : ['alina'];
+  }
+  if (progress.completedFinale) return HERO_ORDER;
+  const unlockedIdx = progress.unlockedStageIndex ?? 0;
+  const cleared = progress.clearedStages ?? [];
+  const roster: HeroId[] = ['alina'];
+  if (unlockedIdx >= 2 || cleared.includes('sunken-granary')) roster.push('sareth');
+  if (unlockedIdx >= 4 || cleared.includes('drowned-abbey')) roster.push('garren');
+  if (unlockedIdx >= 6 || cleared.includes('oakhaven-cellars')) roster.push('vespera');
+  return roster;
 }
 
 export const ARTIFICIAL_BELL_ORDER: ArtificialBellId[] = [
@@ -178,10 +203,28 @@ export const OUTPOST_LEVELS: OutpostLevelMeta[] = [
     level: 5,
     name: 'Sovereign Ruin-Runner Hall',
     stampsRequired: 12,
-    perkSummary: 'Peak Frontier Hub · +15 Party ATK, +75 Max HP, +3 Max Rations, Master Peddler Stock',
+    perkSummary: '+15 Party ATK, +75 Max HP, +3 Max Rations, Master Peddler Stock',
     atkBonus: 15,
     maxHpBonus: 75,
     maxRationsBonus: 3,
+  },
+  {
+    level: 6,
+    name: 'Bellmarch Acoustic Guild',
+    stampsRequired: 16,
+    perkSummary: '+22 Party ATK, +110 Max HP, +4 Max Rations, Act II/III Deep Vault Charter',
+    atkBonus: 22,
+    maxHpBonus: 110,
+    maxRationsBonus: 4,
+  },
+  {
+    level: 7,
+    name: 'Grand Brasswright Sanctuary',
+    stampsRequired: 22,
+    perkSummary: 'Apex Frontier Stronghold · +32 Party ATK, +160 Max HP, +5 Max Rations',
+    atkBonus: 32,
+    maxHpBonus: 160,
+    maxRationsBonus: 5,
   },
 ];
 
@@ -643,6 +686,33 @@ export const FORGE_TIERS: ForgeTier[] = [
     materials: { relicScrap: 7, ancientBronze: 4 },
     auraColor: '#fbbf24',
   },
+  {
+    tier: 6,
+    titleSuffix: 'Caelum-Tempered',
+    atkBonus: 98,
+    critBonus: 22,
+    goldCost: 980,
+    materials: { silverveinIron: 8, relicScrap: 9, ancientBronze: 6 },
+    auraColor: '#60a5fa',
+  },
+  {
+    tier: 7,
+    titleSuffix: 'Brasswright-Cast',
+    atkBonus: 136,
+    critBonus: 26,
+    goldCost: 1480,
+    materials: { saltLinen: 8, relicScrap: 12, ancientBronze: 9 },
+    auraColor: '#c084fc',
+  },
+  {
+    tier: 8,
+    titleSuffix: 'Stillbell-Resonant',
+    atkBonus: 185,
+    critBonus: 32,
+    goldCost: 2200,
+    materials: { silverveinIron: 12, relicScrap: 16, ancientBronze: 14 },
+    auraColor: '#fef08a',
+  },
 ];
 
 export const RESONANCE_SOCKET_ORDER: ResonanceSocketId[] = [
@@ -843,19 +913,21 @@ export const MEAL_RECIPES: MealRecipe[] = [
 ];
 
 export const STAGES: StageConfig[] = [
+  // ==================== ACT I — THE SILVERVEIN BORDERLANDS ====================
   {
     id: 'mossbound-tollhouse',
     index: 0,
-    chapterLabel: 'Ruin I',
+    act: 1,
+    chapterLabel: 'Act I · Ruin I',
     name: 'Mossbound Tollhouse',
     region: 'Silvervein River Bend',
     recommendedLevel: 1,
-    length: 2650,
+    length: 4800,
     theme: 'tollhouse',
     description:
-      'An overgrown river tollhouse abandoned after the border skirmishes. Rival scavengers, fen skitterers, and crossbow lookouts guard its coin cellar.',
+      'A sprawling overgrown river tollhouse abandoned after border skirmishes. Rival scavengers, fen skitterers, and crossbow lookouts guard its upper belfry, hidden alcove, and sealed coin vault.',
     storyExcerpt:
-      'From the broken archway, Alina sizes up the river rats. Easy silver, if she can clear them before dusk.',
+      'From the broken archway, Alina sizes up the river rats. Two hidden chambers lie off the upper balconies — easy silver if she reads the old Brasswright stones before dusk.',
     bossName: 'Cutthroat Vey',
     bossTitle: 'River-Bend Scavenger Boss',
     bossKind: 'bossBrigand',
@@ -863,20 +935,22 @@ export const STAGES: StageConfig[] = [
     materialRewards: ['silverveinIron', 'saltLinen'],
     relicId: 'silvervein_tollbox',
     relicName: 'Silvervein Brass Tollbox',
+    secretRoomCount: 2,
   },
   {
     id: 'sunken-granary',
     index: 1,
-    chapterLabel: 'Ruin II',
+    act: 1,
+    chapterLabel: 'Act I · Ruin II',
     name: 'Sunken Granary Vaults',
     region: 'Old Bellmarch Outskirts',
-    recommendedLevel: 2,
-    length: 2800,
+    recommendedLevel: 3,
+    length: 5100,
     theme: 'granary',
     description:
-      'Collapsed merchant cellars half-buried in silt. Cellar ghouls, skittering fen leeches, and rogue pyromancers lurk around sealed iron coffers.',
+      'Deep merchant cellars half-buried in river silt. Cellar ghouls, fen leeches, and rogue Collegium pyromancers lurk around bricked-up smuggler alcoves and iron coffers.',
     storyExcerpt:
-      'Alina taps a rusted lintel with her pommel. “Old Republic brickwork. Whatever they bricked up down here paid well.”',
+      'Alina taps a rusted lintel with her pommel. “Old Republic brickwork. A tracker from Redgap Pass was spotted scouting these cellars — keep your eyes open.”',
     bossName: 'Mire-Hound Garm',
     bossTitle: 'Cellar Alpha Stalker',
     bossKind: 'bossHound',
@@ -884,20 +958,23 @@ export const STAGES: StageConfig[] = [
     materialRewards: ['silverveinIron', 'saltLinen'],
     relicId: 'grain_seal',
     relicName: 'Stamped Merchant Grain Seal',
+    recruitsHero: 'sareth',
+    secretRoomCount: 2,
   },
   {
     id: 'ironback-watchtower',
     index: 2,
-    chapterLabel: 'Ruin III',
+    act: 1,
+    chapterLabel: 'Act I · Ruin III',
     name: 'Ironback Watchtower',
     region: 'Redgap Ridge',
-    recommendedLevel: 3,
-    length: 2950,
+    recommendedLevel: 5,
+    length: 5350,
     theme: 'watchtower',
     description:
-      'A wind-scoured border tower cracked by siege fire. Valen deserters, tower-shield bulwarks, and arbalests hold the upper stone walkways.',
+      'A wind-scoured mountain garrison cracked by siege fire. Valen deserters, tower-shield bulwarks, and arbalests hold the multi-tier stone battlements and signal vault.',
     storyExcerpt:
-      'Alina eyes the boot-marks in the mud. “Valen iron nails—and heavy pavilion shields. Use heavy finishers or a Sunder-Toller to crack their guard.”',
+      'Sareth crouches beside boot-prints in the frost. “Valen iron nails — and heavy pavilion shields. Crack their stance with heavy finishers or a Sunder-Toller.”',
     bossName: 'Sergeant Harsk',
     bossTitle: 'Ironback Deserter Captain',
     bossKind: 'bossBrigand',
@@ -905,20 +982,22 @@ export const STAGES: StageConfig[] = [
     materialRewards: ['silverveinIron', 'relicScrap'],
     relicId: 'signal_horn',
     relicName: 'Caelum Silver Signal Horn',
+    secretRoomCount: 2,
   },
   {
     id: 'drowned-abbey',
     index: 3,
-    chapterLabel: 'Ruin IV',
+    act: 1,
+    chapterLabel: 'Act I · Ruin IV',
     name: 'Drowned Abbey of St. Orin',
     region: 'Misty Peat Fens',
-    recommendedLevel: 4,
-    length: 3050,
+    recommendedLevel: 7,
+    length: 5600,
     theme: 'abbey',
     description:
-      'Half-submerged cloisters glowing with pale fen-lights. Hollow husks, Choir bell-cultists, and drifting shades guard the reliquary balconies.',
+      'Half-submerged cloisters glowing with pale fen-lights. Hollow husks, Choir bell-cultists, and drifting shades guard the reliquary balconies and flooded side-chapels.',
     storyExcerpt:
-      'A pale spark skitters across Alina’s glove. “Listen—someone down here is ringing cheap counterfeit bronze. Interrupt those Choir zealots fast.”',
+      'A pale spark skitters across Alina’s glove. “Someone down here is ringing cheap counterfeit bronze. Interrupt those Choir zealots before the arches crack.”',
     bossName: 'Abbey Warden Vael',
     bossTitle: 'Rusted Reliquary Guardian',
     bossKind: 'bossWarden',
@@ -926,20 +1005,25 @@ export const STAGES: StageConfig[] = [
     materialRewards: ['saltLinen', 'relicScrap'],
     relicId: 'reliquary_key',
     relicName: 'Tarnished Reliquary Key',
+    recruitsHero: 'garren',
+    secretRoomCount: 2,
   },
+
+  // ==================== ACT II — ECHOES OF THE BRASSWRIGHTS ====================
   {
     id: 'ashen-kiln',
     index: 4,
-    chapterLabel: 'Ruin V',
+    act: 2,
+    chapterLabel: 'Act II · Ruin V',
     name: 'Ashen Kiln Catacombs',
     region: 'Borderland Foothills',
-    recommendedLevel: 5,
-    length: 3150,
+    recommendedLevel: 9,
+    length: 5850,
     theme: 'kiln',
     description:
-      'Ancient soot-blackened bronze foundries humming with residual heat. Heavy automatons, Collegium pyromancers, and shield bulwarks block the deep vaults.',
+      'Ancient soot-blackened bronze foundries humming with residual magma heat. Heavy automatons, Collegium pyromancers, and shield bulwarks block three hidden crucible rooms.',
     storyExcerpt:
-      'Alina lifts a cracked bell casting from the slag heap. “Dozens of shattered bronze shells... someone spent years trying to copy pre-Collapse bells here.”',
+      'Garren lifts a cracked bell shell from the slag heap. “Dozens of burst molds... someone spent years trying to copy pre-Collapse acoustics in these kilns.”',
     bossName: 'Kiln-Keeper Brakk',
     bossTitle: 'Forged Foundry Automaton',
     bossKind: 'bossBrute',
@@ -947,30 +1031,197 @@ export const STAGES: StageConfig[] = [
     materialRewards: ['relicScrap', 'ancientBronze'],
     relicId: 'bronze_fork',
     relicName: 'Cracked Acoustic Tuning Fork',
+    secretRoomCount: 3,
+  },
+  {
+    id: 'oakhaven-cellars',
+    index: 5,
+    act: 2,
+    chapterLabel: 'Act II · Ruin VI',
+    name: 'Oakhaven Countinghouse Cellars',
+    region: 'West River Inquisitor Vaults',
+    recommendedLevel: 11,
+    length: 6000,
+    theme: 'granary',
+    description:
+      'Follow Old Fenn’s torn ledger beneath a shuttered Bellmarch-Oakhaven countinghouse. Rogue inquisitors, Collegium fire-binders, and clockwork wardens guard banned bell folios.',
+    storyExcerpt:
+      'Torchlight catches faded manacle marks along the archive stairs. “This ledger paid for a survey of Alderbrook’s hillside ruin — and a watcher on the road until dawn.”',
+    bossName: 'Auditor-Inquisitor Mael',
+    bossTitle: 'Collegium Black-Vault Warden',
+    bossKind: 'bossInquisitor',
+    enemyPool: ['collegiumAcolyte', 'shieldbearer', 'crossbowman', 'wraith', 'automaton'],
+    materialRewards: ['relicScrap', 'ancientBronze'],
+    relicId: 'countinghouse_cipher',
+    relicName: 'Indented Countinghouse Ledger',
+    recruitsHero: 'vespera',
+    secretRoomCount: 3,
+  },
+  {
+    id: 'vaelor-highlands',
+    index: 6,
+    act: 2,
+    chapterLabel: 'Act II · Ruin VII',
+    name: 'Highland Watch of House Vaelor',
+    region: 'Caelum Border Terraces',
+    recommendedLevel: 13,
+    length: 6150,
+    theme: 'watchtower',
+    description:
+      'The shattered ancestral keep of Ser Garren’s purged house, swept by highland snow. Royal purge-enforcers, arbalests, and Choir bell-zealots comb the terraces for Caelum relics.',
+    storyExcerpt:
+      'Vespera traces the scorched crest above the gate. “Caelum’s kings fear what sleeps beneath their own throne — the Dawnstrike burns memory as easily as shadow.”',
+    bossName: 'Envoy-Captain Dorel',
+    bossTitle: 'Crown Purge Executioner',
+    bossKind: 'bossBrigand',
+    enemyPool: ['shieldbearer', 'deserter', 'crossbowman', 'bellCultist'],
+    materialRewards: ['silverveinIron', 'ancientBronze'],
+    relicId: 'vaelor_signet_plate',
+    relicName: 'Shattered Vaelor Crest-Plate',
+    secretRoomCount: 3,
+  },
+  {
+    id: 'salt-causeway',
+    index: 7,
+    act: 2,
+    chapterLabel: 'Act II · Ruin VIII',
+    name: 'Submerged Salt-Tribe Causeway',
+    region: 'Northern Drowned Marches',
+    recommendedLevel: 15,
+    length: 6300,
+    theme: 'abbey',
+    description:
+      'Freezing river piers and sunken watch-arches stretching into the Salt-Tribe fens. Iron Choir hunters clash with drowned spirits over an ancient Tidebell shrine.',
+    storyExcerpt:
+      'Sareth draws an arrow into the mist. “Cassian Vane’s Iron Choir is pushing north with Ash-Compasses. If they wake a true Bell in these fens, the whole march floods.”',
+    bossName: 'Fen-Reaver Skald',
+    bossTitle: 'Drowned Causeway Guardian',
+    bossKind: 'bossWarden',
+    enemyPool: ['husk', 'wraith', 'fenLeech', 'bellCultist', 'shieldbearer'],
+    materialRewards: ['saltLinen', 'ancientBronze'],
+    relicId: 'salt_tribe_compass',
+    relicName: 'Salt-Silver Tide Astrolabe',
+    secretRoomCount: 3,
+  },
+
+  // ==================== ACT III — FIVE TO HOLD TWO ====================
+  {
+    id: 'scar-outer-rim',
+    index: 8,
+    act: 3,
+    chapterLabel: 'Act III · Ruin IX',
+    name: 'Outer Rim of The Scar',
+    region: 'Vitrified Ashen Crater',
+    recommendedLevel: 18,
+    length: 6450,
+    theme: 'kiln',
+    description:
+      'Glassed basalt arches overlooking the crater carved by the ancient Bell war. Siege automatons, fire-binders, and Choir zealots defend Cassian Vane’s outer foundry line.',
+    storyExcerpt:
+      'Heat shimmers off vitrified stone. “This entire valley melted the night Light and Darkness broke loose. Whatever Vane is building down in The Scar, it’s answering the bells.”',
+    bossName: 'Foundry-Colossus Orin',
+    bossTitle: 'Scar-Rim Siege Engine',
+    bossKind: 'bossBrute',
+    enemyPool: ['automaton', 'collegiumAcolyte', 'bellCultist', 'shieldbearer', 'deserter'],
+    materialRewards: ['relicScrap', 'ancientBronze'],
+    relicId: 'vitrified_shard',
+    relicName: 'Vitrified Crater Resonator',
+    secretRoomCount: 3,
+  },
+  {
+    id: 'bellmarch-archives',
+    index: 9,
+    act: 3,
+    chapterLabel: 'Act III · Ruin X',
+    name: 'Bellmarch Deep Archive Shafts',
+    region: 'Beneath the Silvervein Tower',
+    recommendedLevel: 20,
+    length: 6550,
+    theme: 'granary',
+    description:
+      'Acoustic pre-Collapse chambers buried beneath Bellmarch’s crossing, where rooms fold subtly around the Deepbell’s seal and the Brasswrights’ confession still survives.',
+    storyExcerpt:
+      'Alina presses her palm against a bronze column humming in five-note cadence. “Five to hold two... the Brasswrights didn’t scatter the Bells by accident — they built a cage.”',
+    bossName: 'Archive Sentinel Vex-Echo',
+    bossTitle: 'Warden of Folded Halls',
+    bossKind: 'bossInquisitor',
+    enemyPool: ['wraith', 'automaton', 'bellCultist', 'collegiumAcolyte', 'shieldbearer'],
+    materialRewards: ['relicScrap', 'ancientBronze'],
+    relicId: 'brasswright_blueprint',
+    relicName: 'Five-Point Harmonic Diagram',
+    secretRoomCount: 3,
+  },
+  {
+    id: 'iron-choir-bastion',
+    index: 10,
+    act: 3,
+    chapterLabel: 'Act III · Ruin XI',
+    name: 'Iron Choir Staging Bastion',
+    region: 'Redgap High Fortress',
+    recommendedLevel: 22,
+    length: 6650,
+    theme: 'watchtower',
+    description:
+      'The Pallid Rider’s forward war-belfry overlooking the road to Alderbrook. Elite Choir inquisitors, shield walls, and siege arbalests guard the pass before nightfall.',
+    storyExcerpt:
+      'Every compass needle on the bastion table trembles toward Alderbrook Ridge. “Break their staging line now, or Vane’s riders beat us to the hillside ruin.”',
+    bossName: 'Prelate-Marshal Cael',
+    bossTitle: 'Vanguard of the Iron Choir',
+    bossKind: 'bossInquisitor',
+    enemyPool: ['shieldbearer', 'bellCultist', 'crossbowman', 'deserter', 'wraith'],
+    materialRewards: ['silverveinIron', 'ancientBronze'],
+    relicId: 'choir_war_seal',
+    relicName: 'Pallid Rider’s Dispatch Seal',
+    secretRoomCount: 3,
   },
   {
     id: 'alderbrook-ridge',
-    index: 5,
-    chapterLabel: 'Ruin VI · Finale',
+    index: 11,
+    act: 3,
+    chapterLabel: 'Act III · Ruin XII (Finale)',
     name: 'Approach to Alderbrook Ridge',
     region: 'Outside the Hillside Cave',
-    recommendedLevel: 6,
-    length: 3000,
+    recommendedLevel: 25,
+    length: 6800,
     theme: 'caveApproach',
     description:
-      'Night rain sweeps the pine ridge above Alderbrook. Bram, Kess, and Dorn went ahead to survey the hillside ruin. Make it past the Iron Choir scouts and reach their meeting place at the cave.',
+      'Cold night rain sweeps the pine ridge above Alderbrook. Bram, Kess, and Dorn went ahead to survey the hillside ruin. Fight through the Choir’s final blockade, uncover the last secrets, and reach the cave mouth.',
     storyExcerpt:
-      'Rain drums on Alina’s hood as the dark cave mouth looms ahead. Every counterfeit chime in her pack hums faintly—answering something real inside the stone.',
+      'Rain drums on Alina’s hood as the dark hillside arch looms ahead. Every bronze chime in her pack hums in sympathetic dread — answering the Stillbell waiting inside the stone niche.',
     bossName: 'Hollow Ridge-Stalker',
     bossTitle: 'Prologue’s Threshold Terror',
     bossKind: 'bossStalker',
-    enemyPool: ['deserter', 'wraith', 'bellCultist', 'crossbowman', 'ghoul'],
+    enemyPool: ['deserter', 'wraith', 'bellCultist', 'crossbowman', 'ghoul', 'shieldbearer'],
     materialRewards: ['relicScrap', 'ancientBronze'],
     relicId: 'survey_sketch',
     relicName: 'Charcoal Cave Survey Sketch',
+    secretRoomCount: 3,
     isFinalApproach: true,
   },
 ];
+
+// Dedicated Interactive Combat Training Arena (accessible from Title Screen & Salvage Camp)
+export const TRAINING_STAGE: StageConfig = {
+  id: 'training-grounds',
+  index: -1,
+  chapterLabel: 'Training Grounds',
+  name: 'Bellmarch Sparring Yard',
+  region: 'Combat & Combo Tutorial',
+  recommendedLevel: 1,
+  length: 2200,
+  theme: 'camp',
+  description:
+    'Interactive sparring yard teaching 2.5D movement, Light & Heavy Branch combos, Dash-Attacks, Air Juggles & Plunges, Skills, AOEs, Artificial Bells, and Bell-Step Dodges on both Controller and Keyboard.',
+  storyExcerpt:
+    'Master Bram’s yard outside camp: practice every combo chain freely with resilient sparring automata, rapid MP/Ult recharge, and practice Stillchime bells.',
+  bossName: 'Sparring Automaton',
+  bossTitle: 'Resilient Training Partner',
+  enemyPool: ['brigand', 'shieldbearer'],
+  materialRewards: [],
+  relicId: '',
+  relicName: '',
+  isTraining: true,
+};
 
 // Repeatable Eiyuden-style High-Intensity Frontier Combat Contracts (unlocked as you progress!)
 export const CONTRACT_STAGES: StageConfig[] = [

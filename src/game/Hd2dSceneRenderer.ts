@@ -8,6 +8,11 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { RARITY_COLORS } from './data';
 import { drawGearArt } from './gearArt';
 import {
+  createAtmosphericSkyMaterial,
+  createBellResonanceMaterial,
+  createFluidSurfaceMaterial,
+} from './Hd2dShaders';
+import {
   createBuildingTextureSet,
   createFogRibbonTexture,
   createThemeTextureSet,
@@ -19,6 +24,44 @@ import {
 } from './Hd2dTextures';
 import { SnowField } from './SnowField';
 import { AmbientWildlife } from './AmbientWildlife';
+import {
+  AlinaVoxelRig,
+  buildVoxelMesh,
+  createVoxelBucketMaterials,
+  getTollhouseArchitectureKit,
+  getTollhouseStoryProps,
+  getTollhouseVoxelLibrary,
+  VoxelDestructionSystem,
+  VoxelRenderer,
+  type VoxelBucketMaterials,
+  type VoxelPlacement,
+} from './rendering/voxel';
+import {
+  getStageBendControls,
+  StagePathCurve,
+  type PathSample,
+} from './rendering/StagePathCurve';
+import {
+  getAlinaHighDetailTexture,
+} from './rendering/AlinaHighDetailSprite';
+import { FoundryAlina } from './rendering/character/FoundryAlina';
+import { FoundryEnemy } from './rendering/character/FoundryEnemy';
+import { sound } from './sound';
+import {
+  foundryAssetRegistry,
+  type FoundryAssetInstance,
+} from './rendering/foundry/FoundryAssetRegistry';
+import { AlinaHybridRig } from './rendering/character/AlinaHybridCharacter';
+import { CharacterGroundingDebug } from './rendering/character/CharacterGroundingDebug';
+import type {
+  CharacterEquipmentVisual,
+  CharacterRenderMode,
+} from './rendering/character/ModularCharacter';
+import type { EnvironmentalState } from './rendering/EnvironmentalState';
+import {
+  persistVolumetricEnabled,
+  resolveInitialVolumetricEnabled,
+} from './rendering/RenderQuality';
 import {
   drawHd2dAimReticle,
   drawPixelFloatingNumber,
@@ -97,6 +140,8 @@ export interface Hd2dRenderState {
   aimOverlay: Hd2dAimOverlay | null;
   bellShockwave: Hd2dBellShockwave | null;
   campNpcs?: CampNpcEntity[];
+  envState?: EnvironmentalState;
+  heroEquipment?: CharacterEquipmentVisual;
   indoorBlend?: number;
   indoorFocusX?: number;
   indoorShopIndex?: number;
@@ -173,19 +218,33 @@ const TiltShiftColorGradeShader = {
         col = sum;
       }
 
-      // Atmospheric Secret-of-Mana color grading: rich shadows, vibrant sunlit highlights
+      // Subtle miniature-lens peripheral chromatic fringing (strictly outside center focal band)
+      vec2 fromCenter = vUv - 0.5;
+      float edgeAmt = smoothstep(0.32, 0.74, length(fromCenter));
+      if (edgeAmt > 0.01) {
+        vec2 caOff = fromCenter * (0.0018 * edgeAmt);
+        float rCh = texture2D(tDiffuse, vUv + caOff).r;
+        float bCh = texture2D(tDiffuse, vUv - caOff).b;
+        col.r = mix(col.r, rCh, 0.55);
+        col.b = mix(col.b, bCh, 0.55);
+      }
+
+      // Atmospheric Secret-of-Mana / Octopath color grading: deep shadows, warm golden highlights
       float luma = dot(col.rgb, vec3(0.299, 0.587, 0.114));
-      vec3 graded = mix(col.rgb * uTintShadow, col.rgb * uTintWarm, smoothstep(0.18, 0.78, luma));
+      vec3 graded = mix(col.rgb * uTintShadow, col.rgb * uTintWarm, smoothstep(0.16, 0.76, luma));
+      // Subtle warm highlight halation sheen on torches, sunbeams & bell flashes
+      float hiMask = smoothstep(0.68, 1.0, luma);
+      graded += uTintWarm * hiMask * 0.045;
       // Gentle vibrance boost
       float maxC = max(graded.r, max(graded.g, graded.b));
       float minC = min(graded.r, min(graded.g, graded.b));
       float sat = maxC - minC;
-      graded = mix(vec3(luma), graded, 1.14 - sat * 0.12);
-      // Gentle S-curve contrast
-      graded = mix(graded, graded * graded * (3.0 - 2.0 * graded), 0.18);
+      graded = mix(vec3(luma), graded, 1.16 - sat * 0.12);
+      // Filmic S-curve contrast
+      graded = mix(graded, graded * graded * (3.0 - 2.0 * graded), 0.21);
 
       // Subtle diorama edge vignette
-      vec2 centered = (vUv - 0.5) * vec2(1.12, 1.0);
+      vec2 centered = fromCenter * vec2(1.12, 1.0);
       float vig = 1.0 - smoothstep(0.38, 0.86, length(centered)) * uVignette;
       gl_FragColor = vec4(clamp(graded * vig, 0.0, 1.0), 1.0);
     }
@@ -498,20 +557,52 @@ export class Hd2dSceneRenderer {
   private pmremGenerator: THREE.PMREMGenerator;
   private envRenderTarget: THREE.WebGLRenderTarget;
 
+  private hemiLight!: THREE.HemisphereLight;
   private sunLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
+  private studioHemiLight!: THREE.HemisphereLight;
+  private studioKeyLight!: THREE.DirectionalLight;
+  private studioFillLight!: THREE.DirectionalLight;
+  private inspectGroundDisc: THREE.Mesh | null = null;
+  private baseHemiIntensity = 0.7;
+  private baseSunIntensity = 2.0;
+  private baseRimIntensity = 0.5;
   private torchLights: THREE.PointLight[] = [];
+  private cobbleMat: THREE.MeshStandardMaterial | null = null;
+  private skyShaderMat: THREE.ShaderMaterial | null = null;
+  private puddleShaderMat: THREE.ShaderMaterial | null = null;
+  private puddleMeshes: THREE.Mesh[] = [];
+  private lightShafts: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; baseX: number; phase: number }[] = [];
+  private cloudRibbon: { tex: THREE.CanvasTexture; mesh: THREE.Mesh } | null = null;
+  private starPoints: THREE.Points | null = null;
+  private fireflyPoints: THREE.Points | null = null;
+  private fireflyPositions: Float32Array | null = null;
+  private fireflySeeds: { x: number; y: number; z: number; phase: number; speed: number }[] = [];
   private torchAnchors: TorchAnchor[] = [];
   private torchHaloMeshes: THREE.Mesh[] = [];
   private runeMeshes: THREE.Mesh[] = [];
   private bannerMeshes: THREE.Mesh[] = [];
   private fluidMesh: THREE.Mesh | null = null;
-  private fluidMat: THREE.MeshStandardMaterial | null = null;
+  private fluidShaderMat: THREE.ShaderMaterial | null = null;
   private textures: ThemeTextureSet;
   private buildingTextures: BuildingTextureSet | null = null;
   private campBuildingCutaways: {
     mats: { mat: THREE.MeshStandardMaterial; baseOpacity: number }[];
     snowMeshes: THREE.Mesh[];
   }[] = [];
+  // Vertical Slice: Foreground building-arch / cave rock facades that cross-fade (X-Ray) when Alina steps behind them!
+  private xrayOccluders: {
+    sMin: number;
+    sMax: number;
+    yMin: number;
+    yMax: number;
+    zThreshold: number;
+    mat: THREE.MeshStandardMaterial;
+    baseOpacity: number;
+    currentOpacity: number;
+  }[] = [];
+  private heroXRayMesh: THREE.Mesh | null = null;
+  private heroXRayMat: THREE.MeshBasicMaterial | null = null;
   private softGlowTex: THREE.CanvasTexture;
   private skyTex: THREE.CanvasTexture;
   private rayTex: THREE.CanvasTexture;
@@ -544,6 +635,46 @@ export class Hd2dSceneRenderer {
   private grassInst: THREE.InstancedMesh | null = null;
   private grassSeeds: { x: number; y: number; z: number; scale: number; phase: number }[] = [];
   private grassDummy = new THREE.Object3D();
+
+  // Project Volumetric (Phase C & D): Curvilinear Stage Path, Reversible Benchmark, Localized Destruction & Telemetry
+  private readonly stagePath: StagePathCurve;
+  private skyBackdropGroup: THREE.Group | null = null;
+  private classicBenchmarkGroup: THREE.Group | null = null;
+  private volumetricBenchmarkRenderer: VoxelRenderer | null = null;
+  private voxelDestruction: VoxelDestructionSystem | null = null;
+  private foundryEnvGroup: THREE.Group | null = null;
+  private foundryEnvInstances: FoundryAssetInstance[] = [];
+  private alinaVoxelRig: AlinaVoxelRig | null = null;
+  private alinaHybridRig: AlinaHybridRig | null = null;
+  private groundingDebug: CharacterGroundingDebug | null = null;
+  // Volume IV-B (P1): Retain established default renderer until visual benchmark is reviewed!
+  private foundry?: FoundryAlina;
+  private alinaMode: CharacterRenderMode = 'foundry';
+  private inspectCameraMode = false;
+  private inspectCameraBlend = 0;
+  private inspectDistance = 6.2;
+  private inspectRotationDeg = 22;
+  private inspectAutoRotate = false;
+  private inspectLighting: 'gameplay' | 'neutral' = 'gameplay';
+  private slowCombat = false;
+  private inspectPreviewAnim: 'live' | 'idle' | 'run' | 'attack' | 'heavy1' | 'heavy2' | 'heavyFinisher' | 'dodge' = 'live';
+  private inspectPreviewClock = 0;
+  private lastEnvStats: { activeCells: number; scorchedCells: number } = { activeCells: 0, scorchedCells: 0 };
+  private lastScorchTime = -10;
+  private diegeticVoxelMats: VoxelBucketMaterials | null = null;
+  private propLastHp = new Map<number, number>();
+  private propShattered = new Set<number>();
+  private volumetricBenchmarkAvailable = false;
+  private volumetricBenchmarkEnabled = false;
+  private lastCameraS = 10.8;
+  private lastCameraYaw = 0;
+  private readonly tmpPathPos = new THREE.Vector3();
+  private readonly tmpPathPos2 = new THREE.Vector3();
+  private readonly tmpPathSample: PathSample = { x: 0, z: 0, tx: 1, tz: 0, rx: 0, rz: 1, yaw: 0 };
+  private perfFrameSamples: number[] = [];
+  private lastFramePerfMs = 0;
+  private lastRenderCalls = 0;
+  private lastRenderTriangles = 0;
 
   // Ambient 3D floating dust / leaves / snow / mist / embers + Slanted Rain Streaks & Splash Ripples
   private ambientPoints: THREE.Points;
@@ -578,7 +709,9 @@ export class Hd2dSceneRenderer {
   private heroPlumbMat: THREE.MeshBasicMaterial;
   private heroGroundLight: THREE.PointLight;
   private bellWaveMesh: THREE.Mesh;
-  private bellWaveMat: THREE.MeshBasicMaterial;
+  private bellWaveMat: THREE.ShaderMaterial;
+  private bellHaloRingMesh: THREE.Mesh;
+  private bellHaloRingMat: THREE.MeshBasicMaterial;
   private bellFlashLight: THREE.PointLight;
 
   // Dynamic pools (zero per-frame geometry allocation)
@@ -590,6 +723,7 @@ export class Hd2dSceneRenderer {
       shadow: THREE.Mesh;
       ring: THREE.Mesh;
       ringMat: THREE.MeshBasicMaterial;
+      foundryRig?: FoundryEnemy;
     }
   >();
   private npcMeshes = new Map<
@@ -709,8 +843,12 @@ export class Hd2dSceneRenderer {
     this.scene.environment = this.envRenderTarget.texture;
     this.scene.environmentIntensity = 0.2;
 
-    // 4. Tilted Isometric-Style Diorama Camera (16:9 widescreen, exact 1120px sim span at z = 0)
-    this.camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.5, 160);
+    // 4. Curvilinear Stage Spine + Tilted Isometric-Style Diorama Camera (16:9 widescreen, exact 1120px sim span at z = 0)
+    this.stagePath = new StagePathCurve(
+      this.worldLen3d,
+      getStageBendControls(stage.theme, this.atm.isIndoor)
+    );
+    this.camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.5, 180);
     this.camera.position.set(10.8, 5.4, 19.5);
     this.camera.lookAt(10.8, 1.85, 0);
 
@@ -742,30 +880,69 @@ export class Hd2dSceneRenderer {
     this.ultPillarGeo = new THREE.CylinderGeometry(0.85, 1.15, 11.5, 16, 1, true);
     this.ultSwordGeo = new THREE.BoxGeometry(0.75, 8.5, 0.18);
 
-    // 7. Balanced Linear HDR Lighting & Dynamic Shadow Frustum (keeps diffuse surfaces below bloom threshold!)
+    // 7. Balanced Linear HDR 3-Plane Sculptural Lighting & Tight Contact Shadow Frustum
     const hemi = new THREE.HemisphereLight(
       this.atm.hemiSky,
       this.atm.hemiGround,
-      this.atm.hemiIntensity * 0.72
+      this.atm.hemiIntensity * (stage.theme === 'tollhouse' ? 0.66 : 0.72)
     );
+    this.hemiLight = hemi;
+    this.baseHemiIntensity = hemi.intensity;
     this.scene.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight(this.atm.sunColor, this.atm.sunIntensity * 0.68);
+    const sunBoost = stage.theme === 'tollhouse' ? 0.84 : 0.68;
+    this.sunLight = new THREE.DirectionalLight(this.atm.sunColor, this.atm.sunIntensity * sunBoost);
+    this.baseSunIntensity = this.sunLight.intensity;
     this.sunLight.position.set(this.atm.sunDir[0], this.atm.sunDir[1], this.atm.sunDir[2]);
     if (!this.isSoftwareGl) {
       this.sunLight.castShadow = true;
       this.sunLight.shadow.mapSize.set(2048, 2048);
       this.sunLight.shadow.camera.near = 2;
-      this.sunLight.shadow.camera.far = 65;
-      this.sunLight.shadow.camera.left = -22;
-      this.sunLight.shadow.camera.right = 22;
-      this.sunLight.shadow.camera.top = 15;
-      this.sunLight.shadow.camera.bottom = -12;
-      this.sunLight.shadow.bias = -0.0005;
-      this.sunLight.shadow.normalBias = 0.025;
+      this.sunLight.shadow.camera.far = 72;
+      this.sunLight.shadow.camera.left = -24;
+      this.sunLight.shadow.camera.right = 24;
+      this.sunLight.shadow.camera.top = 16;
+      this.sunLight.shadow.camera.bottom = -13;
+      this.sunLight.shadow.bias = -0.00035;
+      this.sunLight.shadow.normalBias = 0.018;
     }
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+
+    // Architectural rim fill light opposite the sun — sculpts crisp 3-plane voxel stone & roof edge highlights
+    this.rimLight = new THREE.DirectionalLight(
+      this.atm.hemiSky,
+      this.atm.isIndoor ? 0.34 : stage.theme === 'tollhouse' ? 0.6 : 0.48
+    );
+    this.baseRimIntensity = this.rimLight.intensity;
+    this.rimLight.position.set(-this.atm.sunDir[0] * 0.75, 9.5, -14);
+    this.scene.add(this.rimLight);
+
+    // Volume IV-C (Section 4): Neutral 3-Point Technical Art Studio Lighting (inactive during normal gameplay!)
+    this.studioHemiLight = new THREE.HemisphereLight(0xf8fafc, 0x64748b, 0);
+    this.scene.add(this.studioHemiLight);
+    this.studioKeyLight = new THREE.DirectionalLight(0xffffff, 0);
+    this.studioKeyLight.position.set(6, 10, 9);
+    this.scene.add(this.studioKeyLight);
+    this.studioFillLight = new THREE.DirectionalLight(0xdbeafe, 0);
+    this.studioFillLight.position.set(-8, 6, -7);
+    this.scene.add(this.studioFillLight);
+
+    const discGeo = new THREE.CircleGeometry(1.55, 36);
+    discGeo.rotateX(-Math.PI / 2);
+    const discMat = new THREE.MeshStandardMaterial({
+      color: 0xb8bec7,
+      roughness: 0.86,
+      metalness: 0.04,
+      transparent: true,
+      opacity: 0.88,
+    });
+    this.disposableGeos.push(discGeo);
+    this.disposableMats.push(discMat);
+    this.inspectGroundDisc = new THREE.Mesh(discGeo, discMat);
+    this.inspectGroundDisc.receiveShadow = !this.isSoftwareGl;
+    this.inspectGroundDisc.visible = false;
+    this.scene.add(this.inspectGroundDisc);
 
     // Pool of 4 warm flickering torch PointLights (dynamically assigned to nearest torches)
     for (let i = 0; i < 4; i++) {
@@ -877,6 +1054,22 @@ export class Hd2dSceneRenderer {
     // Apply default stage weather (configures snow, rain streaks, fog density & particles)
     this.setWeather(this.weather);
 
+    // 9b. Volume IV-B Alina Character Benchmark Rigs (Approach C: Refined Voxel, Approach D: Handcrafted Hybrid)
+    // Default renderer remains Classic (Mode A) until user reviews A/B/C/D via F10 or HUD selector!
+    this.alinaVoxelRig = new AlinaVoxelRig(!this.isSoftwareGl);
+    this.alinaVoxelRig.root.visible = false;
+    this.scene.add(this.alinaVoxelRig.root);
+
+    this.alinaHybridRig = new AlinaHybridRig(!this.isSoftwareGl, 256, maxAniso);
+    this.alinaHybridRig.root.visible = false;
+    this.scene.add(this.alinaHybridRig.root);
+    this.foundry = new FoundryAlina(this.alinaHybridRig, !this.isSoftwareGl);
+    this.scene.add(this.foundry.root);
+
+    // Volume IV-B (P0): Optional F7 Character Grounding Debug Overlay
+    this.groundingDebug = new CharacterGroundingDebug();
+    this.scene.add(this.groundingDebug.root);
+
     // 10. Create Hero Crisp HD-2D 192x176 Hi-Bit Sprite Mesh (strictly bloom-safe PBR albedo!)
     const initialHeroTex = getHeroSpriteTexture('alina', 'idle0', '#fbbf24');
     this.heroMat = new THREE.MeshStandardMaterial({
@@ -896,6 +1089,23 @@ export class Hd2dSceneRenderer {
     this.heroMesh.castShadow = !this.isSoftwareGl;
     this.heroMesh.receiveShadow = false;
     this.scene.add(this.heroMesh);
+
+    // Vertical Slice: Depth-Fail Cave & Ruin X-Ray Hero Silhouette!
+    // Renders ONLY pixels where Alina is occluded behind cave rock or ruin building masonry (THREE.GreaterDepth)!
+    const xrayGeo = new THREE.CapsuleGeometry(0.32, 1.05, 6, 12);
+    this.disposableGeos.push(xrayGeo);
+    this.heroXRayMat = new THREE.MeshBasicMaterial({
+      color: 0x5eead4,
+      transparent: true,
+      opacity: 0.42,
+      depthTest: true,
+      depthFunc: THREE.GreaterDepth,
+      depthWrite: false,
+    });
+    this.disposableMats.push(this.heroXRayMat);
+    this.heroXRayMesh = new THREE.Mesh(xrayGeo, this.heroXRayMat);
+    this.heroXRayMesh.renderOrder = 950;
+    this.scene.add(this.heroXRayMesh);
 
     this.heroShadowMesh = new THREE.Mesh(this.shadowDiscGeo, this.shadowDiscMat);
     this.heroShadowMesh.rotation.x = -Math.PI / 2;
@@ -970,20 +1180,28 @@ export class Hd2dSceneRenderer {
     this.heroAuraMesh.scale.set(2.7, 2.7, 1);
     this.scene.add(this.heroAuraMesh);
 
-    // 3D Ground Harmonic Shockwave Disc for Shattering Artificial Bells
-    this.bellWaveMat = new THREE.MeshBasicMaterial({
-      map: this.textures.runeMap,
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
+    // 3D Ground Harmonic Shockwave Disc (Custom GLSL 5-Fold Brasswright Shader) + Rising Resonance Ring
+    this.bellWaveMat = createBellResonanceMaterial();
+    this.disposableMats.push(this.bellWaveMat);
     this.bellWaveMesh = new THREE.Mesh(this.unitPlaneGeo, this.bellWaveMat);
     this.bellWaveMesh.rotation.x = -Math.PI / 2;
     this.bellWaveMesh.visible = false;
     this.scene.add(this.bellWaveMesh);
+
+    const haloRingGeo = new THREE.TorusGeometry(1.0, 0.065, 10, 40);
+    this.disposableGeos.push(haloRingGeo);
+    this.bellHaloRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.disposableMats.push(this.bellHaloRingMat);
+    this.bellHaloRingMesh = new THREE.Mesh(haloRingGeo, this.bellHaloRingMat);
+    this.bellHaloRingMesh.rotation.x = Math.PI / 2;
+    this.bellHaloRingMesh.visible = false;
+    this.scene.add(this.bellHaloRingMesh);
 
     // 11. Post-Processing: UnrealBloomPass + Tilt-Shift Miniature DOF + OutputPass (GPU only)
     this.handleResize();
@@ -1093,6 +1311,21 @@ export class Hd2dSceneRenderer {
       this.rainSplashPool[i].mesh.visible = isRain;
     }
 
+    // Rain-slicked specular flagstones & shimmering courtyard puddle mirrors
+    const isWet = isRain || this.stage.theme === 'abbey' || this.stage.theme === 'caveApproach';
+    if (this.cobbleMat) {
+      this.cobbleMat.roughness = isWet ? 0.42 : 0.84;
+      this.cobbleMat.metalness = isWet ? 0.14 : 0.06;
+      this.cobbleMat.envMapIntensity = isWet ? 1.35 : 0.52;
+      this.cobbleMat.needsUpdate = true;
+    }
+    for (let i = 0; i < this.puddleMeshes.length; i++) {
+      this.puddleMeshes[i].visible = isWet;
+    }
+    if (this.puddleShaderMat) {
+      this.puddleShaderMat.uniforms.uRainRipples.value = isRain ? 1.0 : 0.0;
+    }
+
     if (this.ambientMat) {
       if (isSnow) {
         this.ambientMat.color.setHex(0xeef6ff);
@@ -1181,9 +1414,31 @@ export class Hd2dSceneRenderer {
     return simZ * WORLD_SCALE;
   }
 
+  /** Maps curvilinear path coordinates `(s, y, lat)` into 3D world space. */
+  private pathPos(s: number, y: number, lat: number, out = this.tmpPathPos): THREE.Vector3 {
+    return this.stagePath.mapPoint(s, y, lat, out);
+  }
+
+  /** Maps 2.5D simulation coordinates `(simX, simY, simZ)` onto the 3D stage path curve. */
+  private simToWorld(
+    simX: number,
+    simY: number,
+    simZ = 0,
+    out = this.tmpPathPos,
+    extraY = 0,
+    extraLat = 0
+  ): THREE.Vector3 {
+    return this.stagePath.mapPoint(
+      this.to3dX(simX),
+      this.to3dY(simY) + extraY,
+      this.to3dZ(simZ) + extraLat,
+      out
+    );
+  }
+
   /**
-   * Raycasts mouse pointer directly onto the active hero's Z-depth plane for pixel-accurate ranged aiming,
-   * and onto the y=0 3D courtyard floor for placing 2.5D AOE zones!
+   * Raycasts mouse pointer directly onto the active hero's Z-depth plane (curved or straight!)
+   * for pixel-accurate ranged aiming, and onto the y=0 3D courtyard floor for placing 2.5D AOE zones!
    */
   public screenToSim(
     clientX: number,
@@ -1195,13 +1450,29 @@ export class Hd2dSceneRenderer {
     this.tmpNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.tmpNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
-    this.gameplayPlane.constant = -this.to3dZ(planeSimZ);
+    const lat = this.to3dZ(planeSimZ);
+    if (this.stagePath.isStraight) {
+      this.gameplayPlane.set(new THREE.Vector3(0, 0, 1), -lat);
+    } else {
+      const f = this.stagePath.sample(this.lastCameraS, this.tmpPathSample);
+      this.tmpPathPos.set(f.x + f.rx * lat, 0, f.z + f.rz * lat);
+      this.tmpPathPos2.set(f.rx, 0, f.rz);
+      this.gameplayPlane.setFromNormalAndCoplanarPoint(this.tmpPathPos2, this.tmpPathPos);
+    }
+
     this.raycaster.setFromCamera(this.tmpNdc, this.camera);
     const hit = this.raycaster.ray.intersectPlane(this.gameplayPlane, this.tmpHit);
     if (!hit) return null;
 
+    if (this.stagePath.isStraight) {
+      return {
+        x: hit.x / WORLD_SCALE,
+        y: HD2D_GROUND_Y - hit.y / WORLD_SCALE,
+      };
+    }
+    const local = this.stagePath.worldToLocal(hit.x, hit.z, this.lastCameraS);
     return {
-      x: hit.x / WORLD_SCALE,
+      x: local.s / WORLD_SCALE,
       y: HD2D_GROUND_Y - hit.y / WORLD_SCALE,
     };
   }
@@ -1219,9 +1490,16 @@ export class Hd2dSceneRenderer {
     const hit = this.raycaster.ray.intersectPlane(this.courtyardFloorPlane, this.tmpHit);
     if (!hit) return null;
 
+    if (this.stagePath.isStraight) {
+      return {
+        x: hit.x / WORLD_SCALE,
+        z: hit.z / WORLD_SCALE,
+      };
+    }
+    const local = this.stagePath.worldToLocal(hit.x, hit.z, this.lastCameraS);
     return {
-      x: hit.x / WORLD_SCALE,
-      z: hit.z / WORLD_SCALE,
+      x: local.s / WORLD_SCALE,
+      z: local.lat / WORLD_SCALE,
     };
   }
 
@@ -1231,6 +1509,17 @@ export class Hd2dSceneRenderer {
       x: (this.tmpProj.x * 0.5 + 0.5) * this.viewW,
       y: (-this.tmpProj.y * 0.5 + 0.5) * this.viewH,
     };
+  }
+
+  private projectSimToOverlay(
+    simX: number,
+    simY: number,
+    simZ = 0,
+    extraY = 0,
+    extraLat = 0
+  ): { x: number; y: number } {
+    const wp = this.simToWorld(simX, simY, simZ, this.tmpPathPos, extraY, extraLat);
+    return this.projectToOverlay(wp.x, wp.y, wp.z);
   }
 
   // ==================== BUILD 3D TEXTURED LOW-POLY SECRET OF MANA WORLD ====================
@@ -1244,10 +1533,13 @@ export class Hd2dSceneRenderer {
     const cobbleMat = new THREE.MeshStandardMaterial({
       map: this.textures.cobbleMap,
       bumpMap: this.textures.cobbleBump,
-      bumpScale: 0.14,
-      roughness: 0.82,
-      metalness: 0.05,
+      bumpScale: 0.16,
+      roughnessMap: this.textures.cobbleRoughness,
+      roughness: 0.84,
+      metalness: 0.06,
+      envMapIntensity: 0.55,
     });
+    this.cobbleMat = cobbleMat;
     const masonryMat = new THREE.MeshStandardMaterial({
       map: this.textures.masonryMap,
       bumpMap: this.textures.masonryBump,
@@ -1282,22 +1574,35 @@ export class Hd2dSceneRenderer {
 
     this.disposableMats.push(cobbleMat, masonryMat, trimStoneMat, groundMat, cliffMat, ironMat, flameMat);
 
-    // 1. Sky Backdrop Ribbon far behind the mountains
-    const skyGeo = new THREE.PlaneGeometry(totalW + 90, 48);
-    const skyMat = new THREE.MeshBasicMaterial({
-      map: this.skyTex,
-      fog: false,
-      depthWrite: false,
+    // 1. Custom GLSL Atmospheric Sky Shader (follows curved stage camera yaw cleanly!)
+    this.skyBackdropGroup = new THREE.Group();
+    this.skyBackdropGroup.name = 'SkyBackdropGroup';
+    this.scene.add(this.skyBackdropGroup);
+
+    const skySpanW = this.stagePath.isStraight ? totalW + 90 : 190;
+    const skyGeo = new THREE.PlaneGeometry(skySpanW, 52);
+    const isNightSky = theme === 'watchtower' || theme === 'abbey' || theme === 'caveApproach';
+    const skyMat = createAtmosphericSkyMaterial({
+      topColor: this.atm.skyTop,
+      midColor: this.atm.skyMid,
+      horColor: this.atm.skyHor,
+      sunColor: this.atm.sunColor,
+      starStrength: isNightSky ? 0.92 : theme === 'kiln' ? 0.25 : 0.0,
+      cloudOpacity: theme === 'caveApproach' ? 0.42 : 0.34,
+      isIndoor: this.atm.isIndoor,
     });
+    this.skyShaderMat = skyMat;
     this.disposableGeos.push(skyGeo);
     this.disposableMats.push(skyMat);
     const skyMesh = new THREE.Mesh(skyGeo, skyMat);
-    skyMesh.position.set(centerX, 15, -48);
-    this.scene.add(skyMesh);
+    skyMesh.position.set(this.stagePath.isStraight ? centerX : 0, 15, -56);
+    this.skyBackdropGroup.add(skyMesh);
 
-    // Glowing Moon or Dusk Sun Disc in the Sky (triggers subtle bloom!)
+    // Glowing Moon or Dusk Sun Disc + Multi-Layer Atmospheric Corona Halo, Drifting Sky Clouds & Stars
     if (!this.atm.isIndoor) {
-      const orbGeo = new THREE.CircleGeometry(3.2, 24);
+      const orbX = this.stagePath.isStraight ? centerX + 12 : 14;
+      const orbY = 16.5;
+      const orbGeo = new THREE.CircleGeometry(3.2, 28);
       const orbMat = new THREE.MeshBasicMaterial({
         color: this.atm.sunColor,
         fog: false,
@@ -1305,48 +1610,211 @@ export class Hd2dSceneRenderer {
       this.disposableGeos.push(orbGeo);
       this.disposableMats.push(orbMat);
       const sunDisc = new THREE.Mesh(orbGeo, orbMat);
-      sunDisc.position.set(centerX + 12, 16.5, -44);
-      this.scene.add(sunDisc);
+      sunDisc.position.set(orbX, orbY, -52);
+      this.skyBackdropGroup.add(sunDisc);
+
+      // Soft glowing solar/lunar corona halo
+      const haloGeo = new THREE.PlaneGeometry(19, 19);
+      const haloMat = new THREE.MeshBasicMaterial({
+        map: this.softGlowTex,
+        color: this.atm.sunColor,
+        transparent: true,
+        opacity: 0.36,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        depthWrite: false,
+      });
+      this.disposableGeos.push(haloGeo);
+      this.disposableMats.push(haloMat);
+      const sunHalo = new THREE.Mesh(haloGeo, haloMat);
+      sunHalo.position.set(orbX, orbY, -52.6);
+      this.skyBackdropGroup.add(sunHalo);
+
+      // Slow high-altitude drifting cloud veil behind the alpine ridge
+      const cloudTex = this.fogBaseTex.clone();
+      cloudTex.needsUpdate = true;
+      cloudTex.wrapS = THREE.RepeatWrapping;
+      cloudTex.wrapT = THREE.ClampToEdgeWrapping;
+      cloudTex.repeat.set(Math.max(2, len / 26), 1);
+      const cloudGeo = new THREE.PlaneGeometry(skySpanW, 12);
+      const cloudMat = new THREE.MeshBasicMaterial({
+        map: cloudTex,
+        color: this.atm.sunColor,
+        transparent: true,
+        opacity: theme === 'caveApproach' ? 0.16 : 0.24,
+        fog: false,
+        depthWrite: false,
+      });
+      this.disposableGeos.push(cloudGeo);
+      this.disposableMats.push(cloudMat);
+      const cloudMesh = new THREE.Mesh(cloudGeo, cloudMat);
+      cloudMesh.position.set(this.stagePath.isStraight ? centerX : 0, 15.5, -50);
+      this.skyBackdropGroup.add(cloudMesh);
+      this.cloudRibbon = { tex: cloudTex, mesh: cloudMesh };
+
+      // Twinkling high-altitude starfield for twilight / stormy night biomes
+      if (theme === 'watchtower' || theme === 'abbey' || theme === 'caveApproach') {
+        const starCount = 130;
+        const starPos = new Float32Array(starCount * 3);
+        const starBaseX = this.stagePath.isStraight ? centerX : 0;
+        for (let i = 0; i < starCount; i++) {
+          starPos[i * 3] = starBaseX + (Math.random() - 0.5) * skySpanW;
+          starPos[i * 3 + 1] = 11.5 + Math.random() * 16;
+          starPos[i * 3 + 2] = -54;
+        }
+        const starGeo = new THREE.BufferGeometry();
+        starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+        const starMat = new THREE.PointsMaterial({
+          color: 0xe2ecff,
+          map: this.softGlowTex,
+          size: 0.42,
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          fog: false,
+          depthWrite: false,
+        });
+        this.disposableGeos.push(starGeo);
+        this.disposableMats.push(starMat);
+        this.starPoints = new THREE.Points(starGeo, starMat);
+        this.skyBackdropGroup.add(this.starPoints);
+      }
     }
 
-    // 2. Extended Lush Surrounding Ground Plane (natural valley/forest floor, never a floating void!)
-    const meadowGeo = new THREE.PlaneGeometry(totalW + 60, 86);
+    // 2. Extended Lush Surrounding Ground Plane (spans entire curved valley seamlessly!)
+    const midFrame = this.stagePath.sample(centerX);
+    const meadowGeo = new THREE.PlaneGeometry(totalW + 140, this.stagePath.isStraight ? 86 : 180);
     this.disposableGeos.push(meadowGeo);
     const meadow = new THREE.Mesh(meadowGeo, groundMat);
     meadow.rotation.x = -Math.PI / 2;
-    meadow.position.set(centerX, -0.32, -16);
+    meadow.position.set(midFrame.x, -0.32, midFrame.z - 16);
     meadow.receiveShadow = !this.isSoftwareGl;
     this.scene.add(meadow);
 
-    // 3. Textured 3D 3-Lane Architectural Courtyard Walkway (Rear Colonnade · Brass-Trimmed Center Causeway · Front Parapet)
+    // 3. Textured 3D 3-Lane Architectural Courtyard Walkway (straight BoxGeometry or curved ribbon!)
     const walkW = len + 12;
-    const walkGeo = new THREE.BoxGeometry(walkW, 0.64, 7.6);
+    let walkGeo: THREE.BufferGeometry;
+    if (this.stagePath.isStraight) {
+      walkGeo = new THREE.BoxGeometry(walkW, 0.64, 7.6);
+      this.textures.cobbleMap.repeat.set(Math.round(walkW / 3.2), 1.0);
+      this.textures.cobbleBump.repeat.set(Math.round(walkW / 3.2), 1.0);
+      this.textures.cobbleRoughness.repeat.set(Math.round(walkW / 3.2), 1.0);
+    } else {
+      walkGeo = this.stagePath.buildCurvedStripGeometry({
+        sStart: -6,
+        sEnd: len + 6,
+        latMin: -3.8,
+        latMax: 3.8,
+        yTop: 0,
+        yBottom: -0.64,
+        segmentLen: 1.35,
+        uvRepeatS: 1 / 3.2,
+        uvRepeatLat: 1.0,
+      });
+      this.textures.cobbleMap.repeat.set(1, 1);
+      this.textures.cobbleBump.repeat.set(1, 1);
+      this.textures.cobbleRoughness.repeat.set(1, 1);
+    }
     this.disposableGeos.push(walkGeo);
-    this.textures.cobbleMap.repeat.set(Math.round(walkW / 3.2), 1.0);
-    this.textures.cobbleBump.repeat.set(Math.round(walkW / 3.2), 1.0);
     const walkway = new THREE.Mesh(walkGeo, cobbleMat);
-    walkway.position.set(centerX, -0.32, 0);
+    if (this.stagePath.isStraight) {
+      walkway.position.set(centerX, -0.32, 0);
+    }
     walkway.receiveShadow = !this.isSoftwareGl;
     this.scene.add(walkway);
 
-    // Carved stone curb lips along front & back edges of the courtyard
-    const curbGeo = new THREE.BoxGeometry(walkW, 0.24, 0.42);
-    this.disposableGeos.push(curbGeo);
-    if (theme !== 'camp') {
-      const backCurb = new THREE.Mesh(curbGeo, trimStoneMat);
-      backCurb.position.set(centerX, 0.04, -3.75);
-      backCurb.receiveShadow = !this.isSoftwareGl;
-      backCurb.castShadow = !this.isSoftwareGl;
-      this.scene.add(backCurb);
+    // Glistening Courtyard Rain Puddle Mirrors (Custom GLSL Animated Ripples & Sky Reflection Shimmer)
+    const puddleGeo = new THREE.PlaneGeometry(2.2, 2.2);
+    const puddleMat = createFluidSurfaceMaterial({
+      deepColor: theme === 'abbey' ? 0x16323d : 0x1a2535,
+      shallowColor: theme === 'abbey' ? 0x2f5f6e : 0x3b4f69,
+      glowColor: this.atm.sunColor,
+      isMagma: false,
+      opacity: 0.62,
+      rainRipples: this.weather === 'rain',
+    });
+    this.puddleShaderMat = puddleMat;
+    this.disposableGeos.push(puddleGeo);
+    this.disposableMats.push(puddleMat);
+    const isWetInit = this.weather === 'rain' || theme === 'abbey' || theme === 'caveApproach';
+    for (let px = 3.2; px < len - 2; px += 7.4) {
+      const pMesh = new THREE.Mesh(puddleGeo, puddleMat);
+      pMesh.rotation.x = -Math.PI / 2;
+      const sx = 1.15 + ((px * 1.7) % 1.1);
+      const sz = 0.58 + ((px * 0.9) % 0.55);
+      const pz = Math.sin(px * 0.73) * 1.9;
+      pMesh.scale.set(sx, sz, 1);
+      const pf = this.stagePath.sample(px);
+      pMesh.position.set(pf.x + pf.rx * pz, 0.014, pf.z + pf.rz * pz);
+      pMesh.rotation.z = pf.yaw;
+      pMesh.visible = isWetInit;
+      this.scene.add(pMesh);
+      this.puddleMeshes.push(pMesh);
     }
 
-    const frontCurb = new THREE.Mesh(curbGeo, trimStoneMat);
-    frontCurb.position.set(centerX, -0.02, 3.75);
-    frontCurb.receiveShadow = !this.isSoftwareGl;
-    this.scene.add(frontCurb);
+    // Carved stone curb lips along front & back edges of the courtyard
+    if (this.stagePath.isStraight) {
+      const curbGeo = new THREE.BoxGeometry(walkW, 0.24, 0.42);
+      this.disposableGeos.push(curbGeo);
+      if (theme !== 'camp') {
+        const backCurb = new THREE.Mesh(curbGeo, trimStoneMat);
+        backCurb.position.set(centerX, 0.04, -3.75);
+        backCurb.receiveShadow = !this.isSoftwareGl;
+        backCurb.castShadow = !this.isSoftwareGl;
+        this.scene.add(backCurb);
+      }
+
+      const frontCurb = new THREE.Mesh(curbGeo, trimStoneMat);
+      frontCurb.position.set(centerX, -0.02, 3.75);
+      frontCurb.receiveShadow = !this.isSoftwareGl;
+      this.scene.add(frontCurb);
+    } else {
+      if (theme !== 'camp') {
+        const backCurbGeo = this.stagePath.buildCurvedStripGeometry({
+          sStart: -6,
+          sEnd: len + 6,
+          latMin: -3.96,
+          latMax: -3.54,
+          yTop: 0.16,
+          yBottom: -0.08,
+          segmentLen: 1.35,
+          uvRepeatS: 1 / 2.4,
+        });
+        this.disposableGeos.push(backCurbGeo);
+        const backCurb = new THREE.Mesh(backCurbGeo, trimStoneMat);
+        backCurb.receiveShadow = !this.isSoftwareGl;
+        backCurb.castShadow = !this.isSoftwareGl;
+        this.scene.add(backCurb);
+      }
+      const frontCurbGeo = this.stagePath.buildCurvedStripGeometry({
+        sStart: -6,
+        sEnd: len + 6,
+        latMin: 3.54,
+        latMax: 3.96,
+        yTop: 0.1,
+        yBottom: -0.14,
+        segmentLen: 1.35,
+        uvRepeatS: 1 / 2.4,
+      });
+      this.disposableGeos.push(frontCurbGeo);
+      const frontCurb = new THREE.Mesh(frontCurbGeo, trimStoneMat);
+      frontCurb.receiveShadow = !this.isSoftwareGl;
+      this.scene.add(frontCurb);
+    }
 
     // Interactive 2.5D Accumulating Snow Overlay across the entire playable courtyard
-    const snowGeo = new THREE.PlaneGeometry(len, 324 * WORLD_SCALE);
+    const snowGeo = this.stagePath.isStraight
+      ? new THREE.PlaneGeometry(len, 324 * WORLD_SCALE)
+      : this.stagePath.buildCurvedStripGeometry({
+          sStart: 0,
+          sEnd: len,
+          latMin: -162 * WORLD_SCALE,
+          latMax: 162 * WORLD_SCALE,
+          yTop: 0.017,
+          segmentLen: 1.5,
+          uvRepeatS: 1 / Math.max(1, len),
+          uvRepeatLat: 1,
+        });
     this.snowMat = new THREE.MeshBasicMaterial({
       map: this.snowField.getTexture(),
       color: 0xe2ecf7,
@@ -1356,8 +1824,10 @@ export class Hd2dSceneRenderer {
     this.disposableGeos.push(snowGeo);
     this.disposableMats.push(this.snowMat);
     this.snowMesh = new THREE.Mesh(snowGeo, this.snowMat);
-    this.snowMesh.rotation.x = -Math.PI / 2;
-    this.snowMesh.position.set(centerX, 0.017, 0);
+    if (this.stagePath.isStraight) {
+      this.snowMesh.rotation.x = -Math.PI / 2;
+      this.snowMesh.position.set(centerX, 0.017, 0);
+    }
     this.snowMesh.visible = this.weather === 'snow';
     this.scene.add(this.snowMesh);
 
@@ -1369,7 +1839,7 @@ export class Hd2dSceneRenderer {
     });
     this.disposableMats.push(snowCapMat);
 
-    // Low Foreground Carved Stone Parapet Bollards along z = +3.76 (below knee height so combat is 100% unobstructed, giving crisp foreground parallax & front-boundary depth cues!)
+    // Low Foreground Carved Stone Parapet Bollards along lat = +3.76
     const bollardGeo = new THREE.BoxGeometry(0.36, 0.36, 0.46);
     const bollardCapGeo = new THREE.BoxGeometry(0.44, 0.09, 0.54);
     this.disposableGeos.push(bollardGeo, bollardCapGeo);
@@ -1379,11 +1849,14 @@ export class Hd2dSceneRenderer {
     const bDummy = new THREE.Object3D();
     for (let i = 0; i < bollardCount; i++) {
       const bx = 2.5 + i * 4.6;
-      bDummy.position.set(bx, 0.2, 3.76);
+      const bf = this.stagePath.sample(bx);
+      const bp = this.pathPos(bx, 0.2, 3.76);
+      bDummy.position.set(bp.x, 0.2, bp.z);
+      bDummy.rotation.set(0, bf.yaw, 0);
       bDummy.scale.set(1, 1, 1);
       bDummy.updateMatrix();
       bollardInst.setMatrixAt(i, bDummy.matrix);
-      bDummy.position.set(bx, 0.41, 3.76);
+      bDummy.position.set(bp.x, 0.41, bp.z);
       bDummy.updateMatrix();
       bollardCapInst.setMatrixAt(i, bDummy.matrix);
     }
@@ -1392,21 +1865,35 @@ export class Hd2dSceneRenderer {
     this.scene.add(bollardInst, bollardCapInst);
 
     // Lower retaining masonry wall dropping from courtyard front edge into the mossy foreground
-    const retainGeo = new THREE.BoxGeometry(walkW, 2.2, 0.6);
+    const retainGeo = this.stagePath.isStraight
+      ? new THREE.BoxGeometry(walkW, 2.2, 0.6)
+      : this.stagePath.buildCurvedStripGeometry({
+          sStart: -6,
+          sEnd: len + 6,
+          latMin: 3.35,
+          latMax: 3.95,
+          yTop: -0.25,
+          yBottom: -2.45,
+          segmentLen: 1.5,
+          uvRepeatS: 1 / 3.2,
+        });
     this.disposableGeos.push(retainGeo);
     const retainWall = new THREE.Mesh(retainGeo, masonryMat);
-    retainWall.position.set(centerX, -1.35, 3.65);
+    if (this.stagePath.isStraight) {
+      retainWall.position.set(centerX, -1.35, 3.65);
+    }
     this.scene.add(retainWall);
 
-    // Stage-specific glowing emerald water / magma channels beside the courtyard
+    // Stage-specific Custom GLSL glowing emerald water / molten magma channels beside the courtyard
     if (theme === 'abbey' || theme === 'kiln') {
       const fluidGeo = new THREE.PlaneGeometry(walkW + 24, 18);
-      const fluidMat = new THREE.MeshStandardMaterial({
-        color: theme === 'kiln' ? 0xea580c : 0x0f766e,
-        emissive: new THREE.Color(theme === 'kiln' ? 0xf97316 : 0x14b8a6),
-        emissiveIntensity: theme === 'kiln' ? 1.45 : 0.45,
-        roughness: 0.2,
-        metalness: 0.35,
+      const fluidMat = createFluidSurfaceMaterial({
+        deepColor: theme === 'kiln' ? 0x5c1808 : 0x093b3c,
+        shallowColor: theme === 'kiln' ? 0xc2410c : 0x0f766e,
+        glowColor: theme === 'kiln' ? 0xfbbf24 : 0x5eead4,
+        isMagma: theme === 'kiln',
+        opacity: 1.0,
+        rainRipples: false,
       });
       this.disposableGeos.push(fluidGeo);
       this.disposableMats.push(fluidMat);
@@ -1415,7 +1902,7 @@ export class Hd2dSceneRenderer {
       fluid.position.set(centerX, -0.22, -11.5);
       this.scene.add(fluid);
       this.fluidMesh = fluid;
-      this.fluidMat = fluidMat;
+      this.fluidShaderMat = fluidMat;
     }
 
     // 4. Glowing Magical Courtyard Rune Circles inlaid into flagstones (bloom!)
@@ -1434,7 +1921,9 @@ export class Hd2dSceneRenderer {
     for (let rx = 7; rx < len - 5; rx += 13.5) {
       const rune = new THREE.Mesh(runeGeo, runeMat);
       rune.rotation.x = -Math.PI / 2;
-      rune.position.set(rx, 0.03, -0.6 + ((rx * 13) % 3) * 0.4);
+      const rLat = -0.6 + ((rx * 13) % 3) * 0.4;
+      const rp = this.pathPos(rx, 0.03, rLat);
+      rune.position.set(rp.x, 0.03, rp.z);
       this.scene.add(rune);
       this.runeMeshes.push(rune);
     }
@@ -1475,25 +1964,96 @@ export class Hd2dSceneRenderer {
       group.add(platSnow);
       this.snowCapMeshes.push(platSnow);
 
-      // Two stone corbel brackets supporting the ledge (+ full masonry piers under high Tier 2/3 sky-balconies!)
+      // Two stone corbel brackets supporting the ledge + Full Building-Integrated Background Ruin Gallery & Under-Arch!
       for (const side of [-1, 1]) {
         const corbel = new THREE.Mesh(corbelGeo, trimStoneMat);
         corbel.position.set(side * (pw * 0.36), -0.76, -0.15);
         corbel.castShadow = !this.isSoftwareGl;
         group.add(corbel);
 
-        if (topY > 3.2) {
-          const pierH = Math.max(0.5, topY - 0.38);
-          const pierGeo = new THREE.BoxGeometry(0.46, pierH, 0.52);
-          this.disposableGeos.push(pierGeo);
-          const pier = new THREE.Mesh(pierGeo, masonryMat);
-          pier.position.set(side * (pw * 0.4), -pierH * 0.5 - 0.32, -1.15);
-          pier.receiveShadow = !this.isSoftwareGl;
-          group.add(pier);
-        }
+        // Full masonry arcade piers reaching all the way to y = 0.000m (integrates EVERY balcony into the ruin building!)
+        const pierH = Math.max(0.5, topY - 0.2);
+        const pierGeo = new THREE.BoxGeometry(0.54, pierH, 0.72);
+        this.disposableGeos.push(pierGeo);
+        const pier = new THREE.Mesh(pierGeo, masonryMat);
+        pier.position.set(side * (pw * 0.43), -pierH * 0.5 - 0.2, -1.12);
+        pier.receiveShadow = !this.isSoftwareGl;
+        pier.castShadow = !this.isSoftwareGl;
+        group.add(pier);
       }
 
-      group.position.set(px, topY, -1.15);
+      // Vertical Slice: Integrate elevated platforms directly into multi-story background ruin buildings
+      // with recessed gallery walls, arched windows, warm lanterns & X-Ray cutaway front cave/arcade facades!
+      if (theme !== 'camp') {
+        const rearWallH = topY + 2.85;
+        const rearWallGeo = new THREE.BoxGeometry(pw + 0.55, rearWallH, 0.46);
+        this.disposableGeos.push(rearWallGeo);
+        const rearWall = new THREE.Mesh(rearWallGeo, masonryMat);
+        rearWall.position.set(0, 2.85 - rearWallH * 0.5, -1.68);
+        rearWall.receiveShadow = !this.isSoftwareGl;
+        group.add(rearWall);
+
+        // Recessed dark interior archway niche & upper parapet cornice framing the background jump-in gallery!
+        const nicheGeo = new THREE.BoxGeometry(Math.min(2.2, pw * 0.45), 1.85, 0.14);
+        const nicheMat = new THREE.MeshStandardMaterial({ color: 0x16141a, roughness: 0.96 });
+        const corniceGeo = new THREE.BoxGeometry(pw + 0.72, 0.24, 0.68);
+        this.disposableGeos.push(nicheGeo, corniceGeo);
+        this.disposableMats.push(nicheMat);
+
+        const niche = new THREE.Mesh(nicheGeo, nicheMat);
+        niche.position.set(0, 1.02, -1.42);
+        group.add(niche);
+
+        const cornice = new THREE.Mesh(corniceGeo, trimStoneMat);
+        cornice.position.set(0, 2.86, -1.56);
+        group.add(cornice);
+
+        // Warm glowing interior sconce lantern welcoming the player into the background gallery
+        const sconceGeo = new THREE.OctahedronGeometry(0.14, 0);
+        const sconceMat = new THREE.MeshBasicMaterial({ color: 0xfcd34d });
+        this.disposableGeos.push(sconceGeo);
+        this.disposableMats.push(sconceMat);
+        const sconce = new THREE.Mesh(sconceGeo, sconceMat);
+        sconce.position.set(pw * 0.26, 1.68, -1.36);
+        group.add(sconce);
+
+        // Foreground X-Ray Cutaway Arch Facade over the lower vaulted passage & front gallery lip:
+        // Solid stone masonry when walking in front; smoothly fades to X-Ray cutaway (opacity 0.16) when
+        // Alina steps into the recessed under-arch/cave passage or leaps into the background gallery!
+        const facadeMat = masonryMat.clone();
+        facadeMat.transparent = true;
+        facadeMat.opacity = 1.0;
+        this.disposableMats.push(facadeMat);
+
+        const archHeaderGeo = new THREE.BoxGeometry(pw + 0.22, 0.56, 0.42);
+        const frontColumnGeo = new THREE.BoxGeometry(0.46, Math.max(0.5, topY - 0.1), 0.48);
+        this.disposableGeos.push(archHeaderGeo, frontColumnGeo);
+        const archHeader = new THREE.Mesh(archHeaderGeo, facadeMat);
+        archHeader.position.set(0, -0.34, 1.28);
+        group.add(archHeader);
+
+        for (const side of [-1, 1]) {
+          const fCol = new THREE.Mesh(frontColumnGeo, facadeMat);
+          fCol.position.set(side * (pw * 0.44), -Math.max(0.5, topY - 0.1) * 0.5 - 0.1, 1.28);
+          group.add(fCol);
+        }
+
+        this.xrayOccluders.push({
+          sMin: px - pw * 0.58,
+          sMax: px + pw * 0.58,
+          yMin: -0.2,
+          yMax: topY + 2.4,
+          zThreshold: 12,
+          mat: facadeMat,
+          baseOpacity: 1.0,
+          currentOpacity: 1.0,
+        });
+      }
+
+      const platFrame = this.stagePath.sample(px);
+      const platPos = this.pathPos(px, topY, -1.15);
+      group.position.set(platPos.x, topY, platPos.z);
+      group.rotation.y = platFrame.yaw;
       this.scene.add(group);
 
       // Inlaid ground-floor threshold border directly beneath the balcony's Z-footprint (-2.65 .. +0.35)
@@ -1518,11 +2078,16 @@ export class Hd2dSceneRenderer {
       this.disposableMats.push(footprintFrameMat, frontEdgeMat);
 
       const fpMesh = new THREE.Mesh(footprintFrameGeo, footprintFrameMat);
+      fpMesh.rotation.order = 'YXZ';
+      fpMesh.rotation.y = platFrame.yaw;
       fpMesh.rotation.x = -Math.PI / 2;
-      fpMesh.position.set(px, 0.014, -1.15);
+      fpMesh.position.set(platPos.x, 0.014, platPos.z);
+      const fePos = this.pathPos(px, 0.018, 0.36);
       const feMesh = new THREE.Mesh(frontEdgeGeo, frontEdgeMat);
+      feMesh.rotation.order = 'YXZ';
+      feMesh.rotation.y = platFrame.yaw;
       feMesh.rotation.x = -Math.PI / 2;
-      feMesh.position.set(px, 0.018, 0.36);
+      feMesh.position.set(fePos.x, 0.018, fePos.z);
       this.scene.add(fpMesh, feMesh);
     }
 
@@ -1575,6 +2140,12 @@ export class Hd2dSceneRenderer {
         flameMat
       );
     } else {
+      if (theme === 'tollhouse') {
+        this.classicBenchmarkGroup = new THREE.Group();
+        this.classicBenchmarkGroup.name = 'MossboundClassicBenchmarkZone';
+        this.scene.add(this.classicBenchmarkGroup);
+      }
+
       const archSpacing = 9.2;
       let archIdx = 0;
       for (let ax = 3.5; ax < len - 3; ax += archSpacing) {
@@ -1644,38 +2215,54 @@ export class Hd2dSceneRenderer {
         }
 
         // Grounded stone & iron flickering torch brazier beside the archway
-        const torchX = ax + 3.2;
-        const torchZ = -3.1;
+        const torchS = ax + 3.2;
+        const torchLat = -3.1;
+        const tp = this.pathPos(torchS, 0, torchLat);
+        const tf = this.stagePath.sample(torchS);
         const post = new THREE.Mesh(brazierPostGeo, ironMat);
-        post.position.set(torchX, 0.92, torchZ);
+        post.position.set(tp.x, 0.92, tp.z);
         post.castShadow = !this.isSoftwareGl;
         this.scene.add(post);
 
         const bowl = new THREE.Mesh(brazierBowlGeo, ironMat);
-        bowl.position.set(torchX, 1.92, torchZ);
+        bowl.position.set(tp.x, 1.92, tp.z);
         this.scene.add(bowl);
 
         const flame = new THREE.Mesh(flameGeo, flameMat);
-        flame.position.set(torchX, 2.26, torchZ);
+        flame.position.set(tp.x, 2.26, tp.z);
         this.scene.add(flame);
 
         const halo = new THREE.Mesh(this.unitPlaneGeo, haloMat);
-        halo.position.set(torchX, 2.28, torchZ + 0.04);
+        halo.position.set(tp.x + tf.rx * 0.04, 2.28, tp.z + tf.rz * 0.04);
+        halo.rotation.y = tf.yaw;
         halo.scale.set(1.35, 1.35, 1);
         this.scene.add(halo);
         this.torchHaloMeshes.push(halo);
 
         this.torchAnchors.push({
-          x: torchX,
+          x: tp.x,
           y: 2.35,
-          z: torchZ,
+          z: tp.z,
           phase: archIdx * 1.9,
           flameMesh: flame,
         });
 
-        archGroup.position.set(ax, 0, -4.35);
-        this.scene.add(archGroup);
+        const af = this.stagePath.sample(ax);
+        const ap = this.pathPos(ax, 0, -4.35);
+        archGroup.position.set(ap.x, 0, ap.z);
+        archGroup.rotation.y = af.yaw;
+        if (theme === 'tollhouse' && this.classicBenchmarkGroup) {
+          this.classicBenchmarkGroup.add(archGroup);
+        } else {
+          this.scene.add(archGroup);
+        }
         archIdx++;
+      }
+
+      if (theme === 'tollhouse') {
+        this.buildTollhouseVolumetricBenchmark();
+      } else if (theme === 'watchtower') {
+        this.buildWatchtowerVolumetricRollout();
       }
     }
 
@@ -1688,7 +2275,7 @@ export class Hd2dSceneRenderer {
       this.buildNaturalForest(len, this.atm.foliageColors, snowCapMat, theme);
     }
 
-    // 8b. 3-Layer Parallax Drifting Fog Ribbons (Far Horizon, Mid Ruins, Near Foreground Veil)
+    // 8b. 3-Layer Parallax Drifting Fog Ribbons (attached to skyBackdropGroup on curved stages so mist wraps around bends!)
     const fogSpecs = [
       { z: -18.5, y: 3.6, h: 7.4, parallax: 0.34, windSpeed: 0.011, baseOpacity: 0.34 },
       { z: -6.8, y: 2.35, h: 4.6, parallax: 0.16, windSpeed: 0.021, baseOpacity: 0.22 },
@@ -1700,7 +2287,8 @@ export class Hd2dSceneRenderer {
       fogTex.wrapS = THREE.RepeatWrapping;
       fogTex.wrapT = THREE.ClampToEdgeWrapping;
       fogTex.repeat.set(Math.max(2, len / 18), 1);
-      const fGeo = new THREE.PlaneGeometry(len + 36, fs.h);
+      const fogSpanW = this.stagePath.isStraight ? len + 36 : 140;
+      const fGeo = new THREE.PlaneGeometry(fogSpanW, fs.h);
       const fMat = new THREE.MeshBasicMaterial({
         map: fogTex,
         color: 0xeef2f7,
@@ -1711,8 +2299,13 @@ export class Hd2dSceneRenderer {
       this.disposableGeos.push(fGeo);
       this.disposableMats.push(fMat);
       const fMesh = new THREE.Mesh(fGeo, fMat);
-      fMesh.position.set(centerX, fs.y, fs.z);
-      this.scene.add(fMesh);
+      if (this.stagePath.isStraight || !this.skyBackdropGroup) {
+        fMesh.position.set(centerX, fs.y, fs.z);
+        this.scene.add(fMesh);
+      } else {
+        fMesh.position.set(0, fs.y, fs.z);
+        this.skyBackdropGroup.add(fMesh);
+      }
       this.fogRibbons.push({
         mesh: fMesh,
         mat: fMat,
@@ -1739,7 +2332,8 @@ export class Hd2dSceneRenderer {
       const isFg = i % 3 === 0;
       const rz = isFg ? 5.1 + (i % 2) * 0.8 : -4.4 - (i % 4) * 1.1;
       const sc = isFg ? 0.6 + (i % 3) * 0.18 : 0.8 + (i % 4) * 0.28;
-      dummy.position.set(rx, isFg ? -1.45 + sc * 0.2 : sc * 0.28 - 0.25, rz);
+      const rp = this.pathPos(rx, isFg ? -1.45 + sc * 0.2 : sc * 0.28 - 0.25, rz);
+      dummy.position.set(rp.x, rp.y, rp.z);
       dummy.rotation.set(i * 0.7, i * 1.2, i * 0.4);
       dummy.scale.set(sc * 1.2, sc * 0.72, sc);
       dummy.updateMatrix();
@@ -1748,24 +2342,73 @@ export class Hd2dSceneRenderer {
     rockInst.instanceMatrix.needsUpdate = true;
     this.scene.add(rockInst);
 
-    // 10. Dramatic Volumetric Diagonal God-Ray Light Shafts
-    const shaftGeo = new THREE.PlaneGeometry(5.6, 16);
-    const shaftMat = new THREE.MeshBasicMaterial({
-      map: this.rayTex,
-      transparent: true,
-      opacity: 0.72,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
+    // 10. Dramatic Animated Volumetric Diagonal God-Ray Light Shafts + Drifting Bokeh Fireflies
+    const shaftGeo = new THREE.PlaneGeometry(5.8, 16.5);
     this.disposableGeos.push(shaftGeo);
-    this.disposableMats.push(shaftMat);
 
     for (let sx = 5; sx < len; sx += 11.5) {
-      const shaft = new THREE.Mesh(shaftGeo, shaftMat);
-      shaft.position.set(sx, 5.4, -2.1 + ((sx * 7) % 3) * 0.8);
+      const sMat = new THREE.MeshBasicMaterial({
+        map: this.rayTex,
+        transparent: true,
+        opacity: 0.68,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      this.disposableMats.push(sMat);
+      const sf = this.stagePath.sample(sx);
+      const sp = this.pathPos(sx, 5.4, -2.1 + ((sx * 7) % 3) * 0.8);
+      const shaft = new THREE.Mesh(shaftGeo, sMat);
+      shaft.position.set(sp.x, sp.y, sp.z);
+      shaft.rotation.order = 'YXZ';
+      shaft.rotation.y = sf.yaw;
       shaft.rotation.z = -0.34;
       this.scene.add(shaft);
+      this.lightShafts.push({
+        mesh: shaft,
+        mat: sMat,
+        baseX: sp.x,
+        phase: sx * 0.41,
+      });
+    }
+
+    // Glowing soft-bokeh fireflies / sunbeam motes drifting near courtyard torches & meadow edge
+    if (!this.isSoftwareGl) {
+      const ffCount = Math.min(84, Math.max(28, Math.floor(len * 1.45)));
+      const ffPos = new Float32Array(ffCount * 3);
+      for (let i = 0; i < ffCount; i++) {
+        const fs = (i / ffCount) * len + (Math.random() - 0.5) * 3.5;
+        const fy = 0.55 + Math.random() * 3.1;
+        const fLat = -3.8 + Math.random() * 7.2;
+        const fp = this.pathPos(fs, fy, fLat);
+        ffPos[i * 3] = fp.x;
+        ffPos[i * 3 + 1] = fp.y;
+        ffPos[i * 3 + 2] = fp.z;
+        this.fireflySeeds.push({
+          x: fp.x,
+          y: fp.y,
+          z: fp.z,
+          phase: Math.random() * Math.PI * 2,
+          speed: 0.7 + Math.random() * 1.1,
+        });
+      }
+      const ffGeo = new THREE.BufferGeometry();
+      ffGeo.setAttribute('position', new THREE.BufferAttribute(ffPos, 3));
+      const ffMat = new THREE.PointsMaterial({
+        color: this.atm.runeColor,
+        map: this.softGlowTex,
+        size: 0.34,
+        transparent: true,
+        opacity: 0.62,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      this.disposableGeos.push(ffGeo);
+      this.disposableMats.push(ffMat);
+      this.fireflyPositions = ffPos;
+      this.fireflyPoints = new THREE.Points(ffGeo, ffMat);
+      this.fireflyPoints.frustumCulled = false;
+      this.scene.add(this.fireflyPoints);
     }
 
     // 11. Stage 6 Final Landmark: Composite 3D Alderbrook Hillside Cave Mouth (Before the Stillbell!)
@@ -2504,22 +3147,26 @@ export class Hd2dSceneRenderer {
   ) {
     const totalSpan = len + pad * 2 + 44;
     const centerX = len * 0.5;
+    // Volume IV-B (P2): Smooth layered landscape silhouettes with atmospheric depth separation
+    // instead of spiky angular flat-shaded polygons.
     const mountainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.95,
-      metalness: 0.04,
-      flatShading: true,
+      roughness: 0.96,
+      metalness: 0.02,
+      flatShading: false,
     });
     this.disposableMats.push(mountainMat);
 
     const rockBase = new THREE.Color(cliffColor);
-    const valleyColor = new THREE.Color(foliagePalette[0]).lerp(rockBase, 0.55);
-    const ridgeHighlight = rockBase.clone().offsetHSL(0, -0.05, 0.14);
+    const fogTint = new THREE.Color(this.atm.fogColor);
+    const valleyColor = new THREE.Color(foliagePalette[0]).lerp(rockBase, 0.58);
+    const ridgeHighlight = rockBase.clone().offsetHSL(0, -0.04, 0.12);
     const snowColor = new THREE.Color(theme === 'kiln' ? 0x6b2718 : 0xdbe6f4);
 
     const layers = [
-      { zCenter: -22.5, depth: 15, segX: 108, segZ: 14, maxH: 8.8, baseY: -1.6, snowMin: 0.72, seed: 1.7 },
-      { zCenter: -39.0, depth: 24, segX: 140, segZ: 18, maxH: 20.5, baseY: -2.2, snowMin: 0.54, seed: 4.3 },
+      { zCenter: -24.0, depth: 17, segX: 112, segZ: 14, maxH: 7.4, baseY: -1.8, snowMin: 0.78, haze: 0.14, seed: 1.7 },
+      { zCenter: -41.0, depth: 26, segX: 144, segZ: 18, maxH: 16.5, baseY: -2.4, snowMin: 0.62, haze: 0.36, seed: 4.3 },
+      { zCenter: -60.0, depth: 32, segX: 144, segZ: 16, maxH: 24.5, baseY: -3.4, snowMin: 0.52, haze: 0.58, seed: 8.1 },
     ];
 
     const colTmp = new THREE.Color();
@@ -2534,15 +3181,15 @@ export class Hd2dSceneRenderer {
         const vz = pos.getZ(i);
         const wx = vx + centerX;
         const uZ = Math.max(0, Math.min(1, (vz + layer.depth * 0.5) / layer.depth));
-        const envelope = Math.pow(Math.sin(uZ * Math.PI), 0.78);
+        const envelope = Math.pow(Math.sin(uZ * Math.PI), 0.85);
 
-        // Multi-octave ridged alpine noise for craggy summits & glacial saddles
-        const r1 = 1 - Math.abs(Math.sin(wx * 0.095 + layer.seed + Math.cos(vz * 0.18) * 0.8));
-        const r2 = 1 - Math.abs(Math.sin(wx * 0.21 + vz * 0.27 + layer.seed * 2.1));
-        const r3 = Math.sin(wx * 0.48 - vz * 0.41 + layer.seed) * 0.5 + 0.5;
-        const mass = 0.62 + 0.38 * Math.sin(wx * 0.042 + layer.seed * 1.4);
+        // Smooth rolling alpine massif silhouette (reduces angular sawtooth spikes!)
+        const wave1 = Math.sin(wx * 0.068 + layer.seed + Math.cos(vz * 0.12) * 0.55) * 0.5 + 0.5;
+        const wave2 = Math.sin(wx * 0.155 + vz * 0.14 + layer.seed * 2.1) * 0.5 + 0.5;
+        const softCrest = 1 - Math.abs(Math.sin(wx * 0.088 + layer.seed * 0.8)) * 0.65;
+        const mass = 0.66 + 0.34 * Math.sin(wx * 0.036 + layer.seed * 1.4);
 
-        const rawH = (r1 * r1 * 0.6 + r2 * 0.28 + r3 * 0.12) * mass * envelope;
+        const rawH = (wave1 * 0.54 + softCrest * 0.28 + wave2 * 0.18) * mass * envelope;
         pos.setY(i, layer.baseY + rawH * layer.maxH);
       }
 
@@ -2553,26 +3200,42 @@ export class Hd2dSceneRenderer {
       for (let i = 0; i < pos.count; i++) {
         const vy = pos.getY(i) - layer.baseY;
         const ny = norm.getY(i);
-        const hNorm = Math.max(0, Math.min(1, vy / (layer.maxH * 0.75)));
+        const hNorm = Math.max(0, Math.min(1, vy / (layer.maxH * 0.78)));
 
-        if (hNorm > layer.snowMin && ny > 0.46) {
-          const snowMix = Math.min(1, ((hNorm - layer.snowMin) / 0.18) * ((ny - 0.42) / 0.28));
+        if (hNorm > layer.snowMin && ny > 0.5) {
+          const snowMix = Math.min(1, ((hNorm - layer.snowMin) / 0.2) * ((ny - 0.46) / 0.28));
           colTmp.copy(ridgeHighlight).lerp(snowColor, snowMix);
-        } else if (ny < 0.68) {
-          colTmp.copy(rockBase).lerp(ridgeHighlight, hNorm * 0.45);
+        } else if (ny < 0.72) {
+          colTmp.copy(rockBase).lerp(ridgeHighlight, hNorm * 0.42);
         } else {
-          colTmp.copy(valleyColor).lerp(rockBase, Math.min(1, hNorm * 1.25));
+          colTmp.copy(valleyColor).lerp(rockBase, Math.min(1, hNorm * 1.15));
         }
+        // Progressive atmospheric aerial perspective per depth layer
+        colTmp.lerp(fogTint, layer.haze);
         colors[i * 3] = colTmp.r;
         colors[i * 3 + 1] = colTmp.g;
         colors[i * 3 + 2] = colTmp.b;
       }
 
       geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      if (!this.stagePath.isStraight) {
+        const mp = new THREE.Vector3();
+        for (let i = 0; i < pos.count; i++) {
+          const sCoord = pos.getX(i) + centerX;
+          const yCoord = pos.getY(i);
+          const latCoord = pos.getZ(i) + layer.zCenter;
+          this.stagePath.mapPoint(sCoord, yCoord, latCoord, mp);
+          pos.setXYZ(i, mp.x, mp.y, mp.z);
+        }
+        geo.computeVertexNormals();
+        geo.computeBoundingSphere();
+      }
       this.disposableGeos.push(geo);
 
       const mtnMesh = new THREE.Mesh(geo, mountainMat);
-      mtnMesh.position.set(centerX, 0, layer.zCenter);
+      if (this.stagePath.isStraight) {
+        mtnMesh.position.set(centerX, 0, layer.zCenter);
+      }
       this.scene.add(mtnMesh);
     }
   }
@@ -2602,13 +3265,15 @@ export class Hd2dSceneRenderer {
   }
 
   private createGrassClumpGeometry(): THREE.BufferGeometry {
-    // 5 curved tapered blades fanning outward per grass clump (root-to-tip vertex color gradient)
+    // Volume IV-B (P2): Finer, delicate 7-blade meadow tufts (~42% shorter & slimmer than oversized blades)
     const blades = [
-      { ox: 0.0, oz: 0.0, yaw: 0.2, lean: 0.14, h: 0.62, w: 0.06 },
-      { ox: -0.07, oz: 0.05, yaw: 2.1, lean: 0.28, h: 0.52, w: 0.052 },
-      { ox: 0.08, oz: 0.04, yaw: -1.1, lean: 0.26, h: 0.56, w: 0.052 },
-      { ox: -0.05, oz: -0.06, yaw: 3.4, lean: 0.34, h: 0.44, w: 0.048 },
-      { ox: 0.06, oz: -0.05, yaw: 5.0, lean: 0.32, h: 0.47, w: 0.048 },
+      { ox: 0.0, oz: 0.0, yaw: 0.25, lean: 0.11, h: 0.36, w: 0.032 },
+      { ox: -0.055, oz: 0.04, yaw: 1.95, lean: 0.19, h: 0.31, w: 0.028 },
+      { ox: 0.06, oz: 0.03, yaw: -1.05, lean: 0.18, h: 0.33, w: 0.028 },
+      { ox: -0.04, oz: -0.05, yaw: 3.25, lean: 0.22, h: 0.26, w: 0.026 },
+      { ox: 0.05, oz: -0.045, yaw: 4.85, lean: 0.21, h: 0.28, w: 0.026 },
+      { ox: -0.09, oz: -0.01, yaw: 2.6, lean: 0.24, h: 0.23, w: 0.024 },
+      { ox: 0.085, oz: 0.015, yaw: -0.45, lean: 0.23, h: 0.25, w: 0.024 },
     ];
     const verts: number[] = [];
     const cols: number[] = [];
@@ -2693,22 +3358,22 @@ export class Hd2dSceneRenderer {
       flatShading: true,
     });
 
-    // 3 light-depth foliage materials per palette entry (deep underside, mid, sunlit crown)
+    // Volume IV-C (Section 6): Richer sunlit canopy vs shaded understory foliage contrast for natural tree silhouettes
     const foliageSets = foliagePalette.map((hex) => {
       const base = new THREE.Color(hex);
       const shadow = new THREE.MeshStandardMaterial({
-        color: base.clone().offsetHSL(0.012, 0.04, -0.045),
-        roughness: 0.88,
+        color: base.clone().offsetHSL(0.018, 0.05, -0.075),
+        roughness: 0.9,
         flatShading: true,
       });
       const mid = new THREE.MeshStandardMaterial({
-        color: base.clone(),
-        roughness: 0.84,
+        color: base.clone().offsetHSL(0.004, 0.02, -0.01),
+        roughness: 0.85,
         flatShading: true,
       });
       const sun = new THREE.MeshStandardMaterial({
-        color: base.clone().offsetHSL(-0.015, 0.05, 0.07),
-        roughness: 0.8,
+        color: base.clone().offsetHSL(-0.022, 0.08, 0.095),
+        roughness: 0.78,
         flatShading: true,
       });
       return { shadow, mid, sun };
@@ -2765,7 +3430,8 @@ export class Hd2dSceneRenderer {
       const s = treeSpots[i];
       const fSet = foliageSets[i % foliageSets.length];
       const treeGroup = new THREE.Group();
-      treeGroup.position.set(s.x, s.yOff, s.z);
+      const tp = this.pathPos(s.x, s.yOff, s.z);
+      treeGroup.position.set(tp.x, tp.y, tp.z);
       treeGroup.scale.setScalar(s.scale);
       treeGroup.rotation.y = (i * 1.61) % (Math.PI * 2);
 
@@ -2904,40 +3570,54 @@ export class Hd2dSceneRenderer {
     this.disposableGeos.push(grassClumpGeo);
     this.disposableMats.push(grassMat);
 
-    // 1. Rear stone verge grass (strictly outside camp shop doorways so interiors stay wooden-clean!)
+    // 1. Rear stone verge grass — natural organic clusters with open cobble/earth breathing spaces
     const campShopXs = theme === 'camp' ? [340, 800, 1260, 1720].map((v) => this.to3dX(v)) : [];
-    for (let gx = -2; gx < len + 2; gx += 0.62) {
+    for (let gx = -2; gx < len + 2; gx += 0.54) {
       if (campShopXs.some((cx) => Math.abs(gx - cx) < 2.95)) continue;
+      const cluster = Math.sin(gx * 0.52) + 0.55 * Math.cos(gx * 1.37);
+      if (cluster < -0.18) continue; // Natural non-uniform breaks between grass patches
       this.grassSeeds.push({
-        x: gx + Math.sin(gx * 5.1) * 0.16,
+        x: gx + Math.sin(gx * 5.1) * 0.19,
         y: 0.0,
-        z: -3.96 - Math.abs(Math.sin(gx * 2.3)) * 0.36,
-        scale: 0.8 + (Math.abs(Math.floor(gx * 11)) % 5) * 0.14,
+        z: -3.96 - Math.abs(Math.sin(gx * 2.3)) * 0.44,
+        scale: 0.72 + (Math.abs(Math.floor(gx * 11)) % 5) * 0.1,
         phase: gx * 0.9,
       });
     }
-    // 2. Dense Foreground Meadow Edge immediately outside the stone curb (never inside the cobble road!)
-    for (let gx = -2; gx < len + 2; gx += 0.52) {
+    // 2. Foreground Meadow Edge — organic clusters nestled along the outer stone curb
+    for (let gx = -2; gx < len + 2; gx += 0.48) {
+      const cluster = Math.cos(gx * 0.48 + 0.9) + 0.5 * Math.sin(gx * 1.29);
+      if (cluster < -0.22) continue;
       this.grassSeeds.push({
-        x: gx + Math.cos(gx * 4.3) * 0.15,
+        x: gx + Math.cos(gx * 4.3) * 0.18,
         y: -0.04,
-        z: 4.02 + Math.abs(Math.sin(gx * 3.1)) * 0.45,
-        scale: 0.88 + (Math.abs(Math.floor(gx * 7)) % 4) * 0.16,
+        z: 4.02 + Math.abs(Math.sin(gx * 3.1)) * 0.52,
+        scale: 0.76 + (Math.abs(Math.floor(gx * 7)) % 4) * 0.12,
         phase: gx * 0.85 + 0.7,
       });
     }
-    // 3. Rich Soft Near-Camera Foreground Meadow Carpet sweeping across the lower viewport frame
-    for (let gx = -3; gx < len + 3; gx += 0.58) {
+    // 3. Soft Lower-Frame Foreground Meadow Tufts (restrained scale so foreground never obscures characters!)
+    for (let gx = -3; gx < len + 3; gx += 0.62) {
+      const cluster = Math.sin(gx * 0.41 + 2.1) + 0.45 * Math.cos(gx * 1.13);
+      if (cluster < -0.25) continue;
       this.grassSeeds.push({
-        x: gx + Math.sin(gx * 2.9) * 0.2,
+        x: gx + Math.sin(gx * 2.9) * 0.24,
         y: -0.22 - Math.abs(Math.cos(gx * 1.8)) * 0.24,
-        z: 4.55 + Math.abs(Math.sin(gx * 1.7)) * 1.35,
-        scale: 1.32 + (Math.abs(Math.floor(gx * 5)) % 4) * 0.2,
+        z: 4.65 + Math.abs(Math.sin(gx * 1.7)) * 1.35,
+        scale: 0.88 + (Math.abs(Math.floor(gx * 5)) % 4) * 0.11,
         phase: gx * 0.9 + 1.8,
       });
     }
 
     if (this.grassSeeds.length > 0) {
+      if (!this.stagePath.isStraight) {
+        for (let i = 0; i < this.grassSeeds.length; i++) {
+          const gs = this.grassSeeds[i];
+          const gp = this.pathPos(gs.x, gs.y, gs.z);
+          gs.x = gp.x;
+          gs.z = gp.z;
+        }
+      }
       this.grassInst = new THREE.InstancedMesh(grassClumpGeo, grassMat, this.grassSeeds.length);
       const colTmp = new THREE.Color();
       for (let i = 0; i < this.grassSeeds.length; i++) {
@@ -3049,12 +3729,28 @@ export class Hd2dSceneRenderer {
         group.add(c);
       }
     } else if (prop.kind === 'crate') {
-      const boxGeo = new THREE.BoxGeometry(0.76, 0.72, 0.72);
-      this.disposableGeos.push(boxGeo);
-      const crate = new THREE.Mesh(boxGeo, woodMat);
-      crate.position.y = 0.36;
-      crate.castShadow = !this.isSoftwareGl;
-      group.add(crate);
+      // Phase D: Destructible high-density voxel crate (splinters & shatters into bounded oak/iron debris!)
+      if (!this.voxelDestruction) {
+        this.voxelDestruction = new VoxelDestructionSystem(!this.isSoftwareGl);
+        this.scene.add(this.voxelDestruction.root);
+      }
+      const lib = getTollhouseVoxelLibrary();
+      const pf = this.stagePath.sample(this.to3dX(prop.x));
+      const wp = this.simToWorld(prop.x, prop.y, prop.z ?? -32);
+      const dInst = this.voxelDestruction.addDestructible({
+        id: `crate_${prop.id}`,
+        template: lib.voxelCrate,
+        position: [wp.x, wp.y, wp.z],
+        rotationY: pf.yaw + ((prop.id * 0.37) % 0.6) - 0.3,
+        propId: prop.id,
+        castShadow: !this.isSoftwareGl,
+        receiveShadow: !this.isSoftwareGl,
+        groundY: wp.y,
+      });
+      this.propLastHp.set(prop.id, prop.hp);
+      visual.group = dInst.group;
+      this.propVisuals.set(prop.id, visual);
+      return visual;
     } else if (prop.kind === 'herb') {
       const bushGeo = new THREE.DodecahedronGeometry(0.36, 0);
       const bushMat = new THREE.MeshStandardMaterial({
@@ -3392,75 +4088,257 @@ export class Hd2dSceneRenderer {
       group.add(keyGroup);
       visual.glowMesh = keyGroup as unknown as THREE.Mesh;
     } else if (prop.kind === 'secretDoor') {
-      // Carved Sealed Vault Gate with glowing teal-amber lock sigil
-      const pillarGeo = new THREE.BoxGeometry(0.38, 2.25, 0.44);
-      const lintelGeo = new THREE.BoxGeometry(2.1, 0.34, 0.48);
-      const doorGeo = new THREE.BoxGeometry(1.38, 1.95, 0.14);
-      const lockGeo = new THREE.OctahedronGeometry(0.24, 0);
-      const ironDoorMat = new THREE.MeshStandardMaterial({
-        color: 0x334155,
-        roughness: 0.52,
-        metalness: 0.65,
-      });
-      const lockMat = new THREE.MeshStandardMaterial({
-        color: 0x5eead4,
-        emissive: new THREE.Color(0x0d9488),
-        emissiveIntensity: 0.78,
-        roughness: 0.25,
-      });
-      this.disposableGeos.push(pillarGeo, lintelGeo, doorGeo, lockGeo);
-      this.disposableMats.push(ironDoorMat, lockMat);
+      // Diegetic Background-Blended Secret Entrance: recessed mossy masonry postern archway + flush stone slab!
+      if (!this.diegeticVoxelMats) this.diegeticVoxelMats = createVoxelBucketMaterials();
+      const lib = getTollhouseVoxelLibrary();
+      const archBundle = buildVoxelMesh(lib.secretEntrance, true);
+      const slabBundle = buildVoxelMesh(lib.secretSlab, true);
 
-      for (const side of [-1, 1]) {
-        const pil = new THREE.Mesh(pillarGeo, stoneMat);
-        pil.position.set(side * 0.85, 1.12, -0.1);
-        group.add(pil);
+      const propWorldY = this.to3dY(prop.y);
+      const isGroundSecret = propWorldY < 0.35;
+      // Ground-level secret doors recess seamlessly into the rear stone wall line;
+      // elevated balcony vaults get a full grounded stone watchtower shaft down to y = 0 so nothing floats!
+      const wallOffsetZ = isGroundSecret ? -1.15 : -0.75;
+
+      if (!isGroundSecret) {
+        const towerH = propWorldY + 2.85;
+        const towerGeo = new THREE.BoxGeometry(3.25, towerH, 1.55);
+        const towerMat = new THREE.MeshStandardMaterial({
+          map: this.textures.masonryMap,
+          bumpMap: this.textures.masonryBump,
+          bumpScale: 0.16,
+          roughness: 0.88,
+          metalness: 0.04,
+        });
+        this.disposableGeos.push(towerGeo);
+        this.disposableMats.push(towerMat);
+        const towerShaft = new THREE.Mesh(towerGeo, towerMat);
+        towerShaft.position.set(0, towerH * 0.5 - propWorldY, wallOffsetZ - 0.52);
+        towerShaft.castShadow = !this.isSoftwareGl;
+        towerShaft.receiveShadow = !this.isSoftwareGl;
+        group.add(towerShaft);
       }
-      const lintel = new THREE.Mesh(lintelGeo, brassMat);
-      lintel.position.set(0, 2.32, -0.08);
-      group.add(lintel);
 
-      const gate = new THREE.Mesh(doorGeo, ironDoorMat);
-      gate.position.set(0, 0.98, -0.14);
-      group.add(gate);
-      visual.lidMesh = gate;
+      const archHolder = new THREE.Group();
+      archHolder.position.set(0, 0, wallOffsetZ);
+      for (const [bKey, geo] of Object.entries(archBundle.geometriesByBucket)) {
+        if (!geo) continue;
+        const m = new THREE.Mesh(geo, this.diegeticVoxelMats[bKey as keyof VoxelBucketMaterials]);
+        m.castShadow = !this.isSoftwareGl;
+        m.receiveShadow = !this.isSoftwareGl;
+        archHolder.add(m);
+      }
+      group.add(archHolder);
 
-      const lockRune = new THREE.Mesh(lockGeo, lockMat);
-      lockRune.position.set(0, 1.08, 0.02);
-      group.add(lockRune);
-      visual.glowMesh = lockRune;
-    } else {
-      // Exit Portal Archway or Cave Mouth Marker Beacon
-      const pillarGeo = new THREE.BoxGeometry(0.45, 2.8, 0.55);
-      const archTopGeo = new THREE.BoxGeometry(2.4, 0.45, 0.6);
-      const portalGlowGeo = new THREE.PlaneGeometry(1.5, 2.3);
-      const portalGlowMat = new THREE.MeshBasicMaterial({
-        color: prop.kind === 'caveMouth' ? 0xfbbf24 : 0x5eead4,
+      // Flush stone-and-iron concealed postern door slab that retracts cleanly downward when opened
+      const slabHolder = new THREE.Group();
+      slabHolder.position.set(0, 0.08, wallOffsetZ + 0.24);
+      for (const [bKey, geo] of Object.entries(slabBundle.geometriesByBucket)) {
+        if (!geo) continue;
+        const m = new THREE.Mesh(geo, this.diegeticVoxelMats[bKey as keyof VoxelBucketMaterials]);
+        m.castShadow = !this.isSoftwareGl;
+        m.receiveShadow = !this.isSoftwareGl;
+        slabHolder.add(m);
+      }
+      group.add(slabHolder);
+      visual.lidMesh = slabHolder as unknown as THREE.Mesh;
+
+      // Subtle warm recessed interior draft glint (no loud neon floating crystal!)
+      const draftGeo = new THREE.PlaneGeometry(0.95, 1.45);
+      const draftMat = new THREE.MeshBasicMaterial({
+        map: this.softGlowTex,
+        color: prop.requiresKey ? 0xf59e0b : 0xd9a441,
         transparent: true,
-        opacity: 0.62,
+        opacity: 0.24,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
       });
-      this.disposableGeos.push(pillarGeo, archTopGeo, portalGlowGeo);
-      this.disposableMats.push(portalGlowMat);
+      this.disposableGeos.push(draftGeo);
+      this.disposableMats.push(draftMat);
+      const draftGlow = new THREE.Mesh(draftGeo, draftMat);
+      draftGlow.position.set(0, 0.96, wallOffsetZ + 0.08);
+      group.add(draftGlow);
+      visual.glowMesh = draftGlow;
+    } else if (prop.kind === 'loreTablet') {
+      // Carved Brasswright World-Lore Stele framed inside a Diegetic Lantern-Lit Stone Shrine Niche!
+      const baseGeo = new THREE.BoxGeometry(1.35, 0.24, 0.82);
+      const slabGeo = new THREE.BoxGeometry(0.86, 1.55, 0.22);
+      const trimGeo = new THREE.BoxGeometry(0.94, 0.14, 0.28);
+      const glyphGeo = new THREE.OctahedronGeometry(0.18, 0);
+      const steleMat = new THREE.MeshStandardMaterial({
+        color: 0x262934,
+        roughness: 0.72,
+        metalness: 0.28,
+      });
+      const glyphMat = new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: new THREE.Color(0xd9a441),
+        emissiveIntensity: 1.05,
+        roughness: 0.2,
+      });
+      const shrineArchGeo = new THREE.BoxGeometry(1.68, 0.26, 0.76);
+      const shrinePierGeo = new THREE.BoxGeometry(0.24, 2.35, 0.62);
+      this.disposableGeos.push(baseGeo, slabGeo, trimGeo, glyphGeo, shrineArchGeo, shrinePierGeo);
+      this.disposableMats.push(steleMat, glyphMat);
 
-      if (prop.kind === 'portal') {
-        const lp = new THREE.Mesh(pillarGeo, stoneMat);
-        lp.position.set(-0.95, 1.4, -0.35);
-        const rp = new THREE.Mesh(pillarGeo, stoneMat);
-        rp.position.set(0.95, 1.4, -0.35);
-        const top = new THREE.Mesh(archTopGeo, brassMat);
-        top.position.set(0, 2.9, -0.35);
-        group.add(lp, rp, top);
+      const base = new THREE.Mesh(baseGeo, stoneMat);
+      base.position.set(0, 0.12, 0);
+      group.add(base);
+
+      for (const sx of [-0.72, 0.72]) {
+        const sp = new THREE.Mesh(shrinePierGeo, stoneMat);
+        sp.position.set(sx, 1.24, -0.06);
+        group.add(sp);
       }
+      const sCap = new THREE.Mesh(shrineArchGeo, stoneMat);
+      sCap.position.set(0, 2.48, -0.04);
+      group.add(sCap);
+
+      const slab = new THREE.Mesh(slabGeo, steleMat);
+      slab.position.set(0, 0.98, 0);
+      group.add(slab);
+
+      const cap = new THREE.Mesh(trimGeo, brassMat);
+      cap.position.set(0, 1.78, 0);
+      group.add(cap);
+
+      for (const gy of [0.68, 0.96, 1.24]) {
+        const lineBar = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.045, 0.04), brassMat);
+        this.disposableGeos.push(lineBar.geometry);
+        lineBar.position.set(0, gy, 0.12);
+        group.add(lineBar);
+      }
+
+      const glyph = new THREE.Mesh(glyphGeo, glyphMat);
+      glyph.position.set(0, 2.16, 0.04);
+      group.add(glyph);
+      visual.glowMesh = glyph;
+    } else if (prop.kind === 'tollBell') {
+      // Vertical Slice Environmental Interaction: Hanging Aressian Bronze Toll-Bell in Timber-and-Stone Belfry!
+      const plinthGeo = new THREE.BoxGeometry(1.55, 0.24, 0.78);
+      const postGeo = new THREE.BoxGeometry(0.18, 2.35, 0.18);
+      const beamGeo = new THREE.BoxGeometry(1.65, 0.22, 0.26);
+      const roofGeo = new THREE.ConeGeometry(1.22, 0.56, 4);
+      roofGeo.rotateY(Math.PI * 0.25);
+      const bellBodyGeo = new THREE.CylinderGeometry(0.19, 0.44, 0.68, 12);
+      const bellRimGeo = new THREE.TorusGeometry(0.43, 0.055, 8, 16);
+      bellRimGeo.rotateX(Math.PI * 0.5);
+      const clapperGeo = new THREE.SphereGeometry(0.1, 8, 6);
+      const bellMat = new THREE.MeshStandardMaterial({
+        color: 0xd4a03c,
+        emissive: new THREE.Color(0x7c4d0f),
+        emissiveIntensity: 0.22,
+        roughness: 0.28,
+        metalness: 0.86,
+      });
+      this.disposableGeos.push(plinthGeo, postGeo, beamGeo, roofGeo, bellBodyGeo, bellRimGeo, clapperGeo);
+      this.disposableMats.push(bellMat);
+
+      const plinth = new THREE.Mesh(plinthGeo, stoneMat);
+      plinth.position.set(0, 0.12, 0);
+      group.add(plinth);
+      for (const sx of [-0.62, 0.62]) {
+        const post = new THREE.Mesh(postGeo, woodMat);
+        post.position.set(sx, 1.32, 0);
+        post.castShadow = !this.isSoftwareGl;
+        group.add(post);
+      }
+      const beam = new THREE.Mesh(beamGeo, woodMat);
+      beam.position.set(0, 2.46, 0);
+      group.add(beam);
+      const roof = new THREE.Mesh(roofGeo, stoneMat);
+      roof.position.set(0, 2.82, 0);
+      group.add(roof);
+
+      const bellPivot = new THREE.Group();
+      bellPivot.position.set(0, 2.35, 0);
+      const bellBody = new THREE.Mesh(bellBodyGeo, bellMat);
+      bellBody.position.set(0, -0.52, 0);
+      bellBody.castShadow = !this.isSoftwareGl;
+      const bellRim = new THREE.Mesh(bellRimGeo, bellMat);
+      bellRim.position.set(0, -0.84, 0);
+      const clapper = new THREE.Mesh(clapperGeo, brassMat);
+      clapper.position.set(0, -0.92, 0);
+      bellPivot.add(bellBody, bellRim, clapper);
+      group.add(bellPivot);
+      visual.pivotGroup = bellPivot;
+      visual.glowMesh = bellBody;
+    } else {
+      // Diegetic Road-Straddling Stage Exit Gatehouse (hero walks naturally THROUGH the vaulted gate!)
+      if (!this.diegeticVoxelMats) this.diegeticVoxelMats = createVoxelBucketMaterials();
+      const lib = getTollhouseVoxelLibrary();
+      const gateBundle = buildVoxelMesh(lib.exitGatehouse, true);
+
+      const isEndExit = prop.x > this.worldLength * 0.55;
+      const isLeftReturn = prop.x < 320;
+      const gateHolder = new THREE.Group();
+      gateHolder.position.set(0, 0, isEndExit || isLeftReturn ? 0 : -0.8);
+      for (const [bKey, geo] of Object.entries(gateBundle.geometriesByBucket)) {
+        if (!geo) continue;
+        const m = new THREE.Mesh(geo, this.diegeticVoxelMats[bKey as keyof VoxelBucketMaterials]);
+        m.castShadow = !this.isSoftwareGl;
+        m.receiveShadow = !this.isSoftwareGl;
+        gateHolder.add(m);
+      }
+      group.add(gateHolder);
+
+      // Flanking stone buttress wing-walls tying the road-straddling gatehouse seamlessly to both curbs
+      if (isEndExit || isLeftReturn) {
+        const wingGeo = new THREE.BoxGeometry(2.1, 2.35, 0.92);
+        const wingMat = new THREE.MeshStandardMaterial({
+          map: this.textures.masonryMap,
+          bumpMap: this.textures.masonryBump,
+          bumpScale: 0.14,
+          roughness: 0.88,
+        });
+        this.disposableGeos.push(wingGeo);
+        this.disposableMats.push(wingMat);
+        for (const side of [-1, 1]) {
+          const wing = new THREE.Mesh(wingGeo, wingMat);
+          wing.position.set(side * 2.65, 1.12, -0.1);
+          wing.castShadow = !this.isSoftwareGl;
+          wing.receiveShadow = !this.isSoftwareGl;
+          group.add(wing);
+        }
+      }
+
+      // Soft warm atmospheric passage mist recessed inside the shadowed stone archway
+      const portalGlowGeo = new THREE.PlaneGeometry(1.55, 2.15);
+      const portalGlowMat = new THREE.MeshBasicMaterial({
+        map: this.softGlowTex,
+        color: prop.kind === 'caveMouth' ? 0xfbbf24 : 0xe7c888,
+        transparent: true,
+        opacity: 0.34,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.disposableGeos.push(portalGlowGeo);
+      this.disposableMats.push(portalGlowMat);
       const glow = new THREE.Mesh(portalGlowGeo, portalGlowMat);
-      glow.position.set(0, 1.35, -0.25);
+      glow.position.set(0, 1.25, isEndExit || isLeftReturn ? 0.08 : -0.72);
       group.add(glow);
       visual.glowMesh = glow;
     }
 
-    group.position.set(this.to3dX(prop.x), this.to3dY(prop.y), this.to3dZ(prop.z ?? -32));
+    const propS = this.to3dX(prop.x);
+    const propFrame = this.stagePath.sample(propS);
+    const propPos = this.simToWorld(prop.x, prop.y, prop.z ?? -32);
+    group.position.set(propPos.x, propPos.y, propPos.z);
+    if (prop.kind === 'portal' || prop.kind === 'caveMouth') {
+      if (prop.x > this.worldLength * 0.55) {
+        // Straddle the road perpendicular to travel so the player walks straight into the gatehouse!
+        group.rotation.y = propFrame.yaw - Math.PI * 0.5;
+      } else if (prop.x < 320) {
+        // Secret room return archway seated cleanly on the left entry wall
+        group.rotation.y = propFrame.yaw + Math.PI * 0.5;
+      } else {
+        group.rotation.y = propFrame.yaw;
+      }
+    } else {
+      group.rotation.y = propFrame.yaw;
+    }
     this.scene.add(group);
     this.propVisuals.set(prop.id, visual);
     return visual;
@@ -3510,16 +4388,59 @@ export class Hd2dSceneRenderer {
       lookZ += focus3dZ * 0.45 * punch;
     }
 
+    // Volume IV-C (Section 4): Technical Art Character Inspection Camera (F8) w/ adjustable distance & lighting
+    const targetInspect = this.inspectCameraMode && sb < 0.05 ? 1 : 0;
+    this.inspectCameraBlend += (targetInspect - this.inspectCameraBlend) * Math.min(1, rawDt * 6.5);
+    const ib = this.inspectCameraBlend;
+    if (ib > 0.002) {
+      const heroS = this.to3dX(state.player.x);
+      const heroLat = this.to3dZ(state.player.z);
+      const heroY = this.to3dY(state.player.y);
+      const dNorm = Math.max(0, Math.min(1, (this.inspectDistance - 3.8) / (19.5 - 3.8)));
+      const targetCamY = heroY + 1.55 + dNorm * 3.85;
+      const targetLookY = heroY + 1.12 + dNorm * 0.73;
+      camCenterX += (heroS - camCenterX) * ib;
+      camY += (targetCamY - camY) * ib;
+      camZ += (this.inspectDistance + heroLat - camZ) * ib;
+      lookY += (targetLookY - lookY) * ib;
+      lookZ += (heroLat - lookZ) * ib;
+    }
+
+    // Neutral Studio Lighting vs Gameplay Lighting toggle (never alters gameplay outside F8!)
+    const useNeutralStudio = this.inspectCameraMode && this.inspectLighting === 'neutral';
+    this.hemiLight.intensity = useNeutralStudio ? 0.12 : this.baseHemiIntensity;
+    this.sunLight.intensity = useNeutralStudio ? 0.25 : this.baseSunIntensity;
+    this.rimLight.intensity = useNeutralStudio ? 0.1 : this.baseRimIntensity;
+    this.studioHemiLight.intensity = useNeutralStudio ? 0.92 : 0;
+    this.studioKeyLight.intensity = useNeutralStudio ? 1.85 : 0;
+    this.studioFillLight.intensity = useNeutralStudio ? 0.72 : 0;
+
     const sx3 = state.shakeX * WORLD_SCALE;
     const sy3 = -state.shakeY * WORLD_SCALE;
-    this.camera.position.set(camCenterX + sx3, camY + sy3, camZ);
-    this.camera.lookAt(camCenterX + sx3 * 0.4, lookY + sy3 * 0.4, lookZ);
+    const camFrame = this.stagePath.sample(camCenterX, this.tmpPathSample);
+    this.lastCameraS = camCenterX;
+    this.lastCameraYaw = camFrame.yaw;
+
+    const camWorldX = camFrame.x + camFrame.rx * camZ + camFrame.tx * sx3;
+    const camWorldZ = camFrame.z + camFrame.rz * camZ + camFrame.tz * sx3;
+    const lookWorldX = camFrame.x + camFrame.rx * lookZ + camFrame.tx * (sx3 * 0.4);
+    const lookWorldZ = camFrame.z + camFrame.rz * lookZ + camFrame.tz * (sx3 * 0.4);
+
+    this.camera.position.set(camWorldX, camY + sy3, camWorldZ);
+    this.camera.lookAt(lookWorldX, lookY + sy3 * 0.4, lookWorldZ);
     this.camera.updateMatrixWorld();
 
+    // Keep sky backdrop seamlessly aligned with camera heading around stage bends!
+    if (this.skyBackdropGroup && !this.stagePath.isStraight) {
+      this.skyBackdropGroup.position.set(camFrame.x, 0, camFrame.z);
+      this.skyBackdropGroup.rotation.y = camFrame.yaw;
+    }
+
     if (this.tiltShiftPass) {
+      const blurSuppress = Math.min(0.92, 0.58 * sb + 0.88 * ib);
       this.tiltShiftPass.uniforms.uBlurStrength.value =
-        (this.isSoftwareGl ? 1.8 : 2.8) * (1 - 0.58 * sb);
-      this.tiltShiftPass.uniforms.uVignette.value = 0.28 + punch * 0.16;
+        (this.isSoftwareGl ? 1.8 : 2.8) * (1 - blurSuppress);
+      this.tiltShiftPass.uniforms.uVignette.value = (0.28 + punch * 0.16) * (1 - 0.65 * ib);
     }
 
     const activeShopIdx = state.indoorShopIndex ?? -1;
@@ -3541,13 +4462,13 @@ export class Hd2dSceneRenderer {
       }
     }
 
-    // Keep DirectionalLight shadow frustum centered around active diorama view
+    // Keep DirectionalLight shadow frustum centered around active diorama view (follows bends!)
     this.sunLight.position.set(
-      camCenterX + this.atm.sunDir[0],
+      camFrame.x + this.atm.sunDir[0],
       this.atm.sunDir[1],
-      this.atm.sunDir[2]
+      camFrame.z + this.atm.sunDir[2]
     );
-    this.sunLight.target.position.set(camCenterX, 0, 0);
+    this.sunLight.target.position.set(camFrame.x, 0, camFrame.z);
     this.sunLight.target.updateMatrixWorld();
 
     // 2. Flicker Torches + Soft Halo Billboards & Assign Nearest 4 Torches to Active PointLight Pool
@@ -3562,24 +4483,30 @@ export class Hd2dSceneRenderer {
       }
     }
 
-    // Gentle breeze sway on hanging faction archway banners + Abbey/Kiln fluid shimmer
+    // Gentle breeze sway on hanging faction archway banners + Custom GLSL Sky, Fluid & Puddle Shaders
     for (let i = 0; i < this.bannerMeshes.length; i++) {
       this.bannerMeshes[i].rotation.x = Math.sin(t * 2.1 + i * 1.3) * 0.06 + 0.03;
     }
-    if (this.fluidMesh && this.fluidMat) {
+    if (this.skyShaderMat) {
+      this.skyShaderMat.uniforms.uTime.value = t;
+      this.skyShaderMat.uniforms.uCamOffset.value = camCenterX;
+    }
+    if (this.puddleShaderMat) {
+      this.puddleShaderMat.uniforms.uTime.value = t;
+    }
+    if (this.fluidMesh && this.fluidShaderMat) {
       this.fluidMesh.position.y = -0.22 + Math.sin(t * 1.6) * 0.03;
-      const baseIntensity = this.stage.theme === 'kiln' ? 1.45 : 0.45;
-      this.fluidMat.emissiveIntensity = baseIntensity + Math.sin(t * 2.4) * 0.15;
+      this.fluidShaderMat.uniforms.uTime.value = t;
     }
 
-    // Pick up to 4 closest torch anchors to camCenterX without allocating arrays
+    // Pick up to 4 closest torch anchors to active camera world position without allocating arrays
     let assigned = 0;
     for (let i = 0; i < this.torchAnchors.length && assigned < this.torchLights.length; i++) {
       const a = this.torchAnchors[i];
-      if (Math.abs(a.x - camCenterX) < 16) {
+      if (Math.hypot(a.x - camFrame.x, a.z - camFrame.z) < 18) {
         const pl = this.torchLights[assigned];
         pl.position.set(a.x, a.y, a.z + 0.5);
-        pl.intensity = 2.2 + Math.sin(t * 12 + a.phase) * 0.4;
+        pl.intensity = 2.4 + Math.sin(t * 12 + a.phase) * 0.45;
         assigned++;
       }
     }
@@ -3587,10 +4514,32 @@ export class Hd2dSceneRenderer {
       this.torchLights[j].intensity = 0;
     }
 
-    // Pulse inlaid glowing magical courtyard runes
+    // Pulse inlaid glowing magical courtyard runes + breathe volumetric god-rays, sky clouds & fireflies
     for (let i = 0; i < this.runeMeshes.length; i++) {
       const r = this.runeMeshes[i];
       r.rotation.z = t * 0.18 * (i % 2 === 0 ? 1 : -1);
+    }
+    for (let i = 0; i < this.lightShafts.length; i++) {
+      const ls = this.lightShafts[i];
+      ls.mat.opacity = 0.48 + Math.sin(t * 0.85 + ls.phase) * 0.18;
+      ls.mesh.position.x = ls.baseX + Math.sin(t * 0.45 + ls.phase) * 0.28;
+    }
+    if (this.cloudRibbon) {
+      this.cloudRibbon.tex.offset.x = (t * 0.0045 + camCenterX * 0.004) % 1;
+    }
+    if (this.starPoints) {
+      const sm = this.starPoints.material as THREE.PointsMaterial;
+      sm.opacity = 0.58 + Math.sin(t * 1.4) * 0.16;
+    }
+    if (this.fireflyPoints && this.fireflyPositions) {
+      for (let i = 0; i < this.fireflySeeds.length; i++) {
+        const s = this.fireflySeeds[i];
+        const idx = i * 3;
+        this.fireflyPositions[idx] = s.x + Math.sin(t * s.speed + s.phase) * 0.55;
+        this.fireflyPositions[idx + 1] = s.y + Math.sin(t * (s.speed * 1.35) + s.phase * 1.7) * 0.34;
+        this.fireflyPositions[idx + 2] = s.z + Math.cos(t * (s.speed * 0.8) + s.phase) * 0.38;
+      }
+      this.fireflyPoints.geometry.attributes.position.needsUpdate = true;
     }
 
     // 2b. Animate Wind-Swaying Trees, Meadow Grass & 3-Layer Parallax Drifting Fog
@@ -3601,14 +4550,27 @@ export class Hd2dSceneRenderer {
       tr.group.rotation.x = Math.cos(t * 1.05 + tr.phase * 0.7) * tr.amp * 0.5;
     }
     if (this.grassInst && this.grassSeeds.length > 0) {
+      const heroW = this.simToWorld(state.player.x, state.player.y, state.player.z, this.tmpPathPos2);
+      const heroMoveBoost = state.player.action === 'dash' ? 1.0 : state.player.action === 'run' ? 0.65 : 0.2;
       for (let i = 0; i < this.grassSeeds.length; i++) {
         const gs = this.grassSeeds[i];
         const gustWave = Math.sin(t * 2.5 * windBoost + gs.x * 0.52 + gs.phase * 0.35);
+        // Art Pass II (Section 9): Disturbed vegetation bends away from hero footsteps & dashes!
+        const dxG = gs.x - heroW.x;
+        const dzG = gs.z - heroW.z;
+        const d2G = dxG * dxG + dzG * dzG;
+        let rustleZ = 0;
+        let rustleX = 0;
+        if (d2G < 3.6 && state.player.grounded) {
+          const push = (1 - Math.sqrt(d2G) / 1.9) * (0.55 + heroMoveBoost * 0.55);
+          rustleZ = (dxG >= 0 ? -1 : 1) * push;
+          rustleX = (dzG >= 0 ? 1 : -1) * push * 0.6;
+        }
         this.grassDummy.position.set(gs.x, gs.y, gs.z);
         this.grassDummy.rotation.set(
-          Math.cos(t * 1.9 + gs.phase) * 0.09 * windBoost,
+          Math.cos(t * 1.9 + gs.phase) * 0.09 * windBoost + rustleX,
           gs.phase,
-          gustWave * 0.25 * windBoost
+          gustWave * 0.25 * windBoost + rustleZ
         );
         this.grassDummy.scale.setScalar(gs.scale);
         this.grassDummy.updateMatrix();
@@ -3625,37 +4587,34 @@ export class Hd2dSceneRenderer {
     for (let i = 0; i < this.ambientCount; i++) {
       const idx = i * 3;
       const ph = this.ambientPhases[i];
+      const spawnNearCam = (yVal: number) => {
+        const ds = (Math.random() - 0.5) * 30;
+        const dLat = -7 + Math.random() * 12;
+        this.ambientPositions[idx] = camFrame.x + camFrame.tx * ds + camFrame.rx * dLat;
+        this.ambientPositions[idx + 1] = yVal;
+        this.ambientPositions[idx + 2] = camFrame.z + camFrame.tz * ds + camFrame.rz * dLat;
+      };
       if (this.weather === 'snow') {
         this.ambientPositions[idx] += Math.sin(t * 1.4 + ph) * 0.016 - 0.012;
         this.ambientPositions[idx + 1] -= 0.036 + (i % 5) * 0.004;
-        if (this.ambientPositions[idx + 1] < 0.05) {
-          this.ambientPositions[idx] = camCenterX + (Math.random() - 0.5) * 30;
-          this.ambientPositions[idx + 1] = 8.6 + Math.random() * 1.8;
-        }
+        if (this.ambientPositions[idx + 1] < 0.05) spawnNearCam(8.6 + Math.random() * 1.8);
       } else if (this.weather === 'rain') {
         this.ambientPositions[idx] -= 0.08;
         this.ambientPositions[idx + 1] -= 0.28;
-        if (this.ambientPositions[idx + 1] < 0) {
-          this.ambientPositions[idx] = camCenterX + (Math.random() - 0.5) * 32;
-          this.ambientPositions[idx + 1] = 8.5 + Math.random() * 2;
-        }
+        if (this.ambientPositions[idx + 1] < 0) spawnNearCam(8.5 + Math.random() * 2);
       } else if (this.weather === 'embers') {
         this.ambientPositions[idx] += Math.sin(t * 2.4 + ph) * 0.014;
         this.ambientPositions[idx + 1] += 0.024;
-        if (this.ambientPositions[idx + 1] > 8.8) {
-          this.ambientPositions[idx] = camCenterX + (Math.random() - 0.5) * 30;
-          this.ambientPositions[idx + 1] = 0.15;
-        }
+        if (this.ambientPositions[idx + 1] > 8.8) spawnNearCam(0.15);
       } else {
         this.ambientPositions[idx] += Math.sin(t * 0.9 + ph) * 0.011;
         this.ambientPositions[idx + 1] += 0.008;
-        if (this.ambientPositions[idx + 1] > 8.5) {
-          this.ambientPositions[idx] = camCenterX + (Math.random() - 0.5) * 30;
-          this.ambientPositions[idx + 1] = 0.2;
-        }
+        if (this.ambientPositions[idx + 1] > 8.5) spawnNearCam(0.2);
       }
-      if (Math.abs(this.ambientPositions[idx] - camCenterX) > 18) {
-        this.ambientPositions[idx] = camCenterX + (Math.random() - 0.5) * 30;
+      if (
+        Math.hypot(this.ambientPositions[idx] - camFrame.x, this.ambientPositions[idx + 2] - camFrame.z) > 22
+      ) {
+        spawnNearCam(this.ambientPositions[idx + 1]);
       }
     }
     this.ambientPoints.geometry.attributes.position.needsUpdate = true;
@@ -3665,12 +4624,15 @@ export class Hd2dSceneRenderer {
         const d = this.rainDrops[i];
         d.x -= rawDt * 2.5;
         d.y -= d.spd * rawDt;
-        if (d.y < 0 || Math.abs(d.x - camCenterX) > 17) {
+        if (d.y < 0 || Math.hypot(d.x - camFrame.x, d.z - camFrame.z) > 20) {
           d.y = 8.6 + Math.random() * 2.4;
-          d.x = camCenterX + (Math.random() - 0.5) * 30;
+          const ds = (Math.random() - 0.5) * 30;
+          const dLat = -5 + Math.random() * 10;
+          d.x = camFrame.x + camFrame.tx * ds + camFrame.rx * dLat;
+          d.z = camFrame.z + camFrame.tz * ds + camFrame.rz * dLat;
         }
         this.rainDummy.position.set(d.x, d.y, d.z);
-        this.rainDummy.rotation.set(0, 0, -0.18);
+        this.rainDummy.rotation.set(0, camFrame.yaw, -0.18);
         this.rainDummy.updateMatrix();
         this.rainInst.setMatrixAt(i, this.rainDummy.matrix);
       }
@@ -3680,19 +4642,79 @@ export class Hd2dSceneRenderer {
         const sp = this.rainSplashPool[i];
         const cycle = (t * 2.2 + sp.phase) % 1;
         const sc = 0.4 + cycle * 2.3;
-        sp.mesh.position.set(camCenterX + sp.xOffset, 0.032, sp.z);
+        sp.mesh.position.set(
+          camFrame.x + camFrame.tx * sp.xOffset + camFrame.rx * sp.z,
+          0.032,
+          camFrame.z + camFrame.tz * sp.xOffset + camFrame.rz * sp.z
+        );
         sp.mesh.scale.set(sc, sc, 1);
         sp.mat.opacity = (1 - cycle) * 0.48;
       }
     }
 
-    // 4. Update Hero Crisp 80x72 Sprite Mesh in full 3D (X, Y, Z) Courtyard Coordinates!
-    const p = state.player;
-    const px3 = this.to3dX(p.x);
+    // 4. Update Hero Crisp 96x88 Sprite Mesh & Articulated Rigs in full 3D Curvilinear Courtyard Coordinates!
+    // In Inspection Studio Mode (F8), optional animation preview uses a cloned visual-only copy — NEVER alters gameplay!
+    const livePlayer = state.player;
+    let p = livePlayer;
+    let inspectYawOverride: number | null = null;
+    if (this.inspectCameraMode) {
+      const combatPreview = !['idle','live','run'].includes(this.inspectPreviewAnim);
+      this.inspectPreviewClock += rawDt * (this.slowCombat && combatPreview ? .3 : 1);
+      if (this.inspectAutoRotate) {
+        this.inspectRotationDeg = ((this.inspectRotationDeg + rawDt * 42 + 180) % 360) - 180;
+      }
+      inspectYawOverride = (this.inspectRotationDeg * Math.PI) / 180;
+      if (this.inspectPreviewAnim !== 'live') {
+        const clk = this.inspectPreviewClock;
+        const preview: PlayerEntity = { ...livePlayer, grounded: true, vy: 0, vz: 0 };
+        if (this.inspectPreviewAnim === 'idle') {
+          preview.action = 'idle';
+          preview.vx = 0;
+          preview.animTime = clk;
+          preview.actionTimer = 0;
+          preview.actionDuration = 0;
+        } else if (this.inspectPreviewAnim === 'run') {
+          preview.action = 'run';
+          preview.vx = 230 * livePlayer.facing;
+          preview.animTime = clk;
+          preview.actionTimer = 0;
+          preview.actionDuration = 0;
+        } else {
+          const sequence: [PlayerEntity['action'], number][] =
+            this.inspectPreviewAnim === 'attack' ? [['attack1',.18],['attack2',.19],['attack3',.24]] :
+            this.inspectPreviewAnim === 'dodge' ? [['dash',.17]] :
+            this.inspectPreviewAnim === 'heavy1' ? [['heavy1',.25]] :
+            this.inspectPreviewAnim === 'heavy2' ? [['heavy2',.30]] : [['heavyFinisher',.34]];
+          let elapsed = clk % (sequence.reduce((sum,step)=>sum+step[1],0)+.24);
+          preview.action = 'idle';
+          preview.actionTimer = preview.actionDuration = preview.vx = 0;
+          preview.animTime = clk;
+          for (const [move,duration] of sequence) {
+            if (elapsed < duration) {
+              preview.action = move;
+              preview.actionDuration = duration;
+              preview.actionTimer = this.alinaMode === 'foundry' ? elapsed : duration-elapsed;
+              preview.vx = move === 'dash' ? 340*livePlayer.facing : 0;
+              break;
+            }
+            elapsed -= duration;
+          }
+        }
+        p = preview;
+      }
+    }
+    const ps = this.to3dX(p.x);
     const py3 = this.to3dY(p.y);
-    const pz3 = this.to3dZ(p.z);
+    const pLat = this.to3dZ(p.z);
+    const pFrame = this.stagePath.sample(ps);
+    const pWorld = this.pathPos(ps, py3, pLat, this.tmpPathPos);
+    const px3 = pWorld.x;
+    const pz3 = pWorld.z;
     const frame = this.resolveHeroFrame(p);
-    const heroTex = getHeroSpriteTexture(p.hero, frame, state.heroAuraColor);
+    const heroTex =
+      p.hero === 'alina' && this.alinaMode === 'hdSprite'
+        ? getAlinaHighDetailTexture(frame, state.heroAuraColor)
+        : getHeroSpriteTexture(p.hero, frame, state.heroAuraColor);
     if (this.heroMat.map !== heroTex) {
       this.heroMat.map = heroTex;
       this.heroMat.emissiveMap = heroTex;
@@ -3704,10 +4726,96 @@ export class Hd2dSceneRenderer {
       p.action !== 'bellCast' &&
       p.action !== 'ultCast' &&
       Math.floor(t * 20) % 2 === 0;
-    this.heroMesh.visible = !blinkHide;
+    const useVoxelAlina =
+      this.alinaMode === 'voxel' && p.hero === 'alina' && Boolean(this.alinaVoxelRig);
+    const useHybridAlina =
+      this.alinaMode === 'hybrid' && p.hero === 'alina' && Boolean(this.alinaHybridRig);
+    const useFoundry = this.alinaMode === 'foundry' && p.hero === 'alina' && !!this.foundry?.ready;
+    if (this.foundry) this.foundry.root.visible = useFoundry && !blinkHide;
+    const useAlina3d = useFoundry || useVoxelAlina || useHybridAlina;
+    const activeRig = useFoundry ? this.foundry : useHybridAlina
+      ? this.alinaHybridRig
+      : useVoxelAlina
+        ? this.alinaVoxelRig
+        : null;
+
+    this.heroMesh.visible = !blinkHide && !useAlina3d;
+    if (this.alinaVoxelRig) this.alinaVoxelRig.root.visible = !blinkHide && useVoxelAlina;
+    if (this.alinaHybridRig) this.alinaHybridRig.root.visible = !blinkHide && useHybridAlina;
+
+    const footX = px3 + pFrame.rx * 0.06;
+    const footZ = pz3 + pFrame.rz * 0.06;
+    let debugLeftFootY = py3;
+    let debugRightFootY = py3;
+
+    if (activeRig) {
+      if (state.heroEquipment) {
+        activeRig.applyEquipment(state.heroEquipment);
+      }
+      // Compact scalar CharacterSurfaceState updated from authoritative EnvironmentalState!
+      if (state.envState) {
+        const cell = state.envState.getCell(p.x, p.z);
+        activeRig.updateSurfaceState(
+          {
+            moisture: cell ? cell.moisture : state.envState.getAmbientMoisture(),
+            soot: cell ? cell.scorch : 0,
+            snow: cell ? cell.snow : state.envState.getAmbientSnow(),
+            dirt: p.grounded && Math.abs(p.vx) > 40 ? 0.35 : 0.08,
+          },
+          rawDt
+        );
+      }
+      activeRig.root.position.set(footX, py3, footZ);
+      const animEvents = activeRig.update(p, t, pFrame.yaw, rawDt, inspectYawOverride);
+      const rigScale = activeRig.getVisualScale();
+      debugLeftFootY = py3 + animEvents.leftSoleLocalY * rigScale;
+      debugRightFootY = py3 + animEvents.rightSoleLocalY * rigScale;
+      // Volume IV (Section 7) & Vertical Slice: Footstep & landing physical grounding effects + stone audio foley!
+      if (animEvents.footstep || animEvents.landed) {
+        sound.playFootstep(this.stage.theme === 'camp' ? 'grass' : 'stone', animEvents.landed);
+      }
+      if (this.voxelDestruction && (animEvents.footstep || animEvents.landed)) {
+        const str = animEvents.landed ? 2.8 + animEvents.landStrength * 1.8 : 1.7;
+        const rad = animEvents.landed ? 1.8 : 1.05;
+        this.voxelDestruction.disturbDebrisNear(
+          pWorld,
+          rad,
+          { x: pFrame.tx * p.facing, z: pFrame.tz * p.facing },
+          str
+        );
+      }
+    }
+
+    // Pass III (Section 3): Movement, dashing, and landing disturb nearby loose settled debris!
+    if (
+      this.voxelDestruction &&
+      p.grounded &&
+      (Math.abs(p.vx) > 45 || Math.abs(p.vz || 0) > 35 || p.action === 'dash' || this.heroLandTimer > 0.08)
+    ) {
+      const kickR = p.action === 'dash' ? 1.9 : this.heroLandTimer > 0.08 ? 1.6 : 1.1;
+      const kickStr = p.action === 'dash' ? 3.8 : this.heroLandTimer > 0.08 ? 3.0 : 2.1;
+      this.voxelDestruction.disturbDebrisNear(
+        pWorld,
+        kickR,
+        { x: pFrame.tx * p.facing, z: pFrame.tz * p.facing },
+        kickStr
+      );
+    }
+    // Volume IV-B (P0): Consistent sole-contact ground baseline across Classic (A), Hi-Detail (B), Voxel (C) & Hybrid (D)!
+    // Classic 96x88 sprite boot soles sit 6px (6.8%) above bottom edge -> center at +1.14m;
+    // Hi-Detail 128x112 sprite boot soles sit flush at bottom row (y=111/112) -> center at +1.32m.
+    const spriteFootCenterY = p.hero === 'alina' && this.alinaMode === 'hdSprite' ? 1.32 : 1.14;
     const anchorOffsetX = 0.22 * p.facing;
-    this.heroMesh.position.set(px3 + anchorOffsetX, py3 + 1.24, pz3 + 0.06);
-    this.heroMesh.rotation.y = p.facing < 0 ? Math.PI : 0;
+    this.heroMesh.position.set(
+      px3 + pFrame.tx * anchorOffsetX + pFrame.rx * 0.06,
+      py3 + spriteFootCenterY,
+      pz3 + pFrame.tz * anchorOffsetX + pFrame.rz * 0.06
+    );
+    this.heroMesh.rotation.order = 'YXZ';
+    this.heroMesh.rotation.y =
+      inspectYawOverride !== null
+        ? pFrame.yaw + inspectYawOverride - Math.PI * 0.5
+        : pFrame.yaw + (p.facing < 0 ? Math.PI : 0);
 
     // Detect landing transition & decay weighted landing squash-and-stretch
     if (p.grounded && !this.heroWasGrounded) {
@@ -3816,8 +4924,9 @@ export class Hd2dSceneRenderer {
     const scaleX = 2.88 * (1 - totalStretch * 0.58);
     const scaleY = 2.64 * (1 + totalStretch);
     this.heroMesh.scale.set(scaleX, scaleY, 1);
-    this.heroMesh.position.x += poseShiftX;
-    this.heroMesh.position.y += 1.24 * totalStretch + poseShiftY;
+    this.heroMesh.position.x += pFrame.tx * poseShiftX;
+    this.heroMesh.position.z += pFrame.tz * poseShiftX;
+    this.heroMesh.position.y += spriteFootCenterY * totalStretch + poseShiftY;
     this.heroMesh.rotation.z = poseTiltZ;
 
     // Subtle atmospheric Z-depth tint: cooler shaded tone near rear ruin arches (Z=-142), warmer sunlit tone near front parapet (Z=+142)
@@ -3839,29 +4948,80 @@ export class Hd2dSceneRenderer {
         }
       }
     }
-    const heroShadowY = landingFloorY + 0.04;
+    // Volume IV-B (P0): Seat contact shadow & tactical ring tightly at ground plane (+0.018m / +0.021m)
+    // so they rest cleanly under boot soles without clipping upward through ankles!
+    const heroShadowY = landingFloorY + 0.018;
     const airGap3d = Math.max(0, py3 - landingFloorY);
-    const heroShadowScale = p.grounded ? 1.22 : Math.max(0.45, 1.12 - airGap3d * 0.14);
-    this.heroShadowMesh.position.set(px3, heroShadowY, pz3 + 0.06);
+    const heroShadowScale = p.grounded ? 1.18 : Math.max(0.45, 1.08 - airGap3d * 0.14);
+    this.heroShadowMesh.position.set(footX, heroShadowY, footZ);
     this.heroShadowMesh.scale.set(heroShadowScale, heroShadowScale * 0.52, 1);
+
+    // Vertical Slice: Update Cave / Building-Integrated Arch X-Ray Cutaways & Depth-Fail Hero Silhouette!
+    if (this.heroXRayMesh && this.heroXRayMat) {
+      this.heroXRayMesh.visible = !blinkHide;
+      this.heroXRayMesh.position.set(footX, py3 + 0.92, footZ);
+      this.heroXRayMat.color.set(state.heroAuraColor || '#5eead4');
+    }
+    for (let oi = 0; oi < this.xrayOccluders.length; oi++) {
+      const occ = this.xrayOccluders[oi];
+      const inside =
+        ps >= occ.sMin &&
+        ps <= occ.sMax &&
+        py3 >= occ.yMin &&
+        py3 <= occ.yMax &&
+        (p.z || 0) <= occ.zThreshold;
+      const targetOp = inside ? 0.16 : occ.baseOpacity;
+      occ.currentOpacity += (targetOp - occ.currentOpacity) * Math.min(1, rawDt * 10);
+      occ.mat.opacity = occ.currentOpacity;
+      occ.mat.depthWrite = occ.currentOpacity > 0.85;
+    }
+
+    if (this.inspectGroundDisc) {
+      const showDisc = this.inspectCameraMode && this.inspectLighting === 'neutral';
+      this.inspectGroundDisc.visible = showDisc;
+      if (showDisc) {
+        this.inspectGroundDisc.position.set(footX, landingFloorY + 0.012, footZ);
+      }
+    }
+
+    // Update optional F7 Character Grounding Debug Overlay
+    if (this.groundingDebug) {
+      this.tmpPathPos2.set(footX, py3, footZ);
+      this.groundingDebug.update({
+        simPos: pWorld,
+        modelOrigin: this.tmpPathPos2,
+        groundY: landingFloorY,
+        leftFootY: debugLeftFootY,
+        rightFootY: debugRightFootY,
+        sideVec: { x: pFrame.tx, z: pFrame.tz },
+      });
+    }
 
     // Update 0.8m Tactical Brasswright Base Ring + Courtyard Depth Crosshair + Airborne Plumb Line!
     this.heroBaseRingMat.color.set(state.heroAuraColor);
-    this.heroBaseRingMat.opacity = p.grounded ? 0.68 : 0.82;
-    this.heroBaseRingMesh.position.set(px3, landingFloorY + 0.046, pz3 + 0.06);
+    this.heroBaseRingMat.opacity = p.grounded ? 0.64 : 0.8;
+    this.heroBaseRingMesh.position.set(footX, landingFloorY + 0.021, footZ);
     const ringPulse = 1.62 + Math.sin(t * 4.2) * 0.05;
     this.heroBaseRingMesh.scale.set(ringPulse, ringPulse * 0.82, 1);
     this.heroBaseRingMesh.rotation.z = t * 0.45;
 
     this.heroDepthRailMat.color.set(state.heroAuraColor);
-    this.heroDepthRailMesh.position.set(px3, 0.024, 0);
+    this.heroDepthRailMesh.position.set(pFrame.x, 0.024, pFrame.z);
+    this.heroDepthRailMesh.rotation.order = 'YXZ';
+    this.heroDepthRailMesh.rotation.y = pFrame.yaw;
+    this.heroDepthRailMesh.rotation.x = -Math.PI / 2;
+
     this.heroLaneStripMat.color.set(state.heroAuraColor);
-    this.heroLaneStripMesh.position.set(px3, landingFloorY + 0.042, pz3 + 0.06);
+    this.heroLaneStripMesh.position.set(footX, landingFloorY + 0.042, footZ);
+    this.heroLaneStripMesh.rotation.order = 'YXZ';
+    this.heroLaneStripMesh.rotation.y = pFrame.yaw;
+    this.heroLaneStripMesh.rotation.x = -Math.PI / 2;
 
     if (airGap3d > 0.14) {
       this.heroPlumbMesh.visible = true;
       this.heroPlumbMat.color.set(state.heroAuraColor);
-      this.heroPlumbMesh.position.set(px3, landingFloorY + airGap3d * 0.5 + 0.05, pz3 + 0.06);
+      this.heroPlumbMesh.position.set(footX, landingFloorY + airGap3d * 0.5 + 0.05, footZ);
+      this.heroPlumbMesh.rotation.y = pFrame.yaw;
       this.heroPlumbMesh.scale.set(0.055, airGap3d, 1);
     } else {
       this.heroPlumbMesh.visible = false;
@@ -3876,30 +5036,59 @@ export class Hd2dSceneRenderer {
     this.heroAuraMesh.visible = activeSpecialAura;
     this.heroAuraMat.color.set(state.heroAuraColor);
     this.heroAuraMat.opacity = activeSpecialAura ? 0.38 : 0;
-    this.heroAuraMesh.position.set(px3, py3 + 1.15, pz3 - 0.08);
-    this.heroGroundLight.position.set(px3, py3 + 0.28, pz3 + 0.35);
+    this.heroAuraMesh.position.set(px3 - pFrame.rx * 0.08, py3 + 1.15, pz3 - pFrame.rz * 0.08);
+    this.heroAuraMesh.rotation.y = pFrame.yaw;
+    this.heroGroundLight.position.set(px3 + pFrame.rx * 0.35, py3 + 0.28, pz3 + pFrame.rz * 0.35);
     this.heroGroundLight.color.set(0xfbbf24);
 
     // 4b. Artificial Bell 3D Harmonic Courtyard Shockwave & Dynamic Flash Light
     if (state.bellShockwave) {
       const bw = state.bellShockwave;
-      const bx3 = this.to3dX(bw.x);
-      const by3 = Math.max(0.05, this.to3dY(bw.y) + 0.05);
-      const bz3 = this.to3dZ(bw.z ?? 0);
+      const bwWorld = this.simToWorld(bw.x, bw.y, bw.z ?? 0, this.tmpPathPos2);
+      const bx3 = bwWorld.x;
+      const by3 = Math.max(0.05, bwWorld.y + 0.05);
+      const bz3 = bwWorld.z;
       const radius = 1.6 + bw.progress * 17.5;
       const fade = Math.max(0, 1 - bw.progress);
       this.bellWaveMesh.visible = true;
-      this.bellWaveMat.color.set(bw.color);
-      this.bellWaveMat.opacity = fade * 0.92;
+      this.bellWaveMat.uniforms.uProgress.value = bw.progress;
+      this.bellWaveMat.uniforms.uTime.value = t;
+      this.bellWaveMat.uniforms.uColor.value.set(bw.color);
+      this.bellWaveMat.uniforms.uGlowColor.value.set(bw.glowColor);
+      this.bellWaveMat.uniforms.uOpacity.value = fade * 0.96;
       this.bellWaveMesh.position.set(bx3, by3, bz3);
       this.bellWaveMesh.scale.set(radius, radius, 1);
-      this.bellWaveMesh.rotation.z = bw.progress * 2.4;
+      this.bellWaveMesh.rotation.z = bw.progress * 1.8;
+
+      // Rising 3D cast-bronze acoustic resonance ring accompanying the shattering bell
+      this.bellHaloRingMesh.visible = true;
+      this.bellHaloRingMat.color.set(bw.glowColor);
+      this.bellHaloRingMat.opacity = fade * 0.85;
+      const ringRadius = 0.9 + bw.progress * 10.5;
+      this.bellHaloRingMesh.position.set(bx3, by3 + 0.55 + bw.progress * 2.1, bz3);
+      this.bellHaloRingMesh.scale.set(ringRadius, ringRadius, 1 + bw.progress * 0.8);
 
       this.bellFlashLight.position.set(bx3, by3 + 2.4, bz3 + 2.0);
       this.bellFlashLight.color.set(bw.color);
-      this.bellFlashLight.intensity = fade * 16.0;
+      this.bellFlashLight.intensity = fade * 18.0;
+
+      // Phase D & Art Pass II: Bell shockwave reverberates against destructible pillars & stamps scorch mark!
+      if (this.voxelDestruction && bw.progress > 0.08 && bw.progress < 0.35) {
+        this.voxelDestruction.applyAreaImpact(
+          bwWorld,
+          4.2,
+          { x: 0, y: 3.4, z: 1.5 },
+          t,
+          0.35
+        );
+        if (t - this.lastScorchTime > 0.6) {
+          this.lastScorchTime = t;
+          this.voxelDestruction.addScorchMark(bwWorld, 1.45, Math.max(0, bwWorld.y));
+        }
+      }
     } else {
       this.bellWaveMesh.visible = false;
+      this.bellHaloRingMesh.visible = false;
       this.bellFlashLight.intensity = 0;
     }
 
@@ -3940,8 +5129,16 @@ export class Hd2dSceneRenderer {
         const z = state.aoeZones[i];
         const fade = Math.min(1, z.life / 0.55);
         const r3d = z.radius * WORLD_SCALE;
+        const zp = this.simToWorld(z.x, z.y, z.z, this.tmpPathPos2);
         slot.group.visible = true;
-        slot.group.position.set(this.to3dX(z.x), Math.max(0, this.to3dY(z.y)), this.to3dZ(z.z));
+        slot.group.position.set(zp.x, Math.max(0, zp.y), zp.z);
+        if (this.voxelDestruction && z.life > 0.15) {
+          this.voxelDestruction.applyAreaImpact(zp, Math.min(3.2, r3d), { x: 0, y: 2.8, z: 1.2 }, t, 0.45);
+          if ((z.hero === 'alina' || z.hero === 'vespera') && t - this.lastScorchTime > 0.85) {
+            this.lastScorchTime = t;
+            this.voxelDestruction.addScorchMark(zp, Math.min(1.5, r3d * 0.55), Math.max(0, zp.y));
+          }
+        }
         slot.discMat.color.set(z.color);
         slot.discMat.opacity = 0.78 * fade;
         slot.discMesh.scale.set(r3d * 2, r3d * 2, 1);
@@ -4003,8 +5200,9 @@ export class Hd2dSceneRenderer {
       if (i < state.ultimateStrikes.length) {
         const u = state.ultimateStrikes[i];
         const ratio = Math.max(0, u.life / u.maxLife);
+        const up = this.simToWorld(u.x, u.y, u.z, this.tmpPathPos2);
         slot.group.visible = true;
-        slot.group.position.set(this.to3dX(u.x), Math.max(0, this.to3dY(u.y)), this.to3dZ(u.z));
+        slot.group.position.set(up.x, Math.max(0, up.y), up.z);
         slot.pillarMat.color.set(u.color);
         slot.pillarMat.opacity = ratio * 0.62;
         const wScale = (1.35 - ratio * 0.35) * (u.kind === 'solarPillar' ? 1.5 : 1.1);
@@ -4051,12 +5249,15 @@ export class Hd2dSceneRenderer {
         }
         slot.mat.color.set(img.tint);
         slot.mat.opacity = img.alpha * 0.48;
+        const imgS = this.to3dX(img.x);
+        const imgF = this.stagePath.sample(imgS);
+        const imgP = this.pathPos(imgS, this.to3dY(img.y) + 1.24, this.to3dZ(img.z ?? 0) + 0.02);
         slot.mesh.position.set(
-          this.to3dX(img.x) + 0.22 * img.facing,
-          this.to3dY(img.y) + 1.24,
-          this.to3dZ(img.z ?? 0) + 0.02
+          imgP.x + imgF.tx * 0.22 * img.facing,
+          imgP.y,
+          imgP.z + imgF.tz * 0.22 * img.facing
         );
-        slot.mesh.rotation.y = img.facing < 0 ? Math.PI : 0;
+        slot.mesh.rotation.y = imgF.yaw + (img.facing < 0 ? Math.PI : 0);
         slot.mesh.scale.set(2.88, 2.64, 1);
       } else {
         slot.mesh.visible = false;
@@ -4101,7 +5302,12 @@ export class Hd2dSceneRenderer {
         const ring = new THREE.Mesh(this.unitPlaneGeo, ringMat);
         ring.rotation.x = -Math.PI / 2;
         this.scene.add(mesh, shadow, ring);
-        entry = { mesh, mat, shadow, ring, ringMat };
+        let foundryRig: FoundryEnemy | undefined;
+        if (e.kind === 'brigand' || e.kind === 'bossBrigand') {
+          foundryRig = new FoundryEnemy(e.isBoss, Boolean(e.isElite), !this.isSoftwareGl);
+          this.scene.add(foundryRig.root);
+        }
+        entry = { mesh, mat, shadow, ring, ringMat, foundryRig };
         this.enemyMeshes.set(e.id, entry);
       }
 
@@ -4130,9 +5336,12 @@ export class Hd2dSceneRenderer {
         entry.mat.emissiveIntensity = 0.04;
       }
 
-      const ex3 = this.to3dX(e.x);
+      const es = this.to3dX(e.x);
+      const eFrame = this.stagePath.sample(es);
       const ey3 = this.to3dY(e.y);
-      const ez3 = this.to3dZ(e.z);
+      const ePos = this.pathPos(es, ey3, this.to3dZ(e.z), this.tmpPathPos2);
+      const ex3 = ePos.x;
+      const ez3 = ePos.z;
       const ezNorm = Math.max(-1, Math.min(1, (e.z || 0) / 142));
       entry.mat.color.setRGB(
         0.77 + ezNorm * 0.065,
@@ -4142,13 +5351,34 @@ export class Hd2dSceneRenderer {
       const eliteMult = e.isElite ? 1.14 : 1.0;
       const sizeH = (e.isBoss ? 3.38 : 2.24) * eliteMult;
       const sizeW = (e.isBoss ? 3.66 : 2.24) * eliteMult;
-      entry.mesh.position.set(ex3, ey3 + sizeH * 0.47, ez3);
-      entry.mesh.rotation.y = e.facing < 0 ? Math.PI : 0;
+      const use3dEnemy = Boolean(entry.foundryRig?.ready);
+      entry.mesh.position.set(ex3, ey3 + sizeH * 0.48, ez3);
+      entry.mesh.rotation.y = eFrame.yaw + (e.facing < 0 ? Math.PI : 0);
       entry.mesh.scale.set(sizeW, sizeH, 1);
-      entry.mesh.visible = true;
+      entry.mesh.visible = !use3dEnemy;
 
-      const sScale = Math.max(0.4, (e.isBoss ? 1.8 : e.isElite ? 1.25 : 1.05) - ey3 * 0.12);
-      const enemyShadowY = e.grounded && ey3 > 0.1 ? ey3 + 0.04 : 0.04;
+      if (entry.foundryRig) {
+        entry.foundryRig.root.visible = use3dEnemy;
+        if (use3dEnemy) {
+          entry.foundryRig.root.position.set(ex3, ey3, ez3);
+          entry.foundryRig.update(e, eFrame.yaw, rawDt, t);
+        }
+      }
+
+      // Volume IV-B (P0): Resolve enemy ground/platform elevation identically to player grounding!
+      let enemyFloorY = 0;
+      if ((e.z || 0) <= 24) {
+        for (let pi = 0; pi < this.platforms.length; pi++) {
+          const plat = this.platforms[pi];
+          if (e.x >= plat.x - 10 && e.x <= plat.x + plat.w + 10 && e.y <= plat.y + 8) {
+            const platTop3d = this.to3dY(plat.y);
+            if (platTop3d > enemyFloorY) enemyFloorY = platTop3d;
+          }
+        }
+      }
+      const enemyAirGap = Math.max(0, ey3 - enemyFloorY);
+      const sScale = Math.max(0.4, (e.isBoss ? 1.8 : e.isElite ? 1.25 : 1.05) - enemyAirGap * 0.12);
+      const enemyShadowY = enemyFloorY + 0.018;
       entry.shadow.position.set(ex3, enemyShadowY, ez3);
       entry.shadow.scale.set(sScale, sScale * 0.5, 1);
       entry.shadow.visible = true;
@@ -4168,6 +5398,7 @@ export class Hd2dSceneRenderer {
     }
     for (const [id, entry] of this.enemyMeshes.entries()) {
       if (!activeEnemyIds.has(id)) {
+        entry.foundryRig?.dispose();
         this.scene.remove(entry.mesh, entry.shadow, entry.ring);
         entry.mat.dispose();
         entry.ringMat.dispose();
@@ -4175,11 +5406,40 @@ export class Hd2dSceneRenderer {
       }
     }
 
-    // 7. Update 3D Props (Chests, Relics, Bell Caches, Campfires, Ore, Crates, Portals)
+    // 7. Update 3D Props (Chests, Relics, Bell Caches, Campfires, Ore, Voxel Destructible Crates, Diegetic Entrances/Exits)
     for (const prop of state.props) {
       const vis = this.getOrCreatePropVisual(prop);
-      if (
-        prop.kind === 'crate' ||
+      if (prop.kind === 'crate') {
+        const dInst = this.voxelDestruction?.getByPropId(prop.id);
+        const prevHp = this.propLastHp.get(prop.id) ?? prop.hp;
+        if (dInst && this.voxelDestruction) {
+          if (prop.opened && !this.propShattered.has(prop.id)) {
+            this.propShattered.add(prop.id);
+            this.voxelDestruction.shatterAll(
+              dInst,
+              { x: pFrame.tx * p.facing * 2.6, y: 3.4, z: pFrame.tz * p.facing * 2.6 + 0.8 },
+              22
+            );
+          } else if (!prop.opened && prop.hp < prevHp) {
+            const impactPos = this.simToWorld(
+              prop.x - p.facing * 12,
+              prop.y - 24,
+              prop.z ?? -32,
+              this.tmpPathPos2
+            );
+            this.voxelDestruction.applyImpact(
+              dInst,
+              impactPos,
+              0.42,
+              { x: pFrame.tx * p.facing * 2.4, y: 2.8, z: pFrame.tz * p.facing * 2.4 + 0.6 },
+              12,
+              t
+            );
+          }
+        }
+        this.propLastHp.set(prop.id, prop.hp);
+        vis.group.visible = !prop.opened;
+      } else if (
         prop.kind === 'ore' ||
         prop.kind === 'herb' ||
         prop.kind === 'relic' ||
@@ -4191,16 +5451,36 @@ export class Hd2dSceneRenderer {
         vis.group.visible = true;
       }
       if (prop.kind === 'secretDoor') {
-        if (vis.lidMesh) vis.lidMesh.visible = !prop.opened;
+        if (vis.lidMesh) {
+          // Smoothly retract concealed masonry slab downward into the threshold when opened
+          const targetY = prop.opened ? -1.85 : 0.08;
+          vis.lidMesh.position.y += (targetY - vis.lidMesh.position.y) * Math.min(1, rawDt * 6.5);
+          vis.lidMesh.visible = vis.lidMesh.position.y > -1.72;
+        }
         if (vis.glowMesh) {
-          vis.glowMesh.visible = !prop.opened;
-          vis.glowMesh.rotation.y = t * 2.1;
-          vis.glowMesh.position.y = 1.08 + Math.sin(t * 3.5) * 0.08;
+          const mat = vis.glowMesh.material as THREE.MeshBasicMaterial;
+          // Subtle warm interior hearth draft when sealed; warmer inviting glow once opened!
+          const pulse = Math.sin(t * 2.4 + prop.id) * 0.05;
+          mat.opacity = prop.opened ? 0.34 + pulse : 0.14 + pulse * 0.6;
         }
       }
       if (prop.kind === 'sideQuestKey' && vis.glowMesh) {
         vis.glowMesh.rotation.y = t * 2.6;
         vis.glowMesh.position.y = 0.96 + Math.sin(t * 4.2) * 0.14;
+      }
+      if (prop.kind === 'loreTablet' && vis.glowMesh) {
+        vis.glowMesh.rotation.y = t * 1.8;
+        vis.glowMesh.position.y = 2.16 + Math.sin(t * 3.0 + prop.glowPhase) * 0.1;
+        vis.glowMesh.scale.setScalar(prop.opened ? 0.65 : 1.0);
+      }
+      if (prop.kind === 'tollBell' && vis.pivotGroup) {
+        const strikeAmp = prop.hitFlash > 0 ? Math.min(0.62, prop.hitFlash * 0.28) : 0.04;
+        const freq = prop.hitFlash > 0 ? 11.5 : 2.1;
+        vis.pivotGroup.rotation.z = Math.sin(t * freq + prop.id) * strikeAmp;
+        if (vis.glowMesh && vis.glowMesh instanceof THREE.Mesh) {
+          const bMat = vis.glowMesh.material as THREE.MeshStandardMaterial;
+          bMat.emissiveIntensity = prop.hitFlash > 0 ? 0.85 : 0.22 + Math.sin(t * 2.6) * 0.08;
+        }
       }
       if (prop.kind === 'chest' && vis.lidMesh) {
         vis.lidMesh.rotation.x = prop.opened ? -1.1 : 0;
@@ -4237,7 +5517,9 @@ export class Hd2dSceneRenderer {
       const tex = npc.isHero
         ? getHeroSpriteTexture(
             npc.kind as HeroId,
-            Math.floor(t * 2.1 + npc.x * 0.01) % 2 === 0 ? 'idle0' : 'idle1',
+            (['idle0', 'idle1', 'idle2', 'idle3'] as HeroFrameKey[])[
+              Math.floor(t * 3.4 + npc.x * 0.01) % 4
+            ],
             '#d9a441'
           )
         : getNpcSpriteTexture(
@@ -4309,15 +5591,19 @@ export class Hd2dSceneRenderer {
         const isLinear = pr.kind === 'arrow' || pr.kind === 'bolt';
         slot.mesh.geometry = isLinear ? this.projArrowGeo : this.projOrbGeo;
         slot.mat.color.set(pr.color);
-        slot.mesh.position.set(this.to3dX(pr.x), this.to3dY(pr.y), this.to3dZ(pr.z ?? 0) + 0.12);
-        if (isLinear) {
-          slot.mesh.rotation.set(0, 0, Math.atan2(-pr.vy, pr.vx));
-          slot.mesh.scale.set(pr.kind === 'bolt' ? 1.45 : 1.25, 1.0, 1.0);
-        } else {
-          slot.mesh.rotation.set(t * 6, t * 8, 0);
-          const sc = Math.max(0.75, pr.radius / 9.5);
-          slot.mesh.scale.set(sc, sc, sc);
-        }
+      const prS = this.to3dX(pr.x);
+      const prFrame = this.stagePath.sample(prS);
+      const prPos = this.pathPos(prS, this.to3dY(pr.y), this.to3dZ(pr.z ?? 0) + 0.12, this.tmpPathPos2);
+      slot.mesh.position.set(prPos.x, prPos.y, prPos.z);
+      if (isLinear) {
+        slot.mesh.rotation.order = 'YXZ';
+        slot.mesh.rotation.set(0, prFrame.yaw, Math.atan2(-pr.vy, pr.vx));
+        slot.mesh.scale.set(pr.kind === 'bolt' ? 1.45 : 1.25, 1.0, 1.0);
+      } else {
+        slot.mesh.rotation.set(t * 6, t * 8, 0);
+        const sc = Math.max(0.75, pr.radius / 9.5);
+        slot.mesh.scale.set(sc, sc, sc);
+      }
       } else {
         slot.mesh.visible = false;
       }
@@ -4336,7 +5622,8 @@ export class Hd2dSceneRenderer {
         const orb = state.orbs[i];
         slot.mesh.visible = true;
         slot.mat.color.setHex(orb.hue === 'amber' ? 0xfbbf24 : orb.hue === 'silver' ? 0x5eead4 : 0xfb7185);
-        slot.mesh.position.set(this.to3dX(orb.x), this.to3dY(orb.y), this.to3dZ(orb.z ?? 0) + 0.1);
+        const orbPos = this.simToWorld(orb.x, orb.y, orb.z ?? 0, this.tmpPathPos2, 0, 0.1);
+        slot.mesh.position.set(orbPos.x, orbPos.y, orbPos.z);
         slot.mesh.rotation.y = t * 5 + orb.id;
         slot.mesh.scale.setScalar(1.35);
       } else {
@@ -4385,11 +5672,15 @@ export class Hd2dSceneRenderer {
           slot.icon.material.needsUpdate = true;
         }
         slot.beamMat.color.set(style.beam);
-        slot.group.position.set(
-          this.to3dX(drop.x),
-          this.to3dY(drop.y) + Math.sin(t * 4.5 + drop.id) * 0.08,
-          this.to3dZ(drop.z ?? 0) + 0.14
+        const dropPos = this.simToWorld(
+          drop.x,
+          drop.y,
+          drop.z ?? 0,
+          this.tmpPathPos2,
+          Math.sin(t * 4.5 + drop.id) * 0.08,
+          0.14
         );
+        slot.group.position.set(dropPos.x, dropPos.y, dropPos.z);
         slot.group.rotation.y = t * 1.4;
       } else {
         slot.group.visible = false;
@@ -4410,7 +5701,8 @@ export class Hd2dSceneRenderer {
         slot.mesh.visible = true;
         slot.mat.color.set(pt.color);
         slot.mat.opacity = Math.max(0, Math.min(1, pt.life / pt.maxLife));
-        slot.mesh.position.set(this.to3dX(pt.x), this.to3dY(pt.y), this.to3dZ(pt.z ?? 0) + 0.16);
+        const ptPos = this.simToWorld(pt.x, pt.y, pt.z ?? 0, this.tmpPathPos2, 0, 0.16);
+        slot.mesh.position.set(ptPos.x, ptPos.y, ptPos.z);
         if (pt.kind === 'shard') {
           slot.mesh.rotation.set(pt.rot || 0, (pt.rot || 0) * 1.4, pt.rot || 0);
           slot.mesh.scale.set(pt.size * 0.26, pt.size * 0.14, pt.size * 0.2);
@@ -4426,15 +5718,578 @@ export class Hd2dSceneRenderer {
       }
     }
 
+    // 11b. Pass III: Consume Authoritative EnvironmentalState (weather moisture + impacts) & step destruction pool
+    if (state.envState) {
+      const envMoisture = state.envState.getAmbientMoisture();
+      this.volumetricBenchmarkRenderer?.setWeatherMoisture(envMoisture);
+      this.voxelDestruction?.setWeatherMoisture(envMoisture);
+      const envStats = state.envState.getStats();
+      this.lastEnvStats.activeCells = envStats.activeCells;
+      this.lastEnvStats.scorchedCells = envStats.scorchedCells;
+
+      const impacts = state.envState.drainImpacts();
+      if (this.voxelDestruction && impacts.length > 0) {
+        for (const imp of impacts) {
+          const wp = this.simToWorld(imp.simX, imp.simY, imp.simZ, this.tmpPathPos2);
+          if (imp.kind === 'fire' || imp.kind === 'bell') {
+            this.voxelDestruction.addScorchMark(wp, Math.min(1.6, imp.radiusPx * WORLD_SCALE * 0.4), Math.max(0, wp.y));
+          }
+          this.voxelDestruction.applyAreaImpact(
+            wp,
+            Math.max(1.4, imp.radiusPx * WORLD_SCALE * 0.75),
+            { x: imp.impulseX, y: imp.impulseY, z: imp.impulseZ },
+            t,
+            0.22
+          );
+        }
+      }
+    }
+
+    if (this.voxelDestruction) {
+      for (let i = 0; i < state.slashArcs.length; i++) {
+        const arc = state.slashArcs[i];
+        if (arc.life > arc.maxLife * 0.6) {
+          const arcPos = this.simToWorld(arc.x, arc.y, arc.z ?? 0, this.tmpPathPos2);
+          const radius = Math.max(1.3, (arc.radiusX * WORLD_SCALE) * 0.95);
+          this.voxelDestruction.applyAreaImpact(
+            arcPos,
+            radius,
+            { x: pFrame.tx * arc.facing * 2.8, y: 2.9, z: pFrame.tz * arc.facing * 2.8 + 1.0 },
+            t,
+            0.22
+          );
+        }
+      }
+      this.voxelDestruction.update(rawDt);
+    }
+
     // 12. Render 3D WebGL Scene (EffectComposer with Bloom + Tilt-Shift DOF on GPU, direct on Software WebGL)
+    const nowPerf = performance.now();
+    if (this.lastFramePerfMs > 0) {
+      const dtMs = nowPerf - this.lastFramePerfMs;
+      if (dtMs > 0.5 && dtMs < 250) {
+        this.perfFrameSamples.push(dtMs);
+        if (this.perfFrameSamples.length > 120) this.perfFrameSamples.shift();
+      }
+    }
+    this.lastFramePerfMs = nowPerf;
+
     if (this.composer && !this.isSoftwareGl) {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
     }
+    this.lastRenderCalls = this.renderer.info.render.calls;
+    this.lastRenderTriangles = this.renderer.info.render.triangles;
 
     // 13. Render Crisp Unblurred 2D Overlay (Aiming Reticle, Slash Arcs, Enemy HP, Loot Labels, Damage Numbers)
     this.render2dOverlay(state);
+  }
+
+  /**
+   * Project Volumetric — Art Pass II Full Mossbound Tollhouse Benchmark Composition.
+   *
+   * Replaces repetitive primitive archways across the ENTIRE curved Tollhouse corridor
+   * using the 27-asset Architectural & Environmental Storytelling Library organized into
+   * 5 distinct handcrafted landmarks, plus 4 localized destructible pillars and live
+   * Alina Approach A (Hi-Bit Sprite) vs Approach C (Voxel Rig) comparison (`F10`).
+   */
+  private buildTollhouseVolumetricBenchmark() {
+    const lib = getTollhouseVoxelLibrary();
+    const arch = getTollhouseArchitectureKit();
+    const story = getTollhouseStoryProps();
+    const vr = new VoxelRenderer('MossboundVolumetricBenchmark');
+    const cast = !this.isSoftwareGl;
+    const recv = !this.isSoftwareGl;
+    const len = this.worldLen3d;
+
+    const placeOnPath = (
+      asset: typeof lib.stoneWall,
+      s: number,
+      y: number,
+      lat: number,
+      localRotY = 0,
+      scale = 1,
+      castS = cast,
+      recvS = recv
+    ): VoxelPlacement => {
+      const f = this.stagePath.sample(s);
+      const wp = this.pathPos(s, y, lat);
+      return {
+        asset,
+        position: [wp.x, wp.y, wp.z],
+        rotationY: f.yaw + localRotY,
+        scale,
+        castShadow: castS,
+        receiveShadow: recvS,
+      };
+    };
+
+    const placements: VoxelPlacement[] = [];
+
+    // 1. Non-repeating Rear Ruin Elevation with organic vista breaks (reduces repetitive arch/pillar cadence!)
+    const secretAlcoveS = len * 0.45;
+    const rearSequence = [
+      // Landmark I: Broken Outer Tollgate (tight guard cluster opening to sunlit vista!)
+      { s: 4.0, asset: arch.walls[0], lat: -4.2, rot: 0 },
+      { s: 10.6, asset: arch.intactArches[0], lat: -4.1, rot: 0 },
+      { s: 17.4, asset: arch.constructedGuardWall, lat: -4.2, rot: 0 },
+      // Scenic vista gap 22..29m framing distant layered alpine silhouettes!
+      // Landmark II: Overturned Caravan Bend (+28° curve)
+      { s: 29.8, asset: arch.damagedWalls[3], lat: -4.2, rot: 0 },
+      { s: 36.8, asset: arch.intactArches[1], lat: -4.1, rot: 0 },
+      { s: 43.2, asset: arch.walls[3], lat: -4.2, rot: 0 },
+      // Landmark III: Sunken Viaduct & Watchman's Stand (-22° counter-bend, irregular ruin spacing)
+      { s: 57.6, asset: arch.brokenArches[1], lat: -4.15, rot: 0 },
+      { s: 65.2, asset: arch.damagedWalls[0], lat: -4.2, rot: 0 },
+      // Open overgrown valley view 69..75m
+      { s: 76.2, asset: arch.brokenArches[2], lat: -4.1, rot: 0 },
+      // Landmark IV: Inner Toll-Master's Courtyard (+20° approach to road-straddling Exit Gatehouse)
+      { s: 83.4, asset: arch.constructedGuardWall, lat: -4.2, rot: Math.PI },
+      { s: 91.2, asset: arch.intactArches[2], lat: -4.1, rot: 0 },
+      { s: 98.4, asset: arch.damagedWalls[1], lat: -4.2, rot: 0 },
+      { s: 108.4, asset: arch.damagedWalls[2], lat: -4.2, rot: 0 },
+    ];
+
+    for (const item of rearSequence) {
+      if (item.s > len - 7.5) continue;
+      if (Math.abs(item.s - secretAlcoveS) < 3.4) continue; // Keep concealed postern door flush & unblocked!
+      placements.push(placeOnPath(item.asset, item.s, 0, item.lat, item.rot));
+    }
+
+    // Flank the concealed ground-level secret postern door (~45% len) tightly with stepped & overgrown stone walls
+    if (secretAlcoveS > 12 && secretAlcoveS < len - 12) {
+      placements.push(placeOnPath(arch.walls[4], secretAlcoveS - 3.9, 0, -4.1, 0));
+      placements.push(placeOnPath(arch.walls[5], secretAlcoveS + 3.9, 0, -4.1, Math.PI));
+    }
+
+    // 2. Irregularly Grouped Architectural Pillars (avoids mechanical picket-fence rhythm)
+    const pillarSpots = [
+      { s: 7.1, asset: arch.pillars[2], rot: 0.2 },
+      { s: 14.5, asset: arch.pillars[0], rot: 0 },
+      { s: 33.0, asset: arch.pillars[1], rot: 0 },
+      { s: 47.2, asset: arch.pillars[2], rot: 2.1 },
+      { s: 61.5, asset: arch.pillars[3], rot: 0.7 },
+      { s: 87.2, asset: arch.pillars[0], rot: 0 },
+      { s: 102.4, asset: arch.pillars[2], rot: 1.6 },
+    ];
+    for (const ps of pillarSpots) {
+      if (ps.s < len - 7 && Math.abs(ps.s - secretAlcoveS) > 3.2) {
+        placements.push(placeOnPath(ps.asset, ps.s, 0, -3.25, ps.rot));
+      }
+    }
+
+    // 3. 5 Environmental Storytelling Vignettes (unmistakably an abandoned Aressian tollhouse!)
+    // Landmark I: Outer Tollgate (broken toll barrier, halted merchant cart, carved edict relief, cracked bronze chime)
+    placements.push(placeOnPath(story.tollBarrier, 5.4, 0, -2.75, 0.14));
+    placements.push(placeOnPath(lib.abandonedCart, 8.2, 0, -2.95, 0.22));
+    placements.push(placeOnPath(arch.carvedRelief, 12.2, 0.25, -3.55, 0));
+    placements.push(placeOnPath(lib.bronzeArtifact, 14.9, 0, -2.95, -0.18));
+    placements.push(placeOnPath(story.barrelSackCluster, 18.8, 0, -3.05, 0.4));
+
+    // Landmark II: Overturned Caravan Bend (crooked Silvervein signpost, coin scales & trade ledger desk, cargo spill)
+    if (len > 48) {
+      placements.push(placeOnPath(story.damagedSignpost, 26.8, 0, -2.9, -0.15));
+      placements.push(placeOnPath(story.coinScalesDesk, 36.8, 0, -3.15, 0.08));
+      placements.push(placeOnPath(story.barrelSackCluster, 39.2, 0, -2.95, -0.55));
+      placements.push(placeOnPath(lib.abandonedCart, 44.5, 0, -3.0, 2.85));
+    }
+
+    // Landmark III: Sunken Viaduct & Watchman's Stand (worn stone stairs, discarded halberd & cleft buckler)
+    if (len > 74) {
+      placements.push(placeOnPath(arch.stairs, 59.5, 0, -3.45, 0));
+      placements.push(placeOnPath(story.discardedGear, 65.2, 0, -2.95, -0.25));
+      placements.push(placeOnPath(arch.collapsedSection, 72.8, 0, -3.35, 0.2));
+    }
+
+    // Landmark IV: Inner Toll Courtyard before Gatehouse (second broken barrier, trade desk, relief, rubble)
+    if (len > 96) {
+      placements.push(placeOnPath(story.tollBarrier, 84.8, 0, -2.85, -0.18));
+      placements.push(placeOnPath(story.barrelSackCluster, 92.4, 0, -3.0, 1.1));
+      placements.push(placeOnPath(arch.collapsedSection, 100.8, 0, -3.4, -0.35));
+    }
+
+    // 4. Non-Uniform Masonry Threshold Slabs & Drainage Culverts (breaks up repetitive floor cadence!)
+    const floorOffsets = [5.4, 13.0, 22.8, 32.2, 41.0, 54.6, 66.8, 79.4, 90.2, 102.6];
+    for (let fi = 0; fi < floorOffsets.length; fi++) {
+      const fs = floorOffsets[fi];
+      if (fs >= len - 8) continue;
+      const floorAsset = fi % 3 === 1 ? arch.drainageCulvert : arch.floors[fi % arch.floors.length];
+      placements.push(placeOnPath(floorAsset, fs, -0.05, -2.35, (fi % 2) * Math.PI, 1, false, recv));
+    }
+
+    // 5. Rubble Clusters + Biome-Aware Vegetation (ferns, wildflowers, fallen mossy branches, low foreground framing)
+    for (let rs = 2.6, ri = 0; rs < len - 7; rs += 11.4, ri++) {
+      if (Math.abs(rs - secretAlcoveS) < 3.0) continue;
+      placements.push(placeOnPath(lib.rubblePile, rs, 0, -3.35, (ri * 1.45) % 6.28));
+    }
+    for (let vs = 4.6, vi = 0; vs < len - 6; vs += 5.4, vi++) {
+      const vegAsset =
+        vi % 3 === 0 ? story.wildflowerFern : vi % 3 === 1 ? lib.mossCluster : story.fallenBranch;
+      placements.push(placeOnPath(vegAsset, vs, 0, -3.28, (vi * 1.1) % 6.28, 1, false, recv));
+      // Low foreground framing accents along the front stone retaining parapet (strictly below combat height!)
+      if (vi % 2 === 0) {
+        const fgAsset = vi % 4 === 0 ? story.wildflowerFern : lib.mossCluster;
+        placements.push(placeOnPath(fgAsset, vs + 1.5, -0.18, 3.68, (vi * 1.9) % 6.28, 0.78, false, recv));
+      }
+    }
+
+    vr.populate(placements);
+    this.scene.add(vr.root);
+    this.volumetricBenchmarkRenderer = vr;
+
+    // Phase D: Register 4 localized destructible fractured limestone cover pillars along the curved Tollhouse
+    if (!this.voxelDestruction) {
+      this.voxelDestruction = new VoxelDestructionSystem(cast);
+      this.scene.add(this.voxelDestruction.root);
+    }
+    for (const spec of [
+      { id: 'tollhouse_dpillar_1', s: 9.4, lat: -2.25, rot: 0.3 },
+      { id: 'tollhouse_dpillar_2', s: 17.6, lat: -2.2, rot: 1.7 },
+      { id: 'tollhouse_dpillar_3', s: 33.8, lat: -2.25, rot: 2.5 },
+      { id: 'tollhouse_dpillar_4', s: 68.4, lat: -2.2, rot: 0.9 },
+    ]) {
+      if (spec.s > len - 8) continue;
+      const f = this.stagePath.sample(spec.s);
+      const wp = this.pathPos(spec.s, 0, spec.lat);
+      this.voxelDestruction.addDestructible({
+        id: spec.id,
+        template: lib.destructiblePillar,
+        position: [wp.x, wp.y, wp.z],
+        rotationY: f.yaw + spec.rot,
+        castShadow: cast,
+        receiveShadow: recv,
+        groundY: 0,
+      });
+    }
+
+    // Project Foundry (Phase 6): Coexisting Blender Architecture & Vegetation Benchmarks
+    this.loadTollhouseFoundryBenchmarks(len, cast, recv);
+
+    this.volumetricBenchmarkAvailable = true;
+    this.setVolumetricBenchmark(resolveInitialVolumetricEnabled(), false);
+
+    if (typeof window !== 'undefined') {
+      (window as unknown as Record<string, unknown>).__VOLUMETRIC_DEBUG__ = {
+        getTelemetry: () => this.getBenchmarkTelemetry(),
+        setEnabled: (enabled: boolean) => this.setVolumetricBenchmark(enabled, true),
+        toggle: () => this.setVolumetricBenchmark(!this.volumetricBenchmarkEnabled, true),
+        cycleAlinaMode: () => this.cycleAlinaComparisonMode(),
+        setAlinaMode: (m: CharacterRenderMode) => this.setAlinaComparisonMode(m),
+        toggleInspectCamera: () => this.toggleInspectCamera(),
+        updateInspectStudio: (patch: {
+          active?: boolean;
+          distance?: number;
+          rotationDeg?: number;
+          autoRotate?: boolean;
+          lighting?: 'gameplay' | 'neutral';
+          slowCombat?: boolean; previewAnim?: 'live' | 'idle' | 'run' | 'attack' | 'heavy1' | 'heavy2' | 'heavyFinisher' | 'dodge';
+        }) => this.updateInspectStudio(patch),
+        toggleGroundingDebug: () => this.toggleGroundingDebug(),
+      };
+    }
+  }
+
+  /**
+   * Volume IV (Section 11): Controlled Volume III rollout to Ruin II (Twilight Watchtower).
+   * Uses Watchtower-appropriate iron-braced pillars, arrow-slit rampart walls & fractured cover pillars
+   * along Watchtower's distinct cliffside bend without copying Tollhouse's mossy forest palette.
+   */
+  private buildWatchtowerVolumetricRollout() {
+    const lib = getTollhouseVoxelLibrary();
+    const arch = getTollhouseArchitectureKit();
+    const vr = new VoxelRenderer('WatchtowerVolumetricRollout');
+    const cast = !this.isSoftwareGl;
+    const recv = !this.isSoftwareGl;
+    const len = this.worldLen3d;
+
+    const placeOnPath = (
+      asset: typeof lib.stoneWall,
+      s: number,
+      y: number,
+      lat: number,
+      localRotY = 0
+    ): VoxelPlacement => {
+      const f = this.stagePath.sample(s);
+      const wp = this.pathPos(s, y, lat);
+      return {
+        asset,
+        position: [wp.x, wp.y, wp.z],
+        rotationY: f.yaw + localRotY,
+        castShadow: cast,
+        receiveShadow: recv,
+      };
+    };
+
+    const placements: VoxelPlacement[] = [];
+    for (let s = 6.5, idx = 0; s < len - 10; s += 14.5, idx++) {
+      const wall = idx % 3 === 0 ? arch.walls[2] : idx % 3 === 1 ? arch.damagedWalls[0] : arch.walls[5];
+      placements.push(placeOnPath(wall, s, 0, -4.45, 0));
+      placements.push(placeOnPath(arch.pillars[3], s + 4.8, 0, -3.35, idx * 0.6));
+      if (idx % 2 === 0) {
+        placements.push(placeOnPath(arch.drainageCulvert, s + 2.5, -0.05, -2.4, 0));
+      }
+    }
+    vr.populate(placements);
+    this.scene.add(vr.root);
+    this.volumetricBenchmarkRenderer = vr;
+
+    if (!this.voxelDestruction) {
+      this.voxelDestruction = new VoxelDestructionSystem(cast);
+      this.scene.add(this.voxelDestruction.root);
+    }
+    for (const s of [11.5, 28.0, 52.0]) {
+      if (s > len - 10) continue;
+      const f = this.stagePath.sample(s);
+      const wp = this.pathPos(s, 0, -2.25);
+      this.voxelDestruction.addDestructible({
+        id: `watchtower_dpillar_${s}`,
+        template: lib.destructiblePillar,
+        position: [wp.x, wp.y, wp.z],
+        rotationY: f.yaw,
+        castShadow: cast,
+        receiveShadow: recv,
+        groundY: 0,
+      });
+    }
+    this.volumetricBenchmarkAvailable = true;
+    this.volumetricBenchmarkEnabled = true;
+  }
+
+  /**
+   * Project Foundry (Phase 6): Loads reusable Blender-authored Architecture (`tollhouse_waystone_arch`)
+   * and Vegetation (`mossbound_cypress_pine`) via cached `FoundryAssetRegistry` to coexist cleanly
+   * alongside the Mossbound Tollhouse voxel world and voxel destruction system.
+   */
+  private loadTollhouseFoundryBenchmarks(len: number, cast: boolean, recv: boolean) {
+    const group = new THREE.Group();
+    group.name = 'MossboundFoundryBenchmarks';
+    this.scene.add(group);
+    this.foundryEnvGroup = group;
+
+    const archPlacements = [
+      { s: 23.6, lat: -4.05, rot: 0, scale: 1.0 },
+      { s: 71.0, lat: -4.05, rot: 0.08, scale: 1.0 },
+    ];
+    for (const ap of archPlacements) {
+      if (ap.s > len - 9) continue;
+      void foundryAssetRegistry
+        .instantiateWithFallback(
+          'tollhouse_waystone_arch',
+          () => {
+            const fb = new THREE.Mesh(
+              new THREE.BoxGeometry(2.2, 3.1, 0.5),
+              new THREE.MeshStandardMaterial({ color: 0x8a857b, roughness: 0.9 })
+            );
+            fb.position.y = 1.55;
+            return fb;
+          },
+          { castShadow: cast, receiveShadow: recv, skinned: false }
+        )
+        .then((inst) => {
+          if (this.disposed) {
+            inst.release();
+            return;
+          }
+          const f = this.stagePath.sample(ap.s);
+          const wp = this.pathPos(ap.s, 0, ap.lat);
+          inst.scene.position.set(wp.x, 0, wp.z);
+          inst.scene.rotation.y = f.yaw + ap.rot;
+          inst.scene.scale.setScalar(ap.scale);
+          group.add(inst.scene);
+          this.foundryEnvInstances.push(inst);
+        });
+    }
+
+    const pinePlacements = [
+      { s: 12.2, lat: -6.2, rot: 0.4, scale: 1.04 },
+      { s: 26.4, lat: -6.6, rot: 1.7, scale: 1.15 },
+      { s: 41.2, lat: -6.1, rot: 2.9, scale: 0.96 },
+      { s: 55.4, lat: -6.8, rot: 0.9, scale: 1.12 },
+      { s: 74.2, lat: -6.3, rot: 2.2, scale: 1.02 },
+      { s: 94.0, lat: -6.5, rot: 1.1, scale: 1.08 },
+    ];
+    for (const pp of pinePlacements) {
+      if (pp.s > len - 6) continue;
+      void foundryAssetRegistry
+        .instantiateWithFallback(
+          'mossbound_cypress_pine',
+          () => {
+            const fb = new THREE.Mesh(
+              new THREE.ConeGeometry(1.1, 4.2, 7),
+              new THREE.MeshStandardMaterial({ color: 0x3b6e39, roughness: 0.88 })
+            );
+            fb.position.y = 2.1;
+            return fb;
+          },
+          { castShadow: cast, receiveShadow: recv, skinned: false }
+        )
+        .then((inst) => {
+          if (this.disposed) {
+            inst.release();
+            return;
+          }
+          const f = this.stagePath.sample(pp.s);
+          const wp = this.pathPos(pp.s, -0.22, pp.lat);
+          inst.scene.position.set(wp.x, -0.22, wp.z);
+          inst.scene.rotation.y = f.yaw + pp.rot;
+          inst.scene.scale.setScalar(pp.scale);
+          group.add(inst.scene);
+          this.foundryEnvInstances.push(inst);
+        });
+    }
+  }
+
+  public setAlinaComparisonMode(mode: CharacterRenderMode): CharacterRenderMode {
+    this.alinaMode = mode;
+    if (this.alinaVoxelRig) this.alinaVoxelRig.root.visible = mode === 'voxel';
+    if (this.alinaHybridRig) this.alinaHybridRig.root.visible = mode === 'hybrid';
+    if (this.foundry) this.foundry.root.visible = mode === 'foundry' && this.foundry.ready;
+    return this.alinaMode;
+  }
+
+  public cycleAlinaComparisonMode(): CharacterRenderMode {
+    const order: CharacterRenderMode[] = ['classic', 'hdSprite', 'voxel', 'hybrid', 'foundry'];
+    const nextIdx = (order.indexOf(this.alinaMode) + 1) % order.length;
+    return this.setAlinaComparisonMode(order[nextIdx]);
+  }
+
+  public toggleGroundingDebug(): boolean {
+    if (!this.groundingDebug) return false;
+    const next = !this.groundingDebug.isVisible();
+    this.groundingDebug.setVisible(next);
+    return next;
+  }
+
+  public toggleInspectCamera(): boolean {
+    this.inspectCameraMode = !this.inspectCameraMode;
+    if (!this.inspectCameraMode) {
+      this.inspectLighting = 'gameplay';
+      this.inspectPreviewAnim = 'live';
+      this.inspectAutoRotate = false;
+    }
+    return this.inspectCameraMode;
+  }
+
+  public updateInspectStudio(patch: {
+    active?: boolean;
+    distance?: number;
+    rotationDeg?: number;
+    autoRotate?: boolean;
+    lighting?: 'gameplay' | 'neutral';
+    slowCombat?: boolean; previewAnim?: 'live' | 'idle' | 'run' | 'attack' | 'heavy1' | 'heavy2' | 'heavyFinisher' | 'dodge';
+  }) {
+    if (patch.active !== undefined) {
+      this.inspectCameraMode = patch.active;
+      if (!patch.active) {
+        this.inspectLighting = 'gameplay';
+        this.inspectPreviewAnim = 'live';
+        this.inspectAutoRotate = false;
+      }
+    }
+    if (patch.distance !== undefined) {
+      this.inspectDistance = Math.max(3.8, Math.min(19.5, patch.distance));
+    }
+    if (patch.rotationDeg !== undefined) {
+      this.inspectRotationDeg = Math.max(-180, Math.min(180, patch.rotationDeg));
+    }
+    if (patch.autoRotate !== undefined) {
+      this.inspectAutoRotate = patch.autoRotate;
+    }
+    if (patch.lighting !== undefined) {
+      this.inspectLighting = patch.lighting;
+    }
+    if (patch.slowCombat !== undefined) this.slowCombat = patch.slowCombat;
+    if (patch.previewAnim !== undefined) {
+      this.inspectPreviewAnim = patch.previewAnim;
+      this.inspectPreviewClock = 0;
+    }
+  }
+
+  public isVolumetricBenchmarkAvailable(): boolean {
+    return this.volumetricBenchmarkAvailable;
+  }
+
+  public isVolumetricBenchmarkEnabled(): boolean {
+    return this.volumetricBenchmarkEnabled;
+  }
+
+  public setVolumetricBenchmark(enabled: boolean, persist = true): boolean {
+    if (!this.volumetricBenchmarkAvailable) return false;
+    this.volumetricBenchmarkEnabled = enabled;
+    if (this.volumetricBenchmarkRenderer) {
+      this.volumetricBenchmarkRenderer.setVisible(enabled);
+    }
+    if (this.foundryEnvGroup) {
+      this.foundryEnvGroup.visible = enabled;
+    }
+    if (this.voxelDestruction) {
+      this.voxelDestruction.setEnvironmentalVisible(enabled);
+    }
+    if (this.classicBenchmarkGroup) {
+      this.classicBenchmarkGroup.visible = !enabled;
+    }
+    if (persist) {
+      persistVolumetricEnabled(enabled);
+    }
+    return enabled;
+  }
+
+  public getBenchmarkTelemetry() {
+    if (!this.volumetricBenchmarkAvailable) return null;
+    const samples = this.perfFrameSamples;
+    let medianMs = 0;
+    let p95Ms = 0;
+    let fps = 0;
+    if (samples.length > 0) {
+      const sorted = [...samples].sort((a, b) => a - b);
+      medianMs = sorted[Math.floor(sorted.length * 0.5)];
+      p95Ms = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))];
+      fps = medianMs > 0 ? Math.round(1000 / medianMs) : 0;
+    }
+    const vStats = this.volumetricBenchmarkRenderer?.getStats();
+    const dStats = this.voxelDestruction?.getStats();
+    const cStats = this.alinaMode === 'foundry' && this.foundry?.ready ? this.foundry.getStats() :
+      this.alinaMode === 'hybrid'
+        ? this.alinaHybridRig?.getStats()
+        : this.alinaMode === 'voxel'
+          ? this.alinaVoxelRig?.getStats()
+          : { triangleCount: 2, meshCount: 1, lastAnimUpdateMs: 0 };
+    return {
+      available: true,
+      enabled: this.volumetricBenchmarkEnabled,
+      fps,
+      medianMs: Math.round(medianMs * 10) / 10,
+      p95Ms: Math.round(p95Ms * 10) / 10,
+      drawCalls: this.lastRenderCalls,
+      triangles: this.lastRenderTriangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      voxelCount: this.volumetricBenchmarkEnabled ? (vStats?.totalSolidVoxels ?? 0) : 0,
+      voxelDrawCalls: this.volumetricBenchmarkEnabled ? (vStats?.totalDrawCalls ?? 0) : 0,
+      voxelMeshMs: vStats?.totalMeshBuildMs ?? 0,
+      carvedVoxels: dStats?.totalCarvedVoxels ?? 0,
+      activeDebris: dStats?.activeDebris ?? 0,
+      settledDebris: dStats?.settledDebris ?? 0,
+      maxDebrisCap: dStats?.maxDebrisCap ?? VoxelDestructionSystem.MAX_DEBRIS_VOXELS,
+      pathBendDeg: Math.round((this.lastCameraYaw * 180) / Math.PI),
+      alinaMode: this.alinaMode,
+      inspectCamera: this.inspectCameraMode,
+      inspectDistance: Math.round(this.inspectDistance * 10) / 10,
+      inspectRotationDeg: Math.round(this.inspectRotationDeg),
+      inspectAutoRotate: this.inspectAutoRotate,
+      inspectLighting: this.inspectLighting,
+      slowCombat: this.slowCombat,
+      inspectPreviewAnim: this.inspectPreviewAnim,
+      groundingDebug: this.groundingDebug?.isVisible() ?? false,
+      charTris: cStats?.triangleCount ?? 0,
+      charMeshes: cStats?.meshCount ?? 0,
+      charAnimMs: cStats?.lastAnimUpdateMs ?? 0,
+      charTexRes: this.alinaMode === 'hybrid' ? (this.alinaHybridRig?.getTextureAtlasStats().resolution ?? 256) : undefined,
+      envActiveCells: this.lastEnvStats.activeCells,
+      envScorchedCells: this.lastEnvStats.scorchedCells,
+      sparkBursts: dStats?.sparkBurstCount ?? 0,
+    };
   }
 
   private syncPoolCount<T>(pool: T[], needed: number, createFn: () => T) {
@@ -4474,7 +6329,7 @@ export class Hd2dSceneRenderer {
 
     for (const z of state.aoeZones) {
       if (z.hero === 'sareth') {
-        const center = this.projectToOverlay(this.to3dX(z.x), this.to3dY(z.y), this.to3dZ(z.z));
+        const center = this.projectSimToOverlay(z.x, z.y, z.z);
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         ctx.strokeStyle = '#86efac';
@@ -4495,33 +6350,33 @@ export class Hd2dSceneRenderer {
 
     // 1. Live Aiming Reticle & Trajectory Line for Sareth & Vespera
     if (state.aimOverlay) {
-      const o = this.projectToOverlay(
-        this.to3dX(state.aimOverlay.originX),
-        this.to3dY(state.aimOverlay.originY),
-        this.to3dZ(state.aimOverlay.originZ ?? 0) + 0.08
+      const o = this.projectSimToOverlay(
+        state.aimOverlay.originX,
+        state.aimOverlay.originY,
+        state.aimOverlay.originZ ?? 0,
+        0,
+        0.08
       );
-      const tgt = this.projectToOverlay(
-        this.to3dX(state.aimOverlay.targetX),
-        this.to3dY(state.aimOverlay.targetY),
-        this.to3dZ(state.aimOverlay.targetZ ?? 0) + 0.08
+      const tgt = this.projectSimToOverlay(
+        state.aimOverlay.targetX,
+        state.aimOverlay.targetY,
+        state.aimOverlay.targetZ ?? 0,
+        0,
+        0.08
       );
       drawHd2dAimReticle(ctx, o.x, o.y, tgt.x, tgt.y, state.aimOverlay.color, state.worldTime);
     }
 
     // 2. Projected Multi-Ribbon Weapon Trails
     for (const arc of state.slashArcs) {
-      const sp = this.projectToOverlay(
-        this.to3dX(arc.x),
-        this.to3dY(arc.y),
-        this.to3dZ(arc.z ?? 0) + 0.14
-      );
+      const sp = this.projectSimToOverlay(arc.x, arc.y, arc.z ?? 0, 0, 0.14);
       drawPixelSlashArc(ctx, { ...arc, x: sp.x, y: sp.y });
     }
 
     // 2b. Artificial Bell Shatter Harmonic Rings & Fracturing Pixel Bell Overlay
     if (state.bellShockwave) {
       const bw = state.bellShockwave;
-      const center = this.projectToOverlay(this.to3dX(bw.x), this.to3dY(bw.y - 68), 0.22);
+      const center = this.projectSimToOverlay(bw.x, bw.y - 68, bw.z ?? 0, 0, 0.22);
       const fade = Math.max(0, 1 - bw.progress);
 
       ctx.save();
@@ -4569,8 +6424,8 @@ export class Hd2dSceneRenderer {
       if (e.state === 'dead') continue;
       const eliteMult = e.isElite ? 1.14 : 1.0;
       const h3d = (e.isBoss ? 3.35 : 2.22) * eliteMult;
-      const head = this.projectToOverlay(this.to3dX(e.x), this.to3dY(e.y) + h3d + 0.14, this.to3dZ(e.z));
-      if (head.x < -80 || head.x > 1360) continue;
+      const head = this.projectSimToOverlay(e.x, e.y, e.z, h3d + 0.14, 0);
+      if (head.x < -80 || head.x > vw + 80) continue;
 
       if (e.state === 'windup') {
         const blink = Math.floor(state.worldTime * 16) % 2 === 0;
@@ -4600,19 +6455,11 @@ export class Hd2dSceneRenderer {
           e.kind === 'wisp' ||
           e.kind === 'wraith';
         if (showSightline) {
-          const originPt = this.projectToOverlay(
-            this.to3dX(e.x),
-            this.to3dY(e.y - 46),
-            this.to3dZ(e.z)
-          );
+          const originPt = this.projectSimToOverlay(e.x, e.y - 46, e.z);
           const aimX = e.aimLockX ?? state.player.x;
           const aimY = e.aimLockY ?? state.player.y - 48;
           const aimZ = e.aimLockZ ?? e.z;
-          const targetPt = this.projectToOverlay(
-            this.to3dX(aimX),
-            this.to3dY(aimY),
-            this.to3dZ(aimZ)
-          );
+          const targetPt = this.projectSimToOverlay(aimX, aimY, aimZ);
           ctx.strokeStyle = isCrimson
             ? blink
               ? 'rgba(248, 113, 113, 0.82)'
@@ -4629,11 +6476,7 @@ export class Hd2dSceneRenderer {
           ctx.setLineDash([]);
 
           // Ground lane marker showing the exact locked Z plane of the incoming shot
-          const groundPt = this.projectToOverlay(
-            this.to3dX(aimX),
-            this.to3dY(HD2D_GROUND_Y) + 0.03,
-            this.to3dZ(aimZ)
-          );
+          const groundPt = this.projectSimToOverlay(aimX, HD2D_GROUND_Y, aimZ, 0.03, 0);
           ctx.strokeStyle = isCrimson ? 'rgba(248, 113, 113, 0.75)' : 'rgba(251, 191, 36, 0.75)';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
@@ -4680,23 +6523,38 @@ export class Hd2dSceneRenderer {
       }
     }
 
-    // 4. Ground Loot Rarity Badges
+    // 4. Ground Loot Rarity Badges + Contextual Label De-Overlapping (Pass III Section 10)
+    const placedLabels: Array<{ x: number; y: number; w: number; h: number }> = [];
+    const resolveLabelY = (cx: number, rawY: number, w: number, h: number): number => {
+      let y = rawY;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const overlaps = placedLabels.some(
+          (r) => Math.abs(cx - r.x) < (w + r.w) * 0.5 + 4 && Math.abs(y - r.y) < (h + r.h) * 0.5 + 3
+        );
+        if (!overlaps) break;
+        y -= h + 4;
+      }
+      placedLabels.push({ x: cx, y, w, h });
+      return y;
+    };
+
     for (const drop of state.groundLoot) {
       const near = Math.abs(drop.x - state.player.x) < 180;
       if (!near && drop.item.rarity !== 'Epic' && drop.item.rarity !== 'Relic') continue;
       const style = RARITY_COLORS[drop.item.rarity];
-      const sp = this.projectToOverlay(this.to3dX(drop.x), this.to3dY(drop.y) + 1.15, this.to3dZ(drop.z ?? 0) + 0.15);
+      const sp = this.projectSimToOverlay(drop.x, drop.y, drop.z ?? 0, 1.15, 0.15);
       ctx.save();
       ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
       const tw = Math.ceil(ctx.measureText(drop.item.name).width) + 14;
+      const ly = resolveLabelY(sp.x, sp.y - 3, tw, 22);
       ctx.fillStyle = 'rgba(16, 12, 9, 0.9)';
-      ctx.fillRect(Math.round(sp.x - tw / 2), Math.round(sp.y - 14), tw, 22);
+      ctx.fillRect(Math.round(sp.x - tw / 2), Math.round(ly - 11), tw, 22);
       ctx.strokeStyle = style.border;
       ctx.lineWidth = 1;
-      ctx.strokeRect(Math.round(sp.x - tw / 2), Math.round(sp.y - 14), tw, 22);
+      ctx.strokeRect(Math.round(sp.x - tw / 2), Math.round(ly - 11), tw, 22);
       ctx.fillStyle = style.text;
-      ctx.fillText(drop.item.name, sp.x, Math.round(sp.y + 1));
+      ctx.fillText(drop.item.name, sp.x, Math.round(ly + 4));
       ctx.restore();
     }
 
@@ -4728,30 +6586,31 @@ export class Hd2dSceneRenderer {
     for (const prop of state.props) {
       if (!prop.label) continue;
       const dist = Math.hypot(prop.x - state.player.x, ((prop.z ?? 0) - state.player.z) * 1.15);
-      if (dist > 240) continue;
-      const sp = this.projectToOverlay(
-        this.to3dX(prop.x),
-        this.to3dY(prop.y) + 2.25,
-        this.to3dZ(prop.z ?? 0)
-      );
+      // Concealed secret doors stay genuinely hidden until the player spots the stone seam and steps close!
+      const maxRange = prop.kind === 'secretDoor' && !prop.opened ? 132 : 220;
+      if (dist > maxRange) continue;
+      const sp = this.projectSimToOverlay(prop.x, prop.y, prop.z ?? 0, 2.25, 0);
       if (sp.x < -80 || sp.x > vw + 80) continue;
+      const fadeAlpha = Math.max(0.25, Math.min(1, 1 - (dist - maxRange * 0.58) / (maxRange * 0.42)));
       ctx.save();
+      ctx.globalAlpha = fadeAlpha;
       ctx.font = '600 11px "Cinzel", serif';
       ctx.textAlign = 'center';
       const tw = Math.ceil(ctx.measureText(prop.label).width) + 16;
-      ctx.fillStyle = dist < 145 ? 'rgba(42, 24, 9, 0.92)' : 'rgba(14, 11, 8, 0.78)';
-      ctx.fillRect(Math.round(sp.x - tw / 2), Math.round(sp.y - 12), tw, 18);
-      ctx.strokeStyle = dist < 145 ? '#fbbf24' : '#57534e';
-      ctx.lineWidth = dist < 145 ? 1.5 : 1;
-      ctx.strokeRect(Math.round(sp.x - tw / 2), Math.round(sp.y - 12), tw, 18);
-      ctx.fillStyle = dist < 145 ? '#fde68a' : '#d6d3d1';
-      ctx.fillText(prop.label, sp.x, Math.round(sp.y + 1));
+      const ly = resolveLabelY(sp.x, sp.y - 3, tw, 18);
+      ctx.fillStyle = dist < 135 ? 'rgba(42, 24, 9, 0.92)' : 'rgba(14, 11, 8, 0.78)';
+      ctx.fillRect(Math.round(sp.x - tw / 2), Math.round(ly - 9), tw, 18);
+      ctx.strokeStyle = dist < 135 ? '#fbbf24' : '#57534e';
+      ctx.lineWidth = dist < 135 ? 1.5 : 1;
+      ctx.strokeRect(Math.round(sp.x - tw / 2), Math.round(ly - 9), tw, 18);
+      ctx.fillStyle = dist < 135 ? '#fde68a' : '#d6d3d1';
+      ctx.fillText(prop.label, sp.x, Math.round(ly + 4));
       ctx.restore();
     }
 
     // 5. Floating Damage / Crit / XP Numbers
     for (const fn of state.floatingNumbers) {
-      const sp = this.projectToOverlay(this.to3dX(fn.x), this.to3dY(fn.y), this.to3dZ(fn.z ?? 0) + 0.2);
+      const sp = this.projectSimToOverlay(fn.x, fn.y, fn.z ?? 0, 0, 0.2);
       drawPixelFloatingNumber(ctx, { ...fn, x: sp.x, y: sp.y });
     }
   }
@@ -4763,6 +6622,8 @@ export class Hd2dSceneRenderer {
 
     this.textures.cobbleMap.dispose();
     this.textures.cobbleBump.dispose();
+    this.textures.cobbleRoughness.dispose();
+    if (this.cloudRibbon) this.cloudRibbon.tex.dispose();
     this.textures.masonryMap.dispose();
     this.textures.masonryBump.dispose();
     this.textures.groundMap.dispose();
@@ -4802,6 +6663,26 @@ export class Hd2dSceneRenderer {
 
     for (const g of this.disposableGeos) g.dispose();
     this.wildlife.dispose();
+    this.volumetricBenchmarkRenderer?.dispose();
+    this.volumetricBenchmarkRenderer = null;
+    for (const inst of this.foundryEnvInstances) inst.release();
+    this.foundryEnvInstances = [];
+    this.foundryEnvGroup?.removeFromParent();
+    this.foundryEnvGroup = null;
+    this.voxelDestruction?.dispose();
+    this.voxelDestruction = null;
+    this.alinaVoxelRig?.dispose();
+    this.alinaVoxelRig = null;
+    this.foundry?.dispose();
+    foundryAssetRegistry.disposeUnused();
+    this.alinaHybridRig?.dispose();
+    this.alinaHybridRig = null;
+    this.groundingDebug?.dispose();
+    this.groundingDebug = null;
+    if (this.diegeticVoxelMats) {
+      for (const m of Object.values(this.diegeticVoxelMats)) m.dispose();
+      this.diegeticVoxelMats = null;
+    }
     for (const m of this.disposableMats) m.dispose();
 
     this.heroMat.dispose();
@@ -4813,6 +6694,7 @@ export class Hd2dSceneRenderer {
     this.bellWaveMat.dispose();
 
     for (const e of this.enemyMeshes.values()) {
+      e.foundryRig?.dispose();
       e.mat.dispose();
       e.ringMat.dispose();
     }

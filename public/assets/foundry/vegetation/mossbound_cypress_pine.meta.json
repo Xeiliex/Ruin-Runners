@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "1.0.0",
+  "assetId": "mossbound_cypress_pine",
+  "category": "vegetation",
+  "blenderVersion": "5.3.1",
+  "runtimeUrl": "/assets/foundry/vegetation/mossbound_cypress_pine.glb",
+  "sourceBlend": "/Users/wintercoker/Desktop/Project-Foundry/assets/vegetation/mossbound_cypress_pine/mossbound_cypress_pine.blend",
+  "glbBytes": 72336,
+  "glbSha256Short": "c322013a054856dc",
+  "exportDurationMs": 961.34,
+  "validation": {
+    "valid": true,
+    "errors": [],
+    "warnings": [],
+    "meshCount": 2,
+    "triangleCount": 390,
+    "triangleBudget": 8000,
+    "uvMeshCount": 2,
+    "colorAttrMeshCount": 0,
+    "boneCount": 0,
+    "sockets": [],
+    "clips": [],
+    "materials": [
+      "PF_Timber_AlpineBark",
+      "PF_Vegetation_PineCrown"
+    ],
+    "materialRegistryKeys": [
+      "Timber",
+      "Vegetation"
+    ],
+    "boundsBlenderZUp": {
+      "min": [
+        -1.39805,
+        -1.42557,
+        0.0
+      ],
+      "max": [
+        1.37822,
+        1.32026,
+        4.67994
+      ],
+      "size": [
+        2.77627,
+        2.74583,
+        4.67994
+      ]
+    },
+    "boundsThreeYUp": {
+      "min": [
+        -1.39805,
+        0.0,
+        -1.32026
+      ],
+      "max": [
+        1.37822,
+        4.67994,
+        1.42557
+      ],
+      "size": [
+        2.77627,
+        4.67994,
+        2.74583
+      ]
+    }
+  },
+  "previews": [
+    "Front.png",
+    "ThreeQuarter.png",
+    "Back.png"
+  ],
+  "extra": {
+    "displayName": "Mossbound Storybook Alpine Pine",
+    "biome": "tollhouse",
+    "coexistsWithVoxelDestruction": true
+  }
+}

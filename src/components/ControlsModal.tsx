@@ -160,6 +160,9 @@ export function ControlsModal({
 
   return (
     <div
+      data-gamepad-ui="true"
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#090705]/84 backdrop-blur-sm p-3 sm:p-5"
       onClick={(e) => {
         if (e.target === e.currentTarget && !rebinding) onClose();
@@ -170,6 +173,9 @@ export function ControlsModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              data-gamepad-tab="true"
+              data-gamepad-active={tab === 'controls' ? 'true' : 'false'}
+              data-gamepad-autofocus={tab === 'controls' ? 'true' : undefined}
               onClick={() => setTab('controls')}
               className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors ${
                 tab === 'controls'
@@ -182,6 +188,9 @@ export function ControlsModal({
             </button>
             <button
               type="button"
+              data-gamepad-tab="true"
+              data-gamepad-active={tab === 'saves' ? 'true' : 'false'}
+              data-gamepad-autofocus={tab === 'saves' ? 'true' : undefined}
               onClick={() => setTab('saves')}
               className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors ${
                 tab === 'saves'
@@ -196,6 +205,7 @@ export function ControlsModal({
 
           <button
             type="button"
+            data-gamepad-back="true"
             onClick={onClose}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#292019] hover:bg-[#382b21] text-[#fef3c7] border border-[#6e573b] rounded-md"
           >

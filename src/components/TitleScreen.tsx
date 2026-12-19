@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Settings2, Volume2, VolumeX } from 'lucide-react';
 import { STAGES } from '../game/data';
+import { sound } from '../game/sound';
 import type { SaveData } from '../game/types';
 
 interface TitleScreenProps {
@@ -9,12 +10,13 @@ interface TitleScreenProps {
   onToggleMute: () => void;
   onOpenControls: (tab?: 'controls' | 'saves') => void;
   onStartOrContinue: () => void;
+  onStartTraining: () => void;
   onQuickPlayStage1: () => void;
   onResetSave: () => void;
 }
 
 interface MenuItem {
-  id: 'continue' | 'raid' | 'controls' | 'reset';
+  id: 'continue' | 'training' | 'raid' | 'controls' | 'reset';
   label: string;
   hint?: string;
 }
@@ -25,18 +27,32 @@ export function TitleScreen({
   onToggleMute,
   onOpenControls,
   onStartOrContinue,
+  onStartTraining,
   onQuickPlayStage1,
   onResetSave,
 }: TitleScreenProps) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [audioActive, setAudioActive] = useState(() => sound.isAudioActive());
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    setAudioActive(sound.isAudioActive());
+    return sound.onAudioStateChange(() => {
+      setAudioActive(sound.isAudioActive());
+    });
+  }, [muted]);
 
   const menuItems = useMemo<MenuItem[]>(() => {
     const items: MenuItem[] = [
       {
         id: 'continue',
         label: existingSave ? 'Enter Salvage Camp' : 'Begin Journey',
+      },
+      {
+        id: 'training',
+        label: 'Training Grounds',
+        hint: 'Learn Combos & Controls',
       },
       {
         id: 'raid',
@@ -56,6 +72,7 @@ export function TitleScreen({
 
   const executeItem = (id: MenuItem['id']) => {
     if (id === 'continue') onStartOrContinue();
+    else if (id === 'training') onStartTraining();
     else if (id === 'raid') onQuickPlayStage1();
     else if (id === 'controls') onOpenControls('saves');
     else if (id === 'reset') setConfirmReset(true);
@@ -115,6 +132,26 @@ export function TitleScreen({
       vx: -6 + Math.random() * 18,
       ph: Math.random() * Math.PI * 2,
     }));
+
+    // Real-time acoustic bell pulses queued from the WebAudio sequencer
+    interface BellRipple {
+      bornMs: number;
+      intensity: number;
+      isGreat: boolean;
+    }
+    const ripples: BellRipple[] = [];
+    let bellGlowBoost = 0;
+
+    const unsubBell = sound.onBellPulse((ev) => {
+      if (ev.instrument === 'greatBell' || ev.instrument === 'carillonBell') {
+        ripples.push({
+          bornMs: ev.atPerfMs,
+          intensity: ev.intensity,
+          isGreat: ev.instrument === 'greatBell',
+        });
+        if (ripples.length > 14) ripples.shift();
+      }
+    });
 
     let last = performance.now();
     let t = 0;
@@ -209,13 +246,44 @@ export function TitleScreen({
       }
       ctx.restore();
 
+      // Expanding acoustic bronze resonance rings synchronized to actual bell strikes
+      let peakGlow = 0;
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        const rp = ripples[i];
+        const ageSec = (now - rp.bornMs) / 1000;
+        if (ageSec < 0) continue; // Scheduled slightly ahead by lookahead sequencer
+        const lifeSec = rp.isGreat ? 3.4 : 1.7;
+        if (ageSec >= lifeSec) {
+          ripples.splice(i, 1);
+          continue;
+        }
+        const prog = ageSec / lifeSec;
+        const fade = Math.pow(1 - prog, 1.8) * rp.intensity;
+        if (rp.isGreat) {
+          peakGlow = Math.max(peakGlow, fade * 0.48);
+        } else {
+          peakGlow = Math.max(peakGlow, fade * 0.22);
+        }
+        const ringRad = rad * (0.28 + prog * (rp.isGreat ? 1.55 : 0.92));
+        ctx.save();
+        ctx.strokeStyle = rp.isGreat
+          ? `rgba(235, 188, 92, ${fade * 0.42})`
+          : `rgba(248, 220, 148, ${fade * 0.24})`;
+        ctx.lineWidth = rp.isGreat ? 2.1 * (1 - prog * 0.5) : 1.1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringRad, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      bellGlowBoost += (peakGlow - bellGlowBoost) * Math.min(1, dt * 10);
+
       // Faint iconic Stillbell silhouette resting inside the harmonic ring
       ctx.save();
       ctx.translate(cx, cy);
-      const bellPulse = 0.22 + Math.sin(t * 1.1) * 0.05;
-      ctx.fillStyle = `rgba(217, 164, 65, ${bellPulse * 0.26})`;
+      const bellPulse = Math.min(0.85, 0.22 + Math.sin(t * 1.1) * 0.05 + bellGlowBoost);
+      ctx.fillStyle = `rgba(217, 164, 65, ${bellPulse * 0.28})`;
       ctx.strokeStyle = `rgba(235, 196, 110, ${bellPulse})`;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.6 + bellGlowBoost * 1.4;
       const bs = rad * 0.42;
       ctx.beginPath();
       ctx.moveTo(-bs * 0.34, -bs * 0.75);
@@ -270,13 +338,17 @@ export function TitleScreen({
 
     raf = requestAnimationFrame(draw);
     return () => {
+      unsubBell();
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
     };
   }, []);
 
   return (
-    <div className="relative h-dvh w-screen overflow-hidden bg-[#07090f] text-[#f5efe6] flex flex-col justify-between select-none">
+    <div
+      data-gamepad-ui="true"
+      className="relative h-dvh w-screen overflow-hidden bg-[#07090f] text-[#f5efe6] flex flex-col justify-between select-none"
+    >
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
 
       {/* Subtle cinematic vignette */}
@@ -301,12 +373,24 @@ export function TitleScreen({
         </button>
         <button
           type="button"
-          onClick={onToggleMute}
-          aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono tracking-wide text-[#d6cab8] hover:text-[#fef3c7] bg-[#0e1018]/75 hover:bg-[#191d2b]/85 border border-[#3a3632]/75 hover:border-[#d9a441]/70 rounded transition-colors backdrop-blur-sm"
+          onClick={() => {
+            if (!muted && !audioActive) {
+              sound.unlockAudio();
+            } else {
+              onToggleMute();
+            }
+          }}
+          aria-label={muted ? 'Unmute audio' : audioActive ? 'Mute audio' : 'Start title theme audio'}
+          className={`flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono tracking-wide rounded transition-colors backdrop-blur-sm border ${
+            !muted && !audioActive
+              ? 'text-[#fef3c7] bg-[#1d1810]/85 border-[#d9a441]/80 hover:bg-[#2a2216]/90 shadow-[0_0_16px_rgba(217,164,65,0.22)]'
+              : 'text-[#d6cab8] hover:text-[#fef3c7] bg-[#0e1018]/75 hover:bg-[#191d2b]/85 border-[#3a3632]/75 hover:border-[#d9a441]/70'
+          }`}
         >
           {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5 text-[#d9a441]" />}
-          <span className="hidden sm:inline">{muted ? 'Muted' : 'Audio'}</span>
+          <span className="hidden sm:inline">
+            {muted ? 'Muted' : audioActive ? 'Audio' : 'Play Theme'}
+          </span>
         </button>
       </header>
 
@@ -345,7 +429,9 @@ export function TitleScreen({
                 <button
                   key={item.id}
                   type="button"
+                  data-gamepad-autofocus={idx === 0 ? 'true' : undefined}
                   onMouseEnter={() => setActiveIdx(idx)}
+                  onFocus={() => setActiveIdx(idx)}
                   onClick={() => executeItem(item.id)}
                   className={`w-full group flex items-center justify-center gap-2.5 py-2.5 px-4 rounded transition-all ${
                     active
@@ -402,6 +488,8 @@ export function TitleScreen({
                 </button>
                 <button
                   type="button"
+                  data-gamepad-back="true"
+                  data-gamepad-autofocus="true"
                   onClick={() => setConfirmReset(false)}
                   className="px-4 py-1.5 text-xs text-[#d6cab8] hover:text-white bg-[#241b1a] border border-[#4a3535] rounded transition-colors"
                 >

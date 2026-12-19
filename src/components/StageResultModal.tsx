@@ -1,4 +1,4 @@
-import { ARTIFICIAL_BELLS, HERO_ORDER, MATERIAL_META, RARITY_COLORS } from '../game/data';
+import { ARTIFICIAL_BELLS, HERO_ORDER, HERO_PROFILES, MATERIAL_META, RARITY_COLORS } from '../game/data';
 import type { ArtificialBellId, MaterialId, StageRunSummary } from '../game/types';
 import { HeroPixelSprite } from './HeroPixelSprite';
 import { HeroPortrait } from './HeroPortrait';
@@ -21,7 +21,12 @@ export function PauseModal({
   onRetreatToTown,
 }: PauseModalProps) {
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0d0a08]/82 backdrop-blur-sm p-4">
+    <div
+      data-gamepad-ui="true"
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-30 flex items-center justify-center bg-[#0d0a08]/82 backdrop-blur-sm p-4"
+    >
       <div className="w-full max-w-md bg-[#1a1511] border border-[#4a3d31] rounded-lg p-6 space-y-5 shadow-2xl">
         <div>
           <div className="text-xs text-[#d9a441]">Ruin Raid Paused</div>
@@ -74,6 +79,9 @@ export function PauseModal({
         <div className="flex flex-col gap-2.5">
           <button
             type="button"
+            data-gamepad-autofocus="true"
+            data-gamepad-back="true"
+            data-gamepad-start="true"
             onClick={onResume}
             className="w-full py-2.5 px-4 text-sm font-semibold bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659] rounded-md transition-colors"
           >
@@ -133,7 +141,12 @@ export function StageResultModal({
   const formattedTime = `${minutes}:${seconds.toString().padStart(2, '0')}`;
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0c0907]/85 backdrop-blur-sm p-4 overflow-y-auto">
+    <div
+      data-gamepad-ui="true"
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-30 flex items-center justify-center bg-[#0c0907]/85 backdrop-blur-sm p-4 overflow-y-auto"
+    >
       <div className="w-full max-w-2xl bg-[#1a1511] border border-[#524336] rounded-lg p-6 sm:p-8 space-y-6 shadow-2xl my-auto">
         <div className="flex items-start justify-between gap-4 border-b border-[#342a21] pb-5">
           <div>
@@ -161,6 +174,36 @@ export function StageResultModal({
             {summary.bellFound && (
               <div className="text-xs text-[#38bdf8] mt-1">
                 Salvaged Intact Artificial Bell: +1 {ARTIFICIAL_BELLS[summary.bellFound].name}!
+              </div>
+            )}
+            {summary.newlyRecruitedHero && (
+              <div className="mt-2.5 flex items-center gap-2.5 p-2.5 rounded-lg bg-[#1d170f] border border-[#d9a441]/80">
+                <HeroPortrait
+                  heroId={summary.newlyRecruitedHero}
+                  className="w-10 h-10 rounded border border-[#fbbf24] shrink-0"
+                />
+                <div>
+                  <div className="text-[11px] font-mono uppercase tracking-wider text-[#fbbf24]">
+                    New Companion Joined Your Crew!
+                  </div>
+                  <div className="text-xs sm:text-sm font-display font-bold text-[#faf4ea]">
+                    {HERO_PROFILES[summary.newlyRecruitedHero].name} ·{' '}
+                    <span className="font-sans font-normal text-[#d6cab8]">
+                      {HERO_PROFILES[summary.newlyRecruitedHero].role} — Ready for Link-Arts Swap!
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+            {((summary.secretsFound ?? 0) > 0 || (summary.loreFound ?? 0) > 0) && (
+              <div className="text-xs text-[#5eead4] mt-1 font-mono">
+                {summary.totalSecrets
+                  ? `Secret Chambers: ${summary.secretsFound ?? 0}/${summary.totalSecrets}`
+                  : ''}
+                {summary.totalSecrets && (summary.loreFound ?? 0) > 0 ? ' · ' : ''}
+                {(summary.loreFound ?? 0) > 0
+                  ? `New World Lore Recorded: +${summary.loreFound}`
+                  : ''}
               </div>
             )}
             {Object.keys(summary.bellsUsed || {}).length > 0 && (
@@ -262,6 +305,7 @@ export function StageResultModal({
           </button>
           <button
             type="button"
+            data-gamepad-autofocus="true"
             onClick={onReturnToTown}
             className="px-6 py-2.5 text-sm font-semibold bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659] rounded-md transition-colors whitespace-nowrap"
           >
@@ -300,7 +344,12 @@ export function PrologueFinaleModal({
 }: PrologueFinaleModalProps) {
   const continuation = tacticsBellPrologueUrl();
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#08090d]/92 backdrop-blur-sm p-4 overflow-y-auto">
+    <div
+      data-gamepad-ui="true"
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-30 flex items-center justify-center bg-[#08090d]/92 backdrop-blur-sm p-4 overflow-y-auto"
+    >
       <div className="w-full max-w-2xl bg-[#13141a] border border-[#6e5732] rounded-lg p-6 sm:p-8 space-y-6 shadow-2xl my-auto">
         <div className="space-y-2 border-b border-[#2b2e3a] pb-5">
           <div className="text-xs font-mono tracking-wider text-[#d9a441]">
@@ -384,6 +433,7 @@ export function PrologueFinaleModal({
             </button>
             <button
               type="button"
+              data-gamepad-autofocus="true"
               onClick={onReturnToTown}
               className={
                 continuation

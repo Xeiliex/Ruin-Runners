@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  ALL_HERO_FRAMES,
   getBellSpriteCanvas,
   getEnemySpriteCanvas,
   getHeroSpriteCanvas,
@@ -12,6 +13,7 @@ import type { ArtificialBellId, CampNpcKind, EnemyKind, HeroId, StageTheme } fro
 export interface ThemeTextureSet {
   cobbleMap: THREE.CanvasTexture;
   cobbleBump: THREE.CanvasTexture;
+  cobbleRoughness: THREE.CanvasTexture;
   masonryMap: THREE.CanvasTexture;
   masonryBump: THREE.CanvasTexture;
   groundMap: THREE.CanvasTexture;
@@ -145,15 +147,19 @@ export function createThemeTextureSet(
                   rune: '#fbbf24',
                 };
 
-  // 1. 512x512 3-Lane Architectural Courtyard Flagstone Albedo + Bump
+  // 1. 512x512 3-Lane Architectural Courtyard Flagstone Albedo + Bump + Roughness
   // V-axis spans the full courtyard depth (top = Rear Colonnade, middle = Brass-Trimmed Center Causeway, bottom = Sunlit Front Parapet)
   const [cCol, ctxCol] = makeCanvas(512, 512);
   const [cBump, ctxBump] = makeCanvas(512, 512);
+  const [cRough, ctxRough] = makeCanvas(512, 512);
 
   ctxCol.fillStyle = pal.mortar;
   ctxCol.fillRect(0, 0, 512, 512);
   ctxBump.fillStyle = '#1b1b1b';
   ctxBump.fillRect(0, 0, 512, 512);
+  // Dark mortar crevices hold damp sheen vs rough stone & velvety moss
+  ctxRough.fillStyle = '#d8d8d8';
+  ctxRough.fillRect(0, 0, 512, 512);
 
   const rows = 9;
   const cols = 5;
@@ -233,13 +239,26 @@ export function createThemeTextureSet(
         ctxCol.fillRect(x + 10, y + h - 15, 16, 7);
         ctxCol.fillStyle = pal.mossHi;
         ctxCol.fillRect(x + 2, y + h - 9, 14, 6);
+        // Moss stays velvet-matte even in rain
+        ctxRough.fillStyle = '#f2f2f2';
+        ctxRough.fillRect(x - 3, y + h - 10, 28, 13);
       }
 
-      // Bump height
+      // Bump height + varied worn stone roughness (center causeway slabs slightly smoother from foot traffic)
       ctxBump.fillStyle = '#cacaca';
       ctxBump.fillRect(x, y, w, h);
       ctxBump.fillStyle = '#f0f0f0';
       ctxBump.fillRect(x + 5, y + 5, w - 10, h - 10);
+
+      const slabRough = isCenterLane
+        ? variant === 0
+          ? '#7c7c7c'
+          : '#909090'
+        : variant === 1
+          ? '#8a8a8a'
+          : '#a8a8a8';
+      ctxRough.fillStyle = slabRough;
+      ctxRough.fillRect(x + 3, y + 3, w - 6, h - 6);
     }
   }
 
@@ -255,10 +274,14 @@ export function createThemeTextureSet(
     }
     ctxBump.fillStyle = '#ffffff';
     ctxBump.fillRect(0, borderY - 3, 512, 6);
+    // Polished inlaid brass catches specular torch & sun highlights!
+    ctxRough.fillStyle = '#383838';
+    ctxRough.fillRect(0, borderY - 3, 512, 6);
   }
 
   const cobbleMap = configurePbrMap(new THREE.CanvasTexture(cCol), true, 16, 1, maxAnisotropy);
   const cobbleBump = configurePbrMap(new THREE.CanvasTexture(cBump), false, 16, 1, maxAnisotropy);
+  const cobbleRoughness = configurePbrMap(new THREE.CanvasTexture(cRough), false, 16, 1, maxAnisotropy);
 
   // 2. 512x512 Carved Ashlar Ruin Masonry Albedo + Bump
   const [mCol, mCtx] = makeCanvas(512, 512);
@@ -398,7 +421,16 @@ export function createThemeTextureSet(
   baseRingMap.colorSpace = THREE.SRGBColorSpace;
   baseRingMap.needsUpdate = true;
 
-  return { cobbleMap, cobbleBump, masonryMap, masonryBump, groundMap, runeMap, baseRingMap };
+  return {
+    cobbleMap,
+    cobbleBump,
+    cobbleRoughness,
+    masonryMap,
+    masonryBump,
+    groundMap,
+    runeMap,
+    baseRingMap,
+  };
 }
 
 /**
@@ -695,13 +727,65 @@ export function getHeroSpriteTexture(
   frame: HeroFrameKey,
   auraColor: string
 ): THREE.CanvasTexture {
-  const key = `${SPRITE_BAKE_REV}_${hero}_${frame}_${auraColor}`;
+  const key = `${SPRITE_BAKE_REV}_hair6_${hero}_${frame}_${auraColor}`;
   let tex = heroTexCache.get(key);
   if (!tex) {
     tex = makeCrispSpriteTexture(getHeroSpriteCanvas(hero, frame, auraColor));
     heroTexCache.set(key, tex);
   }
   return tex;
+}
+
+/**
+ * Incrementally bakes & caches all hero sprite animation frames across animation frames
+ * behind the LoadingScreen so first swings, jumps, dashes & hair physics never hitch.
+ */
+export function prewarmHeroSpriteTextures(
+  entries: Array<{ hero: HeroId; auraColor: string }>,
+  onProgress?: (ratio: number, statusText: string) => void
+): Promise<void> {
+  const queue: Array<{ hero: HeroId; frame: HeroFrameKey; auraColor: string }> = [];
+  for (const entry of entries) {
+    for (const frame of ALL_HERO_FRAMES) {
+      const key = `${SPRITE_BAKE_REV}_hair6_${entry.hero}_${frame}_${entry.auraColor}`;
+      if (!heroTexCache.has(key)) {
+        queue.push({ hero: entry.hero, frame, auraColor: entry.auraColor });
+      }
+    }
+  }
+
+  if (queue.length === 0) {
+    onProgress?.(1, 'Ready');
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve) => {
+    let idx = 0;
+    const total = queue.length;
+    const chunk = () => {
+      // Bake up to 4 hi-bit frames per rAF (~6-10ms) so the loading seal stays silky 60fps
+      const end = Math.min(total, idx + 4);
+      for (; idx < end; idx++) {
+        const item = queue[idx];
+        getHeroSpriteTexture(item.hero, item.frame, item.auraColor);
+      }
+      const ratio = idx / total;
+      onProgress?.(
+        ratio,
+        ratio < 0.45
+          ? 'Weaving character animations...'
+          : ratio < 0.85
+            ? 'Compiling HD-2D shaders...'
+            : 'Tuning bronze harmonics...'
+      );
+      if (idx < total) {
+        requestAnimationFrame(chunk);
+      } else {
+        resolve();
+      }
+    };
+    requestAnimationFrame(chunk);
+  });
 }
 
 export function getEnemySpriteTexture(

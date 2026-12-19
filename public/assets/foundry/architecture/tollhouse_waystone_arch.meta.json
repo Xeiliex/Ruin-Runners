@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "1.0.0",
+  "assetId": "tollhouse_waystone_arch",
+  "category": "architecture",
+  "blenderVersion": "5.3.1",
+  "runtimeUrl": "/assets/foundry/architecture/tollhouse_waystone_arch.glb",
+  "sourceBlend": "/Users/wintercoker/Desktop/Project-Foundry/assets/architecture/tollhouse_waystone_arch/tollhouse_waystone_arch.blend",
+  "glbBytes": 168924,
+  "glbSha256Short": "ed4d38660ea99a71",
+  "exportDurationMs": 877.3,
+  "validation": {
+    "valid": true,
+    "errors": [],
+    "warnings": [],
+    "meshCount": 5,
+    "triangleCount": 1832,
+    "triangleBudget": 12000,
+    "uvMeshCount": 5,
+    "colorAttrMeshCount": 0,
+    "boneCount": 0,
+    "sockets": [
+      "Socket_LanternLight"
+    ],
+    "clips": [],
+    "materials": [
+      "PF_Bronze_TollPlaque",
+      "PF_Glass_TollLantern",
+      "PF_Iron_LanternBracket",
+      "PF_Stone_Waystone",
+      "PF_Vegetation_ArchMoss"
+    ],
+    "materialRegistryKeys": [
+      "Bronze",
+      "Glass",
+      "Iron",
+      "Stone",
+      "Vegetation"
+    ],
+    "boundsBlenderZUp": {
+      "min": [
+        -1.44923,
+        -0.4,
+        0.0
+      ],
+      "max": [
+        1.58443,
+        0.36,
+        3.52
+      ],
+      "size": [
+        3.03366,
+        0.76,
+        3.52
+      ]
+    },
+    "boundsThreeYUp": {
+      "min": [
+        -1.44923,
+        0.0,
+        -0.36
+      ],
+      "max": [
+        1.58443,
+        3.52,
+        0.4
+      ],
+      "size": [
+        3.03366,
+        3.52,
+        0.76
+      ]
+    }
+  },
+  "previews": [
+    "Front.png",
+    "ThreeQuarter.png",
+    "Back.png"
+  ],
+  "extra": {
+    "displayName": "Mossbound Tollhouse Waystone Arch",
+    "biome": "tollhouse",
+    "coexistsWithVoxelDestruction": true
+  }
+}
