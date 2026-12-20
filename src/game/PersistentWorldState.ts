@@ -301,6 +301,7 @@ export class PersistentWorldState {
       !opts.allowSlotImport &&
       typeof data.slotId === 'string' &&
       data.slotId.length > 0 &&
+      data.slotId !== 'default' && // Safe migration for legacy records stamped with 'default'
       data.slotId !== opts.expectedSlotId
     ) {
       this.lastRestoreMs =

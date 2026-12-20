@@ -537,4 +537,42 @@ for (const count of [0, 10, 100, 1000]) {
   );
 }
 
+// 25. Project Interface Safeguard: Legacy 'default' slot migrates cleanly into selected slot
+{
+  const pw = new PersistentWorldState('slot_1');
+  const legacyDefault: SerializedPersistentWorld = {
+    version: 1,
+    slotId: 'default',
+    records: [
+      {
+        version: 1,
+        worldId: WORLD,
+        stageId: STAGE,
+        roomId: ROOM_OUT,
+        targetId: 'legacy_door',
+        kind: 'secret_entrance',
+        materialId: VoxelMaterialId.Stone,
+        authoredState: 'sealed',
+        currentState: 'discovered',
+        discovered: true,
+        logicalTimestampSec: 12,
+        classification: 'persistent',
+        recoveryPolicy: 'never',
+      },
+    ],
+  };
+  const mig = pw.restore(legacyDefault, { expectedSlotId: 'slot_1' });
+  const cross = pw.restore(
+    { ...legacyDefault, slotId: 'slot_2' },
+    { expectedSlotId: 'slot_1' }
+  );
+  assert(
+    mig.status === 'ok' &&
+      pw.getSlotId() === 'slot_1' &&
+      cross.status === 'rejected_slot_mismatch' &&
+      pw.getRecord(WORLD, STAGE, ROOM_OUT, 'legacy_door')?.discovered === true,
+    '25. Legacy default slot migrates safely into slot_1 while genuine cross-slot mismatch still rejects'
+  );
+}
+
 console.log(`\nALL ${passed} VOLUME VI PHASE I VERIFICATION CHECKS PASSED!`);
