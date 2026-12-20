@@ -6,6 +6,9 @@ import { BrasswrightBadge, BrasswrightButton, BrasswrightPanel } from './Brasswr
 export interface BrasswrightTacticalPauseProps {
   mode?: CombatMode;
   activeActorId?: string | null;
+  party?: CombatActor[];
+  selectedActorId?: string;
+  onSelectActor?: (actorId: string) => void;
   alina: CombatActor | undefined;
   reservedMp: number;
   targets: Array<{ kind: 'actor'; actor: CombatActor } | { kind: 'structure'; structure: CombatStructure }>;
@@ -24,6 +27,9 @@ export interface BrasswrightTacticalPauseProps {
 export const BrasswrightTacticalPause: React.FC<BrasswrightTacticalPauseProps> = ({
   mode = 'realtime',
   activeActorId = 'alina',
+  party,
+  selectedActorId,
+  onSelectActor,
   alina,
   reservedMp,
   targets,
@@ -65,10 +71,32 @@ export const BrasswrightTacticalPause: React.FC<BrasswrightTacticalPauseProps> =
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
           {/* Column 1: Alina Status & Target Selector */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold tracking-wider uppercase text-[#f0e6d2]">
-                Alina
-              </span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                {party && party.length > 1 && onSelectActor ? (
+                  party.map((member) => {
+                    const sel = (selectedActorId ?? alina?.actorId) === member.actorId;
+                    return (
+                      <button
+                        key={member.actorId}
+                        type="button"
+                        onClick={() => onSelectActor(member.actorId)}
+                        className={`px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded border transition-colors ${
+                          sel
+                            ? 'border-[#d4af6a] bg-[#2a3946] text-[#f7efe0]'
+                            : 'border-[#3d4c59] bg-[#161e26] text-[#9eb4c2] hover:border-[#7aa2b8]'
+                        }`}
+                      >
+                        {member.label}
+                      </button>
+                    );
+                  })
+                ) : (
+                  <span className="text-xs font-semibold tracking-wider uppercase text-[#f0e6d2]">
+                    {alina?.label ?? 'Alina'}
+                  </span>
+                )}
+              </div>
               <BrasswrightBadge tone="armed">
                 HP {alina?.hp ?? 0}/{alina?.maxHp ?? 0} · MP {availMp}/{alina?.maxMp ?? 0}
                 {reservedMp > 0 ? ` (${reservedMp} res.)` : ''}

@@ -22,6 +22,7 @@ export const COMBAT_SNAPSHOT_VERSION = 1;
 
 export type CombatTeam = 'player' | 'enemy';
 export type CombatMode = 'realtime' | 'turn_based';
+export type CompanionStance = 'follow' | 'hold' | 'assist' | 'defend';
 
 export interface InitiativeEntry {
   actorId: string;
@@ -104,6 +105,8 @@ export interface CombatActor {
   moveTargetZ: number | null;
   hitAppliedForAction: boolean;
   defeated: boolean;
+  /** Volume VII Phase IV (Company of Heroes): deterministic companion stance. */
+  companionStance?: CompanionStance;
 }
 
 export interface CombatStructure {
@@ -426,6 +429,100 @@ export class CombatSimulation {
 
   public getAllActors(): CombatActor[] {
     return Array.from(this.actors.values()).map((a) => ({ ...a }));
+  }
+
+  /** Returns all player-team party members (sorted deterministically by actorId). */
+  public getPlayerParty(): CombatActor[] {
+    return Array.from(this.actors.values())
+      .filter((a) => a.team === 'player')
+      .sort((a, b) => (a.actorId < b.actorId ? -1 : a.actorId > b.actorId ? 1 : 0))
+      .map((a) => ({ ...a }));
+  }
+
+  public setCompanionStance(actorId: string, stance: CompanionStance): boolean {
+    const a = this.actors.get(actorId);
+    if (!a || a.team !== 'player') return false;
+    a.companionStance = stance;
+    return true;
+  }
+
+  /**
+   * Minimal deterministic companion AI executing strictly through the shared command & LOS path.
+   * Respects `follow`, `hold`, `assist`, and `defend` stances and never bypasses cover or turn ownership.
+   */
+  public executeCompanionAction(
+    companionId: string,
+    leaderId: string,
+    preferredTargetId?: string
+  ): { action: string; targetId?: string } {
+    const comp = this.actors.get(companionId);
+    if (!comp || comp.defeated || comp.team !== 'player') return { action: 'skip' };
+    const stance: CompanionStance = comp.companionStance ?? 'assist';
+    const cmdId = `comp_${companionId}_${this.tickCount}_${this.nextEventSeq}`;
+
+    if (stance === 'hold' || stance === 'defend') {
+      this.submitCommand({
+        commandId: cmdId,
+        kind: 'wait',
+        actorId: companionId,
+        issuedAtSec: this.logicalTimeSec,
+      });
+      return { action: stance };
+    }
+
+    if (stance === 'follow') {
+      const leader = this.actors.get(leaderId);
+      if (leader && Math.hypot(leader.x - comp.x, leader.z - comp.z) > 72) {
+        this.submitCommand({
+          commandId: cmdId,
+          kind: 'move',
+          actorId: companionId,
+          targetX: leader.x - leader.facing * 56,
+          targetZ: leader.z,
+          issuedAtSec: this.logicalTimeSec,
+        });
+        return { action: 'follow', targetId: leaderId };
+      }
+      this.submitCommand({ commandId: cmdId, kind: 'wait', actorId: companionId, issuedAtSec: this.logicalTimeSec });
+      return { action: 'wait' };
+    }
+
+    // `assist`: attack preferred target (or nearest alive enemy), striking blocking cover if obstructed
+    const preferred = preferredTargetId ? this.actors.get(preferredTargetId) : undefined;
+    const target =
+      preferred && preferred.team === 'enemy' && !preferred.defeated
+        ? preferred
+        : Array.from(this.actors.values())
+            .filter((a) => a.team === 'enemy' && !a.defeated)
+            .sort((a, b) => Math.hypot(a.x - comp.x, a.z - comp.z) - Math.hypot(b.x - comp.x, b.z - comp.z))[0];
+    if (!target) {
+      this.submitCommand({ commandId: cmdId, kind: 'wait', actorId: companionId, issuedAtSec: this.logicalTimeSec });
+      return { action: 'wait' };
+    }
+    const los = evaluateLineOfSight(
+      { x: comp.x, z: comp.z },
+      { x: target.x, z: target.z },
+      this.getTacticalTargets(),
+      36
+    );
+    if (!los.clear && los.blockedByTargetId) {
+      this.submitCommand({
+        commandId: cmdId,
+        kind: 'attack_structure',
+        actorId: companionId,
+        targetId: los.blockedByTargetId,
+        issuedAtSec: this.logicalTimeSec,
+      });
+      return { action: 'attack_structure', targetId: los.blockedByTargetId };
+    }
+    this.submitCommand({
+      commandId: cmdId,
+      kind: 'attack',
+      actorId: companionId,
+      targetId: target.actorId,
+      issuedAtSec: this.logicalTimeSec,
+    });
+    return { action: 'attack', targetId: target.actorId };
   }
 
   public removeActor(actorId: string) {
