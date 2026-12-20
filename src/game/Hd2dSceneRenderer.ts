@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SharedDamageArtworkPool } from './rendering/DamageArtwork';
 import {
   FoundryDamageLoader,
+  resolveArtPassIIVariant,
   resolveDebrisVariant,
   resolveStructuralVariant,
 } from './rendering/FoundryDamageLoader';
@@ -5658,18 +5659,27 @@ export class Hd2dSceneRenderer {
             debrisIntensity: prop.debrisIntensity,
             residueIntensity: prop.residueIntensity,
           });
-          // Progressively swap in approved authored Foundry GLB (with zero overlap & stale-sig guard!)
-          if (
-            this.useAuthoredDamage &&
-            sev !== 'intact' &&
-            (prop.materialId === 1 || prop.materialId === 4)
-          ) {
-            const matId = prop.materialId as 1 | 4;
-            const structSpec = resolveStructuralVariant(matId, sev);
-            const debrisSpec =
-              sev === 'destroyed' && (prop.debrisIntensity ?? 1) > 0.02
-                ? resolveDebrisVariant(matId, prop.scarSeed ?? prop.id)
-                : null;
+          // Progressively swap in approved authored Foundry GLB (Art Pass I Timber/Stone + Art Pass II Crystal/Iron/Bronze/Vegetation)
+          if (this.useAuthoredDamage) {
+            const matId = prop.materialId ?? 4;
+            let structSpec = null;
+            let debrisSpec = null;
+            if (sev !== 'intact' && (matId === 1 || matId === 4)) {
+              structSpec = resolveStructuralVariant(matId, sev);
+              debrisSpec =
+                sev === 'destroyed' && (prop.debrisIntensity ?? 1) > 0.02
+                  ? resolveDebrisVariant(matId, prop.scarSeed ?? prop.id)
+                  : null;
+            } else if (matId === 11 && (vegStage === 'desiccated' || vegStage === 'flattened' || vegStage === 'disturbed')) {
+              // Vegetation resolves from authoritative environmental stage, NOT structural damage!
+              structSpec = resolveArtPassIIVariant(
+                11,
+                vegStage === 'desiccated' ? 'severe' : 'moderate'
+              );
+            } else if (sev !== 'intact' && (matId === 5 || matId === 6 || matId === 13)) {
+              // Iron (5) and Bronze (6) remain strictly separate materials; Crystal (13) uses chipped/fractured.
+              structSpec = resolveArtPassIIVariant(matId, sev);
+            }
             const capturedSig = sig;
             const capturedPropId = prop.id;
             const targetGroup = dg;
