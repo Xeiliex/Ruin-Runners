@@ -5224,11 +5224,15 @@ export class GameEngine {
             isBrittle,
             prop.z
           );
-          // Persist partial AND complete structural damage strictly for eligible structural materials (Stone=1, Timber=4).
+          // Separate VISUAL damage severity (applies to Crystal, Iron, Bronze too!) from
+          // DURABLE structural persistence (strictly Stone=1 and Timber=4).
+          const visualFracDmg = Math.max(0, Math.min(1, 1 - updated.hp / Math.max(1, updated.maxHp)));
+          const visualDestroyed = ev.kind === 'target_fractured' || updated.hp <= 0;
+          prop.damageSeverity = visualDestroyed ? 'destroyed' : computeDamageSeverity(visualFracDmg);
           if (prop.materialId === 1 || prop.materialId === 4) {
-            const fracDmg = Math.max(0, Math.min(1, 1 - updated.hp / Math.max(1, updated.maxHp)));
-            const isDestroyed = ev.kind === 'target_fractured' || updated.hp <= 0;
-            const severity = isDestroyed ? 'destroyed' : computeDamageSeverity(fracDmg);
+            const fracDmg = visualFracDmg;
+            const isDestroyed = visualDestroyed;
+            const severity = prop.damageSeverity;
             const scarSeed = prop.scarSeed ?? deriveScarSeed(prop.targetId);
             const hasSeam = Boolean(prop.resonanceSeam || updated.state === 'brittle');
             const impactX = quantizeLocalCoord((hitX - prop.x) / 60);
