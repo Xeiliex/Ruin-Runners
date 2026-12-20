@@ -194,3 +194,8 @@ A reusable **In-Game Benchmark Recorder** (`src/game/rendering/BenchmarkRecorder
 - **Draw calls (avg / max):** `962 / 1,165` → **`897 / 1,134`** (**-65 avg**)
 - **Resource stability (across 10 transitions):** geometries `334 → 346` (+12), textures `73 → 43` (**-30**, zero leak).
 - **Unavailable metric:** `heapStartMb` / `heapEndMb` remain `null` (Firefox does not expose `performance.memory`).
+
+## 12. Art Pass IV Final Acceptance Status (Pending Live 10-Minute Capture)
+- **Baseline to Compare Against:** `a1c6bae` (`119.8` avg FPS, `81.9` 1% low, `9 / 10 ms` P95/P99, `62 ms` max, `897 / 1,134` draw calls, `281,953 / 361,729` tris, `76 ms` load, `260.9 ms` mean transition).
+- **Build Ready for Capture:** `f3d0ad9` + Art Pass V animation resolver groundwork (`59/59` staged GLBs, `0` TS errors, `vite build` `516ms`).
+- **Pending Manual Capture Items:** 10-minute interactive browser capture covering all 4 heroes, mixed encounters, repeated enemy instances, boss encounters, chamber transitions, tactical pause, and turn-based planning, plus gameplay screenshots of the 4 heroes, mixed encounters, and final 3 bosses. No synthetic or substituted metrics are recorded.

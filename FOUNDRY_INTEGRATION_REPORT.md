@@ -82,3 +82,14 @@ Staged **14 new GLBs** read-only from `/Users/wintercoker/Desktop/Project-Foundr
   - `npm run build`: **PASS** (`vite build` in `522ms`)
 - **Open Manual Acceptance Items:**
   - Interactive 10-minute browser performance capture (comparing against historical `119.8` avg FPS, `81.9` 1% low, `9/10 ms` P95/P99 baseline) and live gameplay screenshots of all 4 heroes, mixed encounters, and final 3 bosses remain pending direct browser capture. No synthetic metrics have been substituted.
+
+## 8. Final Art Pass IV Corrections (`f3d0ad9`) & Art Pass V Groundwork
+- **Hero `Slash` Attack Fallback (`Hd2dSceneRenderer.ts`):** All 8 equipped Foundry hero GLBs contain `['Idle', 'Run', 'Slash']`. Hero clip selection now falls back from `attack` → `slash` as a non-looping (`LoopOnce`, `clampWhenFinished = true`) action.
+- **Strict `dt = 0` Pause Freeze (`FoundryAlina.ts`, `FoundryEnemy.ts`, `Hd2dSceneRenderer.ts`):** Removed the `Math.max(0.001, dt)` floor when frozen (`dt <= 0 ? 0 : Math.min(0.05, dt)`) and passed `mixerDt` (`state.simulationFrozen ? 0 : rawDt`) into `AlinaCombatV2`, legacy `FoundryEnemy`, new hero GLBs, and all creature/boss mixers.
+- **Default Brigand IV-B (`FoundryAssetRegistry.ts`):** Switched `scavenger_brigand.url` to `scavenger_brigand_ivb.glb` while preserving `fallbackUrl: '/assets/foundry/creatures/scavenger_brigand.glb'`.
+- **Art Pass V Animation Resolver (`FoundryAnimationResolver.ts`):** Added extensible, presentation-only resolver supporting semantic states, explicit fallback chains, looping/one-shot playback policies, simulation-driven clip timing (`computeSimDrivenClipTime()`), and cosmetic event markers (`collectCrossedAnimMarkers()`). No new authored animations added.
+- **Automated Verification Results:**
+  - `npm run lint` (`tsc --noEmit`): **PASS** (0 errors)
+  - `verifyFoundryActors.ts`: **10/10 PASS** (incl. 8/8 hero `Idle/Run/Slash` check, `scavenger_brigand_ivb` default + fallback check, and strict `dt=0` freeze check)
+  - `verifyFoundryAnimationResolver.ts`: **7/7 PASS**
+  - `npm run build`: **PASS** (`vite build` in `516ms`)
