@@ -1,12 +1,12 @@
 # Release Blockers & Triage (Campaign Acceptance)
 
 ## P0 — Release Blocking
-- **None in automated regression suites** (`11/11` suites, `114+` checks PASS, `0` TS errors, clean `323 ms` Vite build).
+- **None in automated regression suites** (`12/12` suites PASS, `0` TS errors, clean `334 ms` Vite build).
 
 ## P1 — Required Production Polish / Pending Interactive Checks
-- **Interactive Browser Verification:** Live screenshots and 10-minute captures covering solo campaign, two-hero dev encounter, `Turn-Based (G)` / `End Turn (E)`, and Alderbrook Ridge finale threshold (Chrome remote debugging unavailable in this environment).
-- **Brasswright UI Rollout:** Extend Brasswright visual language to remaining Title, Town Hub, and Gear screens for uniform polish.
-- **Narrative Director Review:** Confirm `#7–#11` mandatory vs. optional status and check `#9–#10` lore tablets against *Tactics Bell* reveal pacing.
+- **Interactive Browser Verification:** Live screenshots and rendered multi-stage captures (Tollhouse, Oakhaven, The Scar, Alderbrook Ridge, camp/equipment, solo & 2H dev encounter) remain pending Chrome remote debugging access. Built-in `BenchmarkRecorder` (`REC → STOP → JSON`) is live for manual capture.
+- **Narrative Director Review:** Resolve flagged **Critical** premature reveals in [NARRATIVE_REVEAL_MATRIX.md](file:///Users/wintercoker/Desktop/Ruin-Runners-main/NARRATIVE_REVEAL_MATRIX.md) (`FIVE TO HOLD TWO` tablet `lore.ts:252-255`, `data.ts:1144`, Cassian Vane `lore.ts:279`, Greater Bell locations `lore.ts:207, 220, 231, 244, 268`).
+- **Remaining Brasswright Screens:** `StageResultModal` and `PrologueFinaleModal` aligned (`e8e28f4`); `TitleScreen`, `TownHub`, and `PartyGearPanel` remain polish candidates.
 
 ## P2 — Optional Enhancements
 - Replace procedural fallback damage variants (`DamageArtwork.ts`) with authored local Project Foundry `.glb` exports.
