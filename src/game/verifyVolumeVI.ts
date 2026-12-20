@@ -1,4 +1,6 @@
 import {
+  computeDamageSeverity,
+  deriveScarSeed,
   makePersistentKey,
   PersistentWorldState,
   type SerializedPersistentWorld,
@@ -510,6 +512,28 @@ for (const count of [0, 10, 100, 1000]) {
   const rStats = rest.getStorageStats();
   console.log(
     `  entities=${String(count).padStart(4)} bytes=${String(sStats.serializedBytes).padStart(6)} ser=${sStats.lastSerializeMs.toFixed(3)}ms restore=${rStats.lastRestoreMs.toFixed(3)}ms`
+  );
+}
+
+// 24. Volume VI Phase II: Deterministic Battle Scars severity & seed stability
+{
+  const s0 = computeDamageSeverity(0);
+  const s1 = computeDamageSeverity(0.2);
+  const s2 = computeDamageSeverity(0.5);
+  const s3 = computeDamageSeverity(0.8);
+  const s4 = computeDamageSeverity(1.0);
+  const seedA = deriveScarSeed('tollhouse_brittle_timber_01');
+  const seedB = deriveScarSeed('tollhouse_brittle_timber_01');
+  const seedC = deriveScarSeed('tollhouse_resistant_stone_01');
+  assert(
+    s0 === 'intact' &&
+      s1 === 'minor' &&
+      s2 === 'moderate' &&
+      s3 === 'severe' &&
+      s4 === 'destroyed' &&
+      seedA === seedB &&
+      seedA !== seedC,
+    '24. Battle Scars severity thresholds & deterministic scar seeds verified'
   );
 }
 

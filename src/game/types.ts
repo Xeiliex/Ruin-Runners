@@ -703,6 +703,10 @@ export interface WorldProp {
   materialState?: 'intact' | 'brittle' | 'conducting' | 'amplifying' | 'desiccated' | 'charged' | 'fractured';
   /** Volume V Phase II: marks conductive iron vs non-transmutable marker visually. */
   transmutable?: boolean;
+  /** Volume VI Phase II (Battle Scars): deterministic damage severity & subtle seam mark. */
+  damageSeverity?: 'intact' | 'minor' | 'moderate' | 'severe' | 'destroyed';
+  scarSeed?: number;
+  resonanceSeam?: boolean;
   /** Volume V Phase III-B: reagent pickup identifier & kind. */
   pickupId?: string;
   reagentId?: 'heartwood_resin' | 'cinder_ash' | 'copper_filings';

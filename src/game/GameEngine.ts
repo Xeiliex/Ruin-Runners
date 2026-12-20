@@ -32,7 +32,11 @@ import {
 } from './TollBellProgression';
 import { ResonanceSimulation } from './ResonanceSimulation';
 import { AlchemyEconomy, type PreparationId, type ReagentId } from './AlchemyEconomy';
-import { PersistentWorldState } from './PersistentWorldState';
+import {
+  computeDamageSeverity,
+  deriveScarSeed,
+  PersistentWorldState,
+} from './PersistentWorldState';
 import { resolveEquipmentVisualFromSave } from './rendering/character/ModularCharacter';
 import {
   COURTYARD_Z_MAX,
@@ -4345,6 +4349,9 @@ export class GameEngine {
           if (typeof rec.hp === 'number') p.hp = rec.hp;
           p.opened = rec.currentState === 'fractured';
           if (rec.currentState === 'fractured') p.materialState = 'fractured';
+          p.damageSeverity = rec.severity ?? computeDamageSeverity(rec.structuralDamage ?? 0);
+          p.scarSeed = rec.variationSeed ?? deriveScarSeed(rec.targetId);
+          p.resonanceSeam = Boolean(rec.resonanceSeam);
           const rt = this.resonanceSim.getTarget(rec.targetId);
           if (rt) {
             this.resonanceSim.registerTarget({
@@ -4717,6 +4724,12 @@ export class GameEngine {
           if (prop.materialId === 1 || prop.materialId === 4) {
             const fracDmg = Math.max(0, Math.min(1, 1 - updated.hp / Math.max(1, updated.maxHp)));
             const isDestroyed = ev.kind === 'target_fractured' || updated.hp <= 0;
+            const severity = isDestroyed ? 'destroyed' : computeDamageSeverity(fracDmg);
+            const scarSeed = prop.scarSeed ?? deriveScarSeed(prop.targetId);
+            const hasSeam = Boolean(prop.resonanceSeam || updated.state === 'brittle');
+            prop.damageSeverity = severity;
+            prop.scarSeed = scarSeed;
+            prop.resonanceSeam = hasSeam;
             this.persistentWorld.recordChange({
               worldId: 'aressia',
               stageId: this.stage.id,
@@ -4729,6 +4742,14 @@ export class GameEngine {
               hp: updated.hp,
               maxHp: updated.maxHp,
               structuralDamage: +fracDmg.toFixed(2),
+              severity,
+              scarCategory: hasSeam
+                ? 'resonance_seam'
+                : prop.materialId === 1
+                  ? 'masonry_fissure'
+                  : 'timber_crack',
+              variationSeed: scarSeed,
+              resonanceSeam: hasSeam,
               collisionBlocked: !isDestroyed,
               rewardClaimed: isDestroyed,
               logicalTimestampSec: this.worldTime,

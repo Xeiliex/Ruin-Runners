@@ -5647,12 +5647,37 @@ export class Hd2dSceneRenderer {
           rMat.emissive.setHex(isStone ? 0xf59e0b : 0x38bdf8);
           rMat.emissiveIntensity = 0.28 + Math.sin(t * 5.2 + prop.id) * 0.1 + (prop.hitFlash > 0 ? 0.55 : 0);
         } else {
-          vis.group.scale.set(1, 1, 1);
+          const sev = prop.damageSeverity ?? 'intact';
+          const tiltSign = ((prop.scarSeed ?? prop.id) % 2 === 0 ? 1 : -1);
+          const sevTilt =
+            sev === 'minor' ? 0.03 * tiltSign : sev === 'moderate' ? 0.08 * tiltSign : sev === 'severe' ? 0.14 * tiltSign : 0;
+          const sevScaleY =
+            sev === 'minor' ? 0.98 : sev === 'moderate' ? 0.93 : sev === 'severe' ? 0.84 : 1.0;
+          vis.group.scale.set(1, sevScaleY, 1);
+          vis.group.rotation.z = sevTilt;
           if (isCrystal) vis.glowMesh.rotation.y = t * 0.9;
           const defaultIron = prop.transmutable === false ? 0x373c44 : 0x526072;
-          rMat.color.setHex(
-            isTimber ? 0x7b5230 : isStone ? 0x6f6c63 : isBronze ? 0xb8863b : isVeg ? 0x3b7a3d : isCrystal ? 0x38bdf8 : defaultIron
-          );
+          const baseHex = isTimber
+            ? 0x7b5230
+            : isStone
+              ? 0x6f6c63
+              : isBronze
+                ? 0xb8863b
+                : isVeg
+                  ? 0x3b7a3d
+                  : isCrystal
+                    ? 0x38bdf8
+                    : defaultIron;
+          // Progressive matte Battle Scars (no permanent glowing effect after expiry!)
+          const scarHex =
+            sev === 'severe'
+              ? isTimber ? 0x4b311e : 0x4a4842
+              : sev === 'moderate'
+                ? isTimber ? 0x5f3e24 : 0x5b5850
+                : prop.resonanceSeam
+                  ? isTimber ? 0x8d8980 : 0x858a90
+                  : baseHex;
+          rMat.color.setHex(scarHex);
           rMat.emissiveIntensity = isCrystal ? 0.22 : prop.hitFlash > 0 ? 0.45 : 0;
         }
       }

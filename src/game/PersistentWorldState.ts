@@ -31,11 +31,39 @@ export type RecoveryPolicy =
   | 'on_death_retry'
   | 'manual_reset';
 
+export type DamageSeverity = 'intact' | 'minor' | 'moderate' | 'severe' | 'destroyed';
+
+export type ScarCategory =
+  | 'impact'
+  | 'timber_crack'
+  | 'masonry_fissure'
+  | 'scorch'
+  | 'resonance_seam';
+
 export type PersistentEntityKind =
   | 'timber_barricade'
   | 'masonry'
   | 'resource_pickup'
   | 'secret_entrance';
+
+/** Deterministic severity mapping driven strictly by authoritative structural damage (0..1). */
+export function computeDamageSeverity(structuralDamage: number): DamageSeverity {
+  if (!Number.isFinite(structuralDamage) || structuralDamage <= 0) return 'intact';
+  if (structuralDamage < 0.3) return 'minor';
+  if (structuralDamage < 0.6) return 'moderate';
+  if (structuralDamage < 1.0) return 'severe';
+  return 'destroyed';
+}
+
+/** Deterministic integer seed derived from stable target ID (no Math.random()). */
+export function deriveScarSeed(targetId: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < targetId.length; i++) {
+    h ^= targetId.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
 
 export interface PersistentEntityRecord {
   version: 1;
@@ -50,6 +78,12 @@ export interface PersistentEntityRecord {
   hp?: number;
   maxHp?: number;
   structuralDamage?: number;
+  /** Volume VI Phase II (Battle Scars): compact deterministic visual-history metadata. */
+  severity?: DamageSeverity;
+  scarCategory?: ScarCategory;
+  variationSeed?: number;
+  scorchLevel?: number;
+  resonanceSeam?: boolean;
   /** Whether physical collision obstruction remains active (false once destroyed/open). */
   collisionBlocked?: boolean;
   unlocked?: boolean;
