@@ -28,6 +28,13 @@ All 14 approved GLBs copied from `src/assets/Battle-Scars-All/exports/architectu
 - **Dev Switch:** `Hd2dSceneRenderer.setUseAuthoredDamage(bool)` toggles between authored GLBs and procedural fallback (`SharedDamageArtworkPool`).
 - **Complete DEV Isolation (`App.tsx`):** `handleLiveXpGained`, `handleLootCollected`, `handleLoreDiscovered`, `handleBellConsumed`, `handleBellFoundInStage`, `handleBellEquippedChange`, and `handleStageEnd` all guard against `isDevEncounterActive()`.
 
-## 3. Verification & Pending Visual Evidence
-- **All 13 automated suites PASS**, `npm run lint` (`0` errors), `npm run build` (`370 ms`).
+## 3. Closeout Corrections & Art Pass II Registry
+- **Placeholder Suppression (`Hd2dSceneRenderer.ts`):** When an authored GLB swaps in, `placeholderMesh.visible` is set to `false` (zero overlapping geometry or z-fighting); restored to `true` for intact or procedural fallback.
+- **Full GPU Disposal (`FoundryDamageLoader.ts`):** `dispose()` frees unique cached `BufferGeometry`, `Material`, AND PBR `Texture` slots (`map`, `normalMap`, `roughnessMap`, `metalnessMap`, `emissiveMap`, `aoMap`) and increments `generation` to cancel stale async loads.
+- **DEV Comparison Switch (`App.tsx` + `GameEngine.ts`):** Added `import.meta.env.DEV`-only **`DMG: GLB` / `DMG: PROC`** toggle wired to `engine.setUseAuthoredDamage(bool)`.
+- **Encounter Counter Rollback (`GameEngine.ts`):** `devSavedSnapshot` now snapshots and restores `stageGold`, `stageXp`, `stageEchoes`, `enemiesDefeated`, `chestsOpened`, and `materialsFound`.
+- **Art Pass II Registry (`FoundryDamageLoader.ts`):** Added `ART_PASS_II_FAMILIES`, `ALL_FOUNDRY_DAMAGE_VARIANT_IDS` (20 total), `getArtPassIIVariants()`, and `resolveArtPassIIVariant()` supporting `crystal_prism_chipped`, `crystal_prism_fractured`, `metal_conduit_dented`, `metal_bronze_tarnished`, `bramble_crushed`, and `bramble_desiccated` (procedural fallbacks active until supplied).
+
+## 4. Verification & Pending Visual Evidence
+- **All 13 automated suites PASS** (`verifyFoundryDamageLoader.ts` **8/8 PASS** including Art Pass II IDs & malformed/truncated GLB rejection).
 - **Pending interactive browser capture:** Live authored-vs-procedural screenshots and rendered FPS comparison remain open because Chrome remote debugging is unavailable in this environment. Historical FPS and headless simulation throughput have **not** been substituted.

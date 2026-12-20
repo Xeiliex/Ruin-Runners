@@ -71,6 +71,7 @@ export default function App() {
   const [tacticalPauseOpen, setTacticalPauseOpen] = useState(false);
   const [combatMode, setCombatMode] = useState<CombatMode>('realtime');
   const [devTwoHero, setDevTwoHero] = useState(false);
+  const [devAuthoredDamage, setDevAuthoredDamage] = useState(true);
   const [tacticalActorId, setTacticalActorId] = useState<string>('alina');
   const [tacticalTargetId, setTacticalTargetId] = useState<string | null>(null);
   const [tacticalFeedback, setTacticalFeedback] = useState<string | null>(null);
@@ -779,6 +780,7 @@ export default function App() {
               {combatMode === 'turn_based' ? 'Turn-Based (G)' : 'Real-Time (G)'}
             </button>
             {import.meta.env.DEV && activeStage.id === 'mossbound-tollhouse' && (
+              <>
               <button
                 type="button"
                 onClick={() => {
@@ -798,6 +800,23 @@ export default function App() {
               >
                 {devTwoHero ? 'DEV: 2H ON' : 'DEV: 2H'}
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !devAuthoredDamage;
+                  setDevAuthoredDamage(next);
+                  engineRef.current?.setUseAuthoredDamage(next);
+                }}
+                className={`px-2 py-1 rounded border text-[10px] font-semibold uppercase tracking-wider transition-colors ${
+                  devAuthoredDamage
+                    ? 'border-[#b08d57] bg-[#2a2319] text-[#f0e6d2]'
+                    : 'border-[#4b5a68] bg-[#11161d]/85 text-[#9eb4c2] hover:text-[#f0e6d2]'
+                }`}
+                title="DEV ONLY: Toggle authored Foundry GLBs vs procedural Battle Scars fallback"
+              >
+                {devAuthoredDamage ? 'DMG: GLB' : 'DMG: PROC'}
+              </button>
+              </>
             )}
           </div>
         )}

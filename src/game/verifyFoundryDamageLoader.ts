@@ -1,8 +1,11 @@
 import fs from 'fs';
 import path from 'path';
 import {
+  ALL_FOUNDRY_DAMAGE_VARIANT_IDS,
   FoundryDamageLoader,
   getApprovedFourteenVariants,
+  getArtPassIIVariants,
+  resolveArtPassIIVariant,
   resolveDebrisVariant,
   resolveStructuralVariant,
 } from './rendering/FoundryDamageLoader';
@@ -124,6 +127,27 @@ async function main() {
   // 6. Resource disposal clears cache cleanly
   loaderReal.dispose();
   assert(loaderReal.getCacheSize() === 0, '6. dispose() clears all cached entries cleanly');
+
+  // 7. Art Pass II registry exposes all 6 upcoming identifiers cleanly (20 total)
+  const artPassII = getArtPassIIVariants();
+  assert(
+    artPassII.length === 6 &&
+      ALL_FOUNDRY_DAMAGE_VARIANT_IDS.length === 20 &&
+      resolveArtPassIIVariant(13, 'minor')?.variantId === 'crystal_prism_chipped' &&
+      resolveArtPassIIVariant(13, 'severe')?.variantId === 'crystal_prism_fractured' &&
+      resolveArtPassIIVariant(5, 'minor')?.variantId === 'metal_conduit_dented' &&
+      resolveArtPassIIVariant(6, 'minor')?.variantId === 'metal_bronze_tarnished' &&
+      resolveArtPassIIVariant(11, 'moderate')?.variantId === 'bramble_crushed' &&
+      resolveArtPassIIVariant(11, 'severe')?.variantId === 'bramble_desiccated',
+    '7. Art Pass II registry resolves all 6 upcoming IDs alongside 14 Art Pass I assets (20 total)'
+  );
+
+  // 8. Malformed/truncated GLB headers rejected cleanly
+  assert(
+    inspectGlb(Buffer.from('NOT_A_GLB')) === null &&
+      inspectGlb(Buffer.alloc(24, 0)) === null,
+    '8. Malformed and truncated GLB binaries rejected cleanly'
+  );
 
   console.log(`\nALL ${passed} REAL FOUNDRY GLB LOADER CHECKS PASSED!`);
 }

@@ -5645,6 +5645,8 @@ export class Hd2dSceneRenderer {
           }
           dg.position.copy(vis.group.position);
           dg.rotation.y = vis.group.rotation.y;
+          // Restore placeholder visibility for intact or procedural fallback; hide ONLY once authored GLB swaps in.
+          vis.glowMesh.visible = true;
           this.damageArtwork.populate(dg, {
             materialId: prop.materialId ?? 4,
             severity: sev,
@@ -5671,12 +5673,14 @@ export class Hd2dSceneRenderer {
             const capturedSig = sig;
             const capturedPropId = prop.id;
             const targetGroup = dg;
+            const placeholderMesh = vis.glowMesh;
             if (structSpec) {
               void Promise.all([
                 this.foundryDamageLoader.loadParsedVariant(structSpec),
                 debrisSpec ? this.foundryDamageLoader.loadParsedVariant(debrisSpec) : Promise.resolve(null),
               ]).then(([structMesh, debrisMesh]) => {
                 if (!structMesh || this.damageSigByPropId.get(capturedPropId) !== capturedSig) return;
+                placeholderMesh.visible = false;
                 targetGroup.clear();
                 targetGroup.add(structMesh);
                 if (debrisMesh) targetGroup.add(debrisMesh);

@@ -34,6 +34,58 @@ export type DamageFetchFn = (url: string) => Promise<{ ok: boolean; status: numb
 
 const BASE_PATH = '/assets/foundry/damage';
 
+export const ART_PASS_II_FAMILIES = [
+  'crystal_prism_fractured',
+  'metal_conduit_worn',
+  'bramble_disturbed',
+] as const;
+
+export const ALL_FOUNDRY_DAMAGE_VARIANT_IDS = [
+  'timber_barricade_dmg_minor',
+  'timber_barricade_dmg_moderate',
+  'timber_barricade_dmg_severe',
+  'timber_barricade_dmg_destroyed',
+  'waystone_masonry_dmg_minor',
+  'waystone_masonry_dmg_moderate',
+  'waystone_masonry_dmg_severe',
+  'waystone_masonry_dmg_destroyed',
+  'debris_splinter_01',
+  'debris_splinter_02',
+  'debris_splinter_03',
+  'debris_rubble_01',
+  'debris_rubble_02',
+  'debris_rubble_03',
+  // Art Pass II upcoming identifiers (procedural fallback active until supplied)
+  'crystal_prism_chipped',
+  'crystal_prism_fractured',
+  'metal_conduit_dented',
+  'metal_bronze_tarnished',
+  'bramble_crushed',
+  'bramble_desiccated',
+] as const;
+
+/** Lists the 6 upcoming Art Pass II variant specs cleanly without changing the 14 Art Pass I assets. */
+export function getArtPassIIVariants(): FoundryDamageVariantSpec[] {
+  const familySet = new Set<string>(ART_PASS_II_FAMILIES);
+  return FOUNDRY_DAMAGE_VARIANTS.filter((v) => familySet.has(v.assetFamily));
+}
+
+/** Deterministic Art Pass II variant lookup (Crystal=13, Iron=5, Bronze=6, Vegetation=11). */
+export function resolveArtPassIIVariant(
+  materialId: 5 | 6 | 11 | 13,
+  severity: DamageSeverity
+): FoundryDamageVariantSpec | null {
+  if (severity === 'intact') return null;
+  if (materialId === 5) return getArtPassIIVariants().find((v) => v.variantId === 'metal_conduit_dented') ?? null;
+  if (materialId === 6) return getArtPassIIVariants().find((v) => v.variantId === 'metal_bronze_tarnished') ?? null;
+  if (materialId === 13) {
+    const id = severity === 'minor' || severity === 'moderate' ? 'crystal_prism_chipped' : 'crystal_prism_fractured';
+    return getArtPassIIVariants().find((v) => v.variantId === id) ?? null;
+  }
+  const id = severity === 'minor' || severity === 'moderate' ? 'bramble_crushed' : 'bramble_desiccated';
+  return getArtPassIIVariants().find((v) => v.variantId === id) ?? null;
+}
+
 /** Lists the 14 approved structural & debris variants (strictly excluding optional secondary kits). */
 export function getApprovedFourteenVariants(): FoundryDamageVariantSpec[] {
   const familySet = new Set<string>(APPROVED_DAMAGE_FAMILIES);
@@ -207,6 +259,8 @@ export class FoundryDamageLoader {
     this.generation += 1;
     const disposedGeo = new Set<THREE.BufferGeometry>();
     const disposedMat = new Set<THREE.Material>();
+    const disposedTex = new Set<THREE.Texture>();
+    const texSlots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const;
     for (const root of this.parsedCache.values()) {
       root.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
@@ -218,6 +272,14 @@ export class FoundryDamageLoader {
           for (const m of mats) {
             if (m && !disposedMat.has(m)) {
               disposedMat.add(m);
+              const std = m as unknown as Record<string, unknown>;
+              for (const slot of texSlots) {
+                const tex = std[slot];
+                if (tex instanceof THREE.Texture && !disposedTex.has(tex)) {
+                  disposedTex.add(tex);
+                  tex.dispose();
+                }
+              }
               m.dispose();
             }
           }

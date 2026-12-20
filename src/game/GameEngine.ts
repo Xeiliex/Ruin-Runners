@@ -159,33 +159,53 @@ export class GameEngine {
    * Also prunes stale defeated/removed actors and structures cleanly.
    */
   /** Development-only party override for isolated Mossbound Tollhouse testing (NEVER mutates SaveData). */
+  public setUseAuthoredDamage(enabled: boolean) {
+    this.renderer.setUseAuthoredDamage(enabled);
+  }
   private devPartyOverride: HeroId[] | null = null;
   private devSavedSnapshot: {
     persistentWorld: ReturnType<PersistentWorldState['serialize']>;
     envRecovery: ReturnType<EnvironmentalRecovery['serialize']>;
     saveJson: string;
+    stageGold: number;
+    stageXp: number;
+    stageEchoes: number;
+    enemiesDefeated: number;
+    chestsOpened: number;
+    materialsFoundJson: string;
   } | null = null;
   public isDevEncounterActive(): boolean {
     return this.devPartyOverride !== null;
   }
   public setDevPartyOverride(heroes: HeroId[] | null) {
     if (heroes && !this.devPartyOverride) {
-      // Capture isolated rollback snapshot before entering dev encounter
+      // Capture isolated rollback snapshot (including encounter-local counters!) before entering dev encounter
       this.devSavedSnapshot = {
         persistentWorld: this.persistentWorld.serialize(),
         envRecovery: this.envRecovery.serialize(),
         saveJson: JSON.stringify(this.save),
+        stageGold: this.stageGold,
+        stageXp: this.stageXp,
+        stageEchoes: this.stageEchoes,
+        enemiesDefeated: this.enemiesDefeated,
+        chestsOpened: this.chestsOpened,
+        materialsFoundJson: JSON.stringify(this.materialsFound),
       };
       this.devPartyOverride = [...heroes];
     } else if (!heroes && this.devPartyOverride) {
-      // Restore original campaign state cleanly on exit — zero dev contamination!
+      // Restore original campaign state & encounter-local counters cleanly on exit
       if (this.devSavedSnapshot) {
         this.persistentWorld.restore(this.devSavedSnapshot.persistentWorld, {
           expectedSlotId: `slot_${getActiveSlot()}`,
         });
         this.envRecovery.restore(this.devSavedSnapshot.envRecovery);
-        const restoredSave = JSON.parse(this.devSavedSnapshot.saveJson) as SaveData;
-        this.save = restoredSave;
+        this.save = JSON.parse(this.devSavedSnapshot.saveJson) as SaveData;
+        this.stageGold = this.devSavedSnapshot.stageGold;
+        this.stageXp = this.devSavedSnapshot.stageXp;
+        this.stageEchoes = this.devSavedSnapshot.stageEchoes;
+        this.enemiesDefeated = this.devSavedSnapshot.enemiesDefeated;
+        this.chestsOpened = this.devSavedSnapshot.chestsOpened;
+        this.materialsFound = JSON.parse(this.devSavedSnapshot.materialsFoundJson);
         this.devSavedSnapshot = null;
       }
       this.devPartyOverride = null;
