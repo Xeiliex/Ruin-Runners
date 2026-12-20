@@ -346,6 +346,9 @@ export default function App() {
 
   const handleLiveXpGained = useCallback(
     (xpAmount: number): { leveledUp: boolean; newLevel: number } => {
+      if (engineRef.current?.isDevEncounterActive()) {
+        return { leveledUp: false, newLevel: saveRef.current.level };
+      }
       const current = saveRef.current;
       const { nextSave, levelsGained } = grantXp(current, xpAmount);
       commitSave(nextSave);
@@ -438,6 +441,16 @@ export default function App() {
 
   const handleStageEnd = useCallback(
     (rawSummary: StageRunSummary) => {
+      if (engineRef.current?.isDevEncounterActive()) {
+        // Isolated DEV encounter: NEVER write rewards, clears, unlocks, or persistent state to campaign save!
+        engineRef.current.setDevPartyOverride(null);
+        setDevTwoHero(false);
+        setGearDrawerOpen(false);
+        setActiveLoreTablet(null);
+        setLastSummary({ ...rawSummary, newlyRecruitedHero: null });
+        setScreen(rawSummary.victory ? 'STAGE_CLEAR' : 'GAME_OVER');
+        return;
+      }
       const current = saveRef.current;
 
       const nextMaterials = { ...current.materials };
