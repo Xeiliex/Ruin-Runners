@@ -119,32 +119,46 @@ export default function App() {
     if (!engine) return;
     const sim = engine.getCombatSimulation();
     if (sim.getMode() !== 'turn_based') return;
-    // Temporarily allow stepping the shared simulation while keeping GameEngine's loop frozen.
+    const activeBefore = sim.getActiveDecisionActorId();
+    if (!activeBefore || sim.getActor(activeBefore)?.team !== 'player') {
+      setTacticalFeedback(
+        activeBefore ? `Waiting for ${activeBefore}` : 'No eligible actors remaining'
+      );
+      setTacticalRev((n) => n + 1);
+      return;
+    }
     const wasPaused = sim.isPaused();
     sim.setPaused(false);
-    // Execute any pending player actions first, then advance readiness cleanly.
     if (sim.getPendingCommandCount() > 0) {
       sim.advanceDiscrete(0.9);
       engine.flushCombatSimEvents();
     }
-    sim.endTurn('alina', 0.55);
+    sim.endTurn(activeBefore, 0.55);
     const enemyActions: string[] = [];
     let guard = 0;
+    let nextTurnActor: string | null = null;
     while (guard < 8) {
       guard++;
       const nextActorId = sim.advanceToNextDecision(4.0);
-      if (!nextActorId || nextActorId === 'alina') break;
+      nextTurnActor = nextActorId;
+      if (!nextActorId) break;
       const actor = sim.getActor(nextActorId);
-      if (!actor || actor.defeated || actor.team === 'player') break;
+      if (!actor || actor.defeated) break;
+      if (actor.team === 'player') break;
       const res = sim.executeEnemyTurn(nextActorId);
       engine.flushCombatSimEvents();
       enemyActions.push(`${actor.label}: ${res.action.replace('_', ' ')}`);
     }
     sim.setPaused(wasPaused);
+    const nextLabel = nextTurnActor
+      ? sim.getActor(nextTurnActor)?.team === 'player'
+        ? `${sim.getActor(nextTurnActor)?.label ?? nextTurnActor}'s turn`
+        : `Pending: ${nextTurnActor}`
+      : 'Encounter resolved';
     setTacticalFeedback(
       enemyActions.length > 0
-        ? `Enemy turns: ${enemyActions.join(' · ')} — Your turn`
-        : 'Your turn'
+        ? `Enemy turns: ${enemyActions.join(' · ')} — ${nextLabel}`
+        : nextLabel
     );
     setTacticalRev((n) => n + 1);
   }, []);

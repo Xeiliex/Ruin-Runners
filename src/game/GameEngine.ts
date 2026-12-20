@@ -267,6 +267,23 @@ export class GameEngine {
     const p = this.player;
     for (const ev of events) {
       if (ev.kind === 'damage_inflicted' && ev.targetId && typeof ev.amount === 'number') {
+        // Generalized player-party HP sync (supports Alina and all future companions!)
+        if ((HERO_ORDER as readonly string[]).includes(ev.targetId)) {
+          const heroId = ev.targetId as HeroId;
+          const prevHp = this.heroHp[heroId];
+          if (prevHp > 0) {
+            const nextHp = Math.max(0, prevHp - ev.amount);
+            this.heroHp[heroId] = nextHp;
+            this.damageTaken += ev.amount;
+            sound.playHit(false);
+            this.spawnFloatingNumber(p.x, p.y - 68, `-${ev.amount}`, '#f87171', false, p.z);
+            this.spawnParticles(p.x, p.y - 40, '#f87171', 10, 'spark', p.z);
+            if (nextHp <= 0 && heroId === p.hero) {
+              this.finishStage(false);
+            }
+          }
+          continue;
+        }
         const enemy = this.enemies.find((e) => `${e.kind}_${e.id}` === ev.targetId);
         if (enemy && enemy.state !== 'dead') {
           this.damageEnemy(enemy, ev.amount, p.facing, false, ev.detail === 'crit', ev.detail === 'crit');
