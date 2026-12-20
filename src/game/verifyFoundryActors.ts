@@ -9,8 +9,8 @@ import {
 } from './rendering/FoundryActorRegistry';
 
 /**
- * Automated Verification Suite — Project Foundry Hero & Creature GLBs.
- * Validates all 8 hero GLBs (armed/unarmed) + all 7 creature GLBs (15 registered total)
+ * Automated Verification Suite — Project Foundry Hero, Creature & Boss GLBs.
+ * Validates all 8 hero GLBs (armed/unarmed) + 13 creature GLBs + 3 boss GLBs (24 registered total)
  * as real glTF v2 binaries with non-empty meshes & materials.
  * Run with: npx tsx src/game/verifyFoundryActors.ts
  */
@@ -73,13 +73,27 @@ assert(
     resolveEnemyFoundrySpec('shieldbearer')?.id === 'iron_choir_shieldbearer' &&
     resolveEnemyFoundrySpec('bellCultist')?.id === 'iron_choir_bell_cultist' &&
     resolveEnemyFoundrySpec('collegiumAcolyte')?.id === 'rogue_collegium_pyromancer' &&
-    resolveEnemyFoundrySpec('wisp')?.id === 'fen_wisp',
-  '3. All enemy kinds resolve exact Foundry GLB specs (preferLatest switches brigand cleanly)'
+    resolveEnemyFoundrySpec('wisp')?.id === 'fen_wisp' &&
+    resolveEnemyFoundrySpec('wraith')?.id === 'hollow_wraith' &&
+    resolveEnemyFoundrySpec('fenLeech')?.id === 'fen_leech' &&
+    resolveEnemyFoundrySpec('automaton')?.id === 'foundry_bronze_automaton' &&
+    resolveEnemyFoundrySpec('ghoul')?.id === 'cellar_ghoul' &&
+    resolveEnemyFoundrySpec('husk')?.id === 'abbey_husk' &&
+    resolveEnemyFoundrySpec('deserter')?.id === 'valen_deserter',
+  '3. All 12/12 non-boss enemy kinds resolve exact Foundry GLB specs (preferLatest switches brigand cleanly)'
+);
+
+assert(
+  resolveEnemyFoundrySpec('bossBrigand', true, 'mossbound-tollhouse')?.id === 'cutthroat_vey' &&
+    resolveEnemyFoundrySpec('bossBrigand', true, 'ironback-watchtower')?.id === 'sergeant_harsk' &&
+    resolveEnemyFoundrySpec('bossHound', true, 'sunken-granary')?.id === 'mire_hound_garm' &&
+    resolveEnemyFoundrySpec('bossBrigand', true, 'unknown-stage') === null,
+  '4. Stage-specific bosses (Cutthroat Vey, Sergeant Harsk, Mire-Hound Garm) resolve cleanly'
 );
 
 const loader = new FoundryActorLoader();
-assert(loader.getCacheSize() === 0, '4. FoundryActorLoader starts empty (lazy load)');
+assert(loader.getCacheSize() === 0, '5. FoundryActorLoader starts empty (lazy load)');
 loader.dispose();
-assert(loader.getCacheSize() === 0, '5. dispose() clears cache cleanly');
+assert(loader.getCacheSize() === 0, '6. dispose() clears cache cleanly');
 
 console.log(`\nALL ${passed} FOUNDRY ACTOR CHECKS PASSED!`);

@@ -5462,17 +5462,19 @@ export class Hd2dSceneRenderer {
         const ring = new THREE.Mesh(this.unitPlaneGeo, ringMat);
         ring.rotation.x = -Math.PI / 2;
         this.scene.add(mesh, shadow, ring);
+        const stageBossSpec =
+          e.isBoss ? resolveEnemyFoundrySpec(e.kind, true, this.stage.id) : null;
         let foundryRig: FoundryEnemy | undefined;
-        if (e.kind === 'brigand' || e.kind === 'bossBrigand') {
+        if (!stageBossSpec && (e.kind === 'brigand' || e.kind === 'bossBrigand')) {
           foundryRig = new FoundryEnemy(e.isBoss, Boolean(e.isElite), !this.isSoftwareGl);
           this.scene.add(foundryRig.root);
         }
         entry = { mesh, mat, shadow, ring, ringMat, foundryRig };
         this.enemyMeshes.set(e.id, entry);
-        // Project Foundry Art Pass IV: lazily swap in authored creature GLB for non-brigand enemies
-        // (brigand already uses FoundryEnemy rig). Sprite fallback remains visible until loaded.
+        // Project Foundry Art Pass IV: lazily swap in authored creature/boss GLB for enemies
+        // without a dedicated FoundryEnemy rig (regular brigands keep FoundryEnemy).
         if (!foundryRig) {
-          const actorSpec = resolveEnemyFoundrySpec(e.kind, true);
+          const actorSpec = stageBossSpec ?? resolveEnemyFoundrySpec(e.kind, true, this.stage.id);
           if (actorSpec) {
             const capturedEntry = entry;
             const capturedId = e.id;

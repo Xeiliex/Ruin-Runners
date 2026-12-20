@@ -16,6 +16,7 @@ export interface FoundryActorSpec {
   heroId?: HeroId;
   armed?: boolean;
   enemyKind?: EnemyKind;
+  stageId?: string;
   url: string;
   note: string;
 }
@@ -39,6 +40,18 @@ export const FOUNDRY_ENEMY_SPECS: readonly FoundryActorSpec[] = [
   { id: 'iron_choir_bell_cultist', role: 'enemy', enemyKind: 'bellCultist', url: '/assets/foundry/creatures/iron_choir_bell_cultist.glb', note: 'Iron Choir bell cultist' },
   { id: 'rogue_collegium_pyromancer', role: 'enemy', enemyKind: 'collegiumAcolyte', url: '/assets/foundry/creatures/rogue_collegium_pyromancer.glb', note: 'Rogue Collegium pyromancer' },
   { id: 'fen_wisp', role: 'enemy', enemyKind: 'wisp', url: '/assets/foundry/creatures/fen_wisp.glb', note: 'Misty fen wisp' },
+  // Depths IV-B
+  { id: 'hollow_wraith', role: 'enemy', enemyKind: 'wraith', url: '/assets/foundry/creatures/hollow_wraith.glb', note: 'Hollow wraith (Depths IV-B)' },
+  { id: 'fen_leech', role: 'enemy', enemyKind: 'fenLeech', url: '/assets/foundry/creatures/fen_leech.glb', note: 'Fen leech (Depths IV-B)' },
+  { id: 'foundry_bronze_automaton', role: 'enemy', enemyKind: 'automaton', url: '/assets/foundry/creatures/foundry_bronze_automaton.glb', note: 'Foundry bronze automaton (Depths IV-B)' },
+  // Ruins IV-B
+  { id: 'cellar_ghoul', role: 'enemy', enemyKind: 'ghoul', url: '/assets/foundry/creatures/cellar_ghoul.glb', note: 'Cellar ghoul (Ruins IV-B)' },
+  { id: 'abbey_husk', role: 'enemy', enemyKind: 'husk', url: '/assets/foundry/creatures/abbey_husk.glb', note: 'Abbey husk (Ruins IV-B)' },
+  { id: 'valen_deserter', role: 'enemy', enemyKind: 'deserter', url: '/assets/foundry/creatures/valen_deserter.glb', note: 'Valen deserter (Ruins IV-B)' },
+  // Bosses IV-C (stage-specific)
+  { id: 'cutthroat_vey', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'mossbound-tollhouse', url: '/assets/foundry/creatures/cutthroat_vey.glb', note: 'Boss: Cutthroat Vey (Mossbound Tollhouse)' },
+  { id: 'mire_hound_garm', role: 'enemy', enemyKind: 'bossHound', stageId: 'sunken-granary', url: '/assets/foundry/creatures/mire_hound_garm.glb', note: 'Boss: Mire-Hound Garm (Sunken Granary)' },
+  { id: 'sergeant_harsk', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'ironback-watchtower', url: '/assets/foundry/creatures/sergeant_harsk.glb', note: 'Boss: Sergeant Harsk (Ironback Watchtower)' },
 ];
 
 export function resolveHeroFoundrySpec(heroId: HeroId, armed = true): FoundryActorSpec | null {
@@ -49,8 +62,18 @@ export function resolveHeroFoundrySpec(heroId: HeroId, armed = true): FoundryAct
   );
 }
 
-export function resolveEnemyFoundrySpec(kind: EnemyKind, preferLatest = true): FoundryActorSpec | null {
-  const matches = FOUNDRY_ENEMY_SPECS.filter((s) => s.enemyKind === kind);
+export function resolveEnemyFoundrySpec(
+  kind: EnemyKind,
+  preferLatest = true,
+  stageId?: string
+): FoundryActorSpec | null {
+  if (stageId) {
+    const stageMatch = FOUNDRY_ENEMY_SPECS.find(
+      (s) => s.enemyKind === kind && s.stageId === stageId
+    );
+    if (stageMatch) return stageMatch;
+  }
+  const matches = FOUNDRY_ENEMY_SPECS.filter((s) => s.enemyKind === kind && !s.stageId);
   if (matches.length === 0) return null;
   return preferLatest ? matches[matches.length - 1] : matches[0];
 }
