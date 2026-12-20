@@ -359,6 +359,7 @@ export default function App() {
 
   const handleLootCollected = useCallback(
     (item: EquipmentItem) => {
+      if (engineRef.current?.isDevEncounterActive()) return;
       const current = saveRef.current;
       if (current.inventory.some((i) => i.id === item.id)) return;
       commitSave({
@@ -371,6 +372,10 @@ export default function App() {
 
   const handleLoreDiscovered = useCallback(
     (tablet: WorldLoreTablet, isFirstTime: boolean) => {
+      if (engineRef.current?.isDevEncounterActive()) {
+        setActiveLoreTablet({ tablet, isFirstTime: false });
+        return;
+      }
       if (isFirstTime) {
         const current = saveRef.current;
         const prevIds = current.discoveredLoreIds || [];
@@ -394,6 +399,7 @@ export default function App() {
       nextBells: Record<ArtificialBellId, number>,
       nextEquipped: ArtificialBellId
     ) => {
+      if (engineRef.current?.isDevEncounterActive()) return;
       const current = saveRef.current;
       commitSave(
         {
@@ -410,6 +416,7 @@ export default function App() {
 
   const handleBellFoundInStage = useCallback(
     (bellId: ArtificialBellId) => {
+      if (engineRef.current?.isDevEncounterActive()) return;
       const current = saveRef.current;
       commitSave(
         {
@@ -427,6 +434,7 @@ export default function App() {
 
   const handleBellEquippedChange = useCallback(
     (nextEquipped: ArtificialBellId) => {
+      if (engineRef.current?.isDevEncounterActive()) return;
       const current = saveRef.current;
       commitSave(
         {
