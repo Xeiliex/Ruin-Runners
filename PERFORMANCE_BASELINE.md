@@ -118,3 +118,22 @@ A reusable **In-Game Benchmark Recorder** (`src/game/rendering/BenchmarkRecorder
 - **Draw calls (avg / max):** `792 / 999` → `943 / 1,228` (all 6 material props + reagent pickups live in Tollhouse)
 - **Geometries / Textures note:** Recording started in a lighter scene (`184` geo / `58` tex) and ended in full outdoor Mossbound Tollhouse (`357` geo / `67` tex); matching chamber-return counts confirm normal scene-dependent footprint rather than monotonic leak.
 - **Unavailable metric:** `heapStartMb` / `heapEndMb` remain `null` (Firefox does not expose `performance.memory`).
+
+## 8. Post-Brasswright UI Overhaul Capture (Build `99f0bff` — Firefox 161, Metal)
+- **Exported:** `2026-12-20T00:24:34.813Z`
+- **Browser / Backend:** Firefox `161.0` (`macOS`, `12` cores), `ANGLE (Apple, ANGLE Metal Renderer: Apple M1), or similar`, `1381×624`, `DPR 2`, `volumetricEnabled: true`, `alinaMode: "foundry"`.
+- **Initial Load Time:** **`285 ms`**
+- **Chamber Transitions (4×):** **`442, 182, 414, 272 ms`** (mean `327.5 ms`, max `442 ms`)
+
+| Scenario | Duration | Samples | Avg FPS | Median FPS | 1% Low FPS | Median ms | P95 / P99 ms | Max ms | Draw Calls (Avg/Max) | Triangles (Avg/Max) | Geo Start→End | Tex Start→End |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended gameplay | `112.2s` | 13,086 | **119.3** | 125 | **58.7** | **8.0** | **10 / 13** | 243 | **890 / 1,160** | **237,556 / 375,411** | 220 → 297 | 72 → 68 |
+
+### Matched Comparison vs. Pre-Overhaul (`9dd6f00`)
+- **Avg FPS:** `119.3` → **`119.3`** (**0.0% regression**)
+- **1% Low FPS:** `59.6` → **`58.7`** (-0.9 FPS)
+- **P95 / P99 frame time:** `9 / 12 ms` → **`10 / 13 ms`** (both well under `20 / 33.3 ms` targets)
+- **Max frame time:** `248 ms` → **`243 ms`** (-5 ms)
+- **Draw calls (avg / max):** `943 / 1,228` → **`890 / 1,160`**
+- **Textures (start → end):** `72 → 68` (-4, zero leak)
+- **Unavailable metric:** `heapStartMb` / `heapEndMb` remain `null` (Firefox does not expose `performance.memory`).
