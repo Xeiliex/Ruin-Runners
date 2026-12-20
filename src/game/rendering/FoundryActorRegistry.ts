@@ -76,6 +76,10 @@ export const FOUNDRY_ENEMY_SPECS: readonly FoundryActorSpec[] = [
   { id: 'archive_sentinel_vex_echo', role: 'enemy', enemyKind: 'bossInquisitor', stageId: 'bellmarch-archives', bossName: 'Archive Sentinel Vex-Echo', url: '/assets/foundry/creatures/archive_sentinel_vex_echo.glb', note: 'Boss: Archive Sentinel Vex-Echo (Bellmarch Archives)' },
   { id: 'prelate_marshal_cael', role: 'enemy', enemyKind: 'bossInquisitor', stageId: 'iron-choir-bastion', bossName: 'Prelate-Marshal Cael', url: '/assets/foundry/creatures/prelate_marshal_cael.glb', note: 'Boss: Prelate-Marshal Cael (Iron Choir Bastion)' },
   { id: 'hollow_ridge_stalker', role: 'enemy', enemyKind: 'bossStalker', stageId: 'alderbrook-ridge', bossName: 'Hollow Ridge-Stalker', url: '/assets/foundry/creatures/hollow_ridge_stalker.glb', note: 'Boss: Hollow Ridge-Stalker (Alderbrook Ridge)' },
+  // Art Pass V-B (animated creatures with signature combat clips)
+  { id: 'scavenger_brigand_vb', role: 'enemy', enemyKind: 'brigand', url: '/assets/foundry/creatures/scavenger_brigand_vb.glb', note: 'V-B brigand (6 clips incl. HookAndReturn)' },
+  { id: 'iron_choir_shieldbearer_vb', role: 'enemy', enemyKind: 'shieldbearer', url: '/assets/foundry/creatures/iron_choir_shieldbearer_vb.glb', note: 'V-B shieldbearer (6 clips incl. ShieldBash)' },
+  { id: 'valen_crossbowman_vb', role: 'enemy', enemyKind: 'crossbowman', url: '/assets/foundry/creatures/valen_crossbowman_vb.glb', note: 'V-B crossbowman (6 clips incl. Reload)' },
 ];
 
 export function resolveHeroFoundrySpec(heroId: HeroId, armed = true, preferLatest = true): FoundryActorSpec | null {

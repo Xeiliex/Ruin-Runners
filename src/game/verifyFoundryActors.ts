@@ -72,10 +72,10 @@ assert(
 );
 
 assert(
-  resolveEnemyFoundrySpec('brigand', true)?.id === 'scavenger_brigand_ivb' &&
+  resolveEnemyFoundrySpec('brigand', true)?.id === 'scavenger_brigand_vb' &&
     resolveEnemyFoundrySpec('brigand', false)?.id === 'scavenger_brigand' &&
-    resolveEnemyFoundrySpec('crossbowman')?.id === 'valen_crossbowman' &&
-    resolveEnemyFoundrySpec('shieldbearer')?.id === 'iron_choir_shieldbearer' &&
+    resolveEnemyFoundrySpec('crossbowman')?.id === 'valen_crossbowman_vb' &&
+    resolveEnemyFoundrySpec('shieldbearer')?.id === 'iron_choir_shieldbearer_vb' &&
     resolveEnemyFoundrySpec('bellCultist')?.id === 'iron_choir_bell_cultist' &&
     resolveEnemyFoundrySpec('collegiumAcolyte')?.id === 'rogue_collegium_pyromancer' &&
     resolveEnemyFoundrySpec('wisp')?.id === 'fen_wisp' &&
@@ -85,7 +85,7 @@ assert(
     resolveEnemyFoundrySpec('ghoul')?.id === 'cellar_ghoul' &&
     resolveEnemyFoundrySpec('husk')?.id === 'abbey_husk' &&
     resolveEnemyFoundrySpec('deserter')?.id === 'valen_deserter',
-  '3. All 12/12 non-boss enemy kinds resolve exact Foundry GLB specs (preferLatest switches brigand cleanly)'
+  '3. All 12/12 non-boss enemy kinds resolve latest V-B / IV-B Foundry GLB specs cleanly'
 );
 
 assert(

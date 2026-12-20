@@ -81,7 +81,7 @@ const DEFAULT_FALLBACKS: Record<SemanticAnimState, readonly string[]> = {
   heavyAttack: ['combo', 'heavyattack', 'heavy', 'attack', 'slash', 'idle'],
   combo: ['combo', 'attack', 'slash', 'idle'],
   guard: ['guard', 'idle'],
-  signatureSkill: ['cinderlunge', 'shieldbreakerslam', 'volleyofredgap', 'emberbarrage', 'attack', 'slash', 'idle'],
+  signatureSkill: ['cinderlunge', 'shieldbreakerslam', 'volleyofredgap', 'emberbarrage', 'hookandreturn', 'shieldbash', 'reload', 'attack', 'slash', 'idle'],
   volley: ['volley', 'attack', 'slash', 'idle'],
   shockwave: ['shockwave', 'volley', 'attack', 'idle'],
   dash: ['dash', 'bellstep', 'run', 'walk', 'idle'],
@@ -208,6 +208,32 @@ const DEFAULT_POLICY: Record<string, ClipPlaybackPolicy> = {
     fadeInSec: 0.05,
     fadeOutSec: 0.12,
     markers: [{ at: 0.45, kind: 'castRelease' }],
+  },
+  hookandreturn: {
+    loop: false,
+    clampWhenFinished: true,
+    fadeInSec: 0.06,
+    fadeOutSec: 0.12,
+    markers: [
+      { at: 0.28, kind: 'swingWhoosh' },
+      { at: 0.56, kind: 'impactHint' },
+    ],
+  },
+  shieldbash: {
+    loop: false,
+    clampWhenFinished: true,
+    fadeInSec: 0.05,
+    fadeOutSec: 0.12,
+    markers: [
+      { at: 0.24, kind: 'telegraphPeak' },
+      { at: 0.52, kind: 'impactHint' },
+    ],
+  },
+  reload: {
+    loop: false,
+    clampWhenFinished: true,
+    fadeInSec: 0.08,
+    fadeOutSec: 0.1,
   },
 };
 

@@ -9,7 +9,9 @@ import {
 import { FoundryLandmarkLoader } from './rendering/FoundryLandmarkLoader';
 import {
   FOUNDRY_HERO_ANIM_PROFILE,
+  collectCrossedAnimMarkers,
   resolveFoundryAnimationClip,
+  type ResolvedAnimationClip,
   type SemanticAnimState,
 } from './rendering/FoundryAnimationResolver';
 import {
@@ -818,6 +820,8 @@ export class Hd2dSceneRenderer {
       mixer?: THREE.AnimationMixer;
       actions?: Map<string, THREE.AnimationAction>;
       activeClip?: string;
+      activeResolved?: ResolvedAnimationClip | null;
+      lastPhase?: number;
       materials: THREE.MeshStandardMaterial[];
     }
   >();
@@ -2231,9 +2235,43 @@ export class Hd2dSceneRenderer {
         if (pw >= 4.2 && theme !== 'camp') {
           placeLocal(story.tollBarrier, pw * 0.3, topY, -2.14, 0, 0.85);
         }
+
+        // Voxel-stepped stone kerb blocks framing the elevated platform front edge
+        const kerbCount = Math.max(2, Math.floor(pw / 1.45));
+        const kerbGeo = new THREE.BoxGeometry(0.62, 0.14, 0.22);
+        this.disposableGeos.push(kerbGeo);
+        for (let ki = 0; ki < kerbCount; ki++) {
+          const frac = kerbCount === 1 ? 0 : ki / (kerbCount - 1) - 0.5;
+          const kMesh = new THREE.Mesh(kerbGeo, trimStoneMat);
+          const kPos = this.pathPos(px + frac * (pw - 0.7), topY + 0.04, 0.26);
+          kMesh.position.set(kPos.x, kPos.y, kPos.z);
+          kMesh.rotation.y = pf.yaw;
+          kMesh.castShadow = !this.isSoftwareGl;
+          kMesh.receiveShadow = !this.isSoftwareGl;
+          this.scene.add(kMesh);
+        }
+
+        // Soft Contact AO skirt along the base of rear voxel masonry walls (HD-2D diorama grounding)
+        const aoGeo = new THREE.PlaneGeometry(pw + 1.2, 1.35);
+        const aoMat = new THREE.MeshBasicMaterial({
+          color: 0x05070a,
+          transparent: true,
+          opacity: theme === 'camp' ? 0.16 : 0.28,
+          depthWrite: false,
+        });
+        this.disposableGeos.push(aoGeo);
+        this.disposableMats.push(aoMat);
+        const aoPos = this.pathPos(px, 0.012, -2.35);
+        const aoMesh = new THREE.Mesh(aoGeo, aoMat);
+        aoMesh.rotation.order = 'YXZ';
+        aoMesh.rotation.y = pf.yaw;
+        aoMesh.rotation.x = -Math.PI / 2;
+        aoMesh.position.set(aoPos.x, 0.012, aoPos.z);
+        this.scene.add(aoMesh);
       });
       if (platPlacements.length > 0) {
         pvr.populate(platPlacements);
+        this.applyVoxelThemePalette(pvr.root, theme);
         this.scene.add(pvr.root);
         this.platformVoxelRenderer = pvr;
       }
@@ -3807,6 +3845,37 @@ export class Hd2dSceneRenderer {
     });
     this.disposableMats.push(woodMat, brassMat, stoneMat);
 
+    // Project Volumetric: Ground interactive props on stepped voxel stone plinths + soft contact AO
+    if (
+      prop.kind === 'chest' ||
+      prop.kind === 'relic' ||
+      prop.kind === 'bellCache' ||
+      prop.kind === 'campfire' ||
+      prop.kind === 'loreTablet'
+    ) {
+      const plinthGeo = new THREE.BoxGeometry(1.36, 0.1, 1.02);
+      const lipGeo = new THREE.BoxGeometry(1.48, 0.05, 1.12);
+      const pAoGeo = new THREE.CircleGeometry(0.92, 16);
+      const pAoMat = new THREE.MeshBasicMaterial({
+        color: 0x05070a,
+        transparent: true,
+        opacity: 0.26,
+        depthWrite: false,
+      });
+      this.disposableGeos.push(plinthGeo, lipGeo, pAoGeo);
+      this.disposableMats.push(pAoMat);
+      const plinth = new THREE.Mesh(plinthGeo, stoneMat);
+      plinth.position.y = 0.05;
+      plinth.receiveShadow = !this.isSoftwareGl;
+      const lip = new THREE.Mesh(lipGeo, stoneMat);
+      lip.position.y = 0.025;
+      lip.receiveShadow = !this.isSoftwareGl;
+      const pAo = new THREE.Mesh(pAoGeo, pAoMat);
+      pAo.rotation.x = -Math.PI / 2;
+      pAo.position.y = 0.008;
+      group.add(pAo, lip, plinth);
+    }
+
     if (prop.kind === 'chest') {
       const baseGeo = new THREE.BoxGeometry(0.95, 0.46, 0.62);
       const lidGeo = new THREE.BoxGeometry(1.0, 0.24, 0.66);
@@ -5081,9 +5150,31 @@ export class Hd2dSceneRenderer {
             prev?.fadeOut(resolved?.fadeOutSec ?? 0.1);
             next.reset().fadeIn(resolved?.fadeInSec ?? 0.1).play();
             activeHeroGlb.activeClip = desired;
+            activeHeroGlb.activeResolved = resolved;
+            activeHeroGlb.lastPhase = 0;
           }
         }
         activeHeroGlb.mixer.update(mixerDt);
+        // Presentation-only animation event markers driving cosmetic foley cues (strictly frozen at mixerDt=0)
+        if (mixerDt > 0 && activeHeroGlb.activeResolved && activeHeroGlb.activeClip) {
+          const act = activeHeroGlb.actions.get(activeHeroGlb.activeClip);
+          const dur = act?.getClip().duration ?? 0;
+          if (act && dur > 0.01) {
+            const normPhase = ((act.time % dur) + dur) % dur / dur;
+            const prevP = activeHeroGlb.lastPhase ?? 0;
+            if (normPhase > prevP) {
+              const markers = collectCrossedAnimMarkers(activeHeroGlb.activeResolved, prevP, normPhase);
+              for (const m of markers) {
+                if (m.kind === 'footstep') {
+                  sound.playFootstep(this.stage.theme === 'camp' ? 'grass' : 'stone', false);
+                } else if (m.kind === 'swingWhoosh') {
+                  sound.playSwing(false);
+                }
+              }
+            }
+            activeHeroGlb.lastPhase = normPhase;
+          }
+        }
       }
     }
 
@@ -5801,8 +5892,16 @@ export class Hd2dSceneRenderer {
               gm.emissive.setHex(0xd97706);
               gm.emissiveIntensity = 0.16;
             } else {
-              gm.emissive.setHex(Number(gm.userData.__baseEmissiveHex ?? 0));
-              gm.emissiveIntensity = Number(gm.userData.__baseEmissiveIntensity ?? 0);
+              // Subtle cool rim-sheen floor keeps dark-armored characters crisp against shadowed voxel walls
+              const baseHex = Number(gm.userData.__baseEmissiveHex ?? 0);
+              const baseInt = Number(gm.userData.__baseEmissiveIntensity ?? 0);
+              if (baseInt > 0.01) {
+                gm.emissive.setHex(baseHex);
+                gm.emissiveIntensity = baseInt;
+              } else {
+                gm.emissive.setHex(this.stage.theme === 'kiln' ? 0x45281c : 0x1e293b);
+                gm.emissiveIntensity = 0.065;
+              }
             }
           }
         }
@@ -6703,6 +6802,35 @@ export class Hd2dSceneRenderer {
    * Uses Watchtower-appropriate iron-braced pillars, arrow-slit rampart walls & fractured cover pillars
    * along Watchtower's distinct cliffside bend without copying Tollhouse's mossy forest palette.
    */
+  private applyVoxelThemePalette(root: THREE.Object3D, theme: StageConfig['theme']) {
+    const tintHex =
+      theme === 'abbey'
+        ? 0xd6e6e8
+        : theme === 'kiln'
+          ? 0xecd4c6
+          : theme === 'granary'
+            ? 0xe0e8d8
+            : theme === 'caveApproach'
+              ? 0xc8d2de
+              : theme === 'watchtower'
+                ? 0xdbe2eb
+                : 0xffffff;
+    if (tintHex === 0xffffff) return;
+    const tint = new THREE.Color(tintHex);
+    const seen = new Set<THREE.Material>();
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m instanceof THREE.MeshStandardMaterial && !seen.has(m)) {
+            seen.add(m);
+            m.color.multiply(tint);
+          }
+        }
+      }
+    });
+  }
+
   private buildStageVolumetricRollout(theme: StageConfig['theme']) {
     const lib = getTollhouseVoxelLibrary();
     const arch = getTollhouseArchitectureKit();
@@ -6794,6 +6922,7 @@ export class Hd2dSceneRenderer {
 
     if (placements.length > 0) {
       vr.populate(placements);
+      this.applyVoxelThemePalette(vr.root, theme);
       this.scene.add(vr.root);
       this.volumetricBenchmarkRenderer = vr;
     }
