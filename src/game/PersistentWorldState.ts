@@ -83,6 +83,18 @@ export function makePersistentKey(
   return `${worldId}:${stageId}:${roomId}:${targetId}`;
 }
 
+const VALID_CLASSES = new Set<PersistenceClass>(['persistent', 'recoverable']);
+const VALID_RECOVERY_POLICIES = new Set<RecoveryPolicy>([
+  'never',
+  'on_stage_restart',
+  'on_death_retry',
+  'manual_reset',
+]);
+
+function isFiniteOptional(v: unknown): boolean {
+  return v === undefined || (typeof v === 'number' && Number.isFinite(v));
+}
+
 function isValidRecord(r: unknown): r is PersistentEntityRecord {
   if (!r || typeof r !== 'object') return false;
   const rec = r as Partial<PersistentEntityRecord>;
@@ -97,7 +109,17 @@ function isValidRecord(r: unknown): r is PersistentEntityRecord {
     typeof rec.targetId === 'string' &&
     rec.targetId.length > 0 &&
     typeof rec.currentState === 'string' &&
-    typeof rec.authoredState === 'string'
+    typeof rec.authoredState === 'string' &&
+    typeof rec.logicalTimestampSec === 'number' &&
+    Number.isFinite(rec.logicalTimestampSec) &&
+    rec.logicalTimestampSec >= 0 &&
+    rec.classification !== undefined &&
+    VALID_CLASSES.has(rec.classification) &&
+    rec.recoveryPolicy !== undefined &&
+    VALID_RECOVERY_POLICIES.has(rec.recoveryPolicy) &&
+    isFiniteOptional(rec.hp) &&
+    isFiniteOptional(rec.maxHp) &&
+    isFiniteOptional(rec.structuralDamage)
   );
 }
 
@@ -207,25 +229,53 @@ export class PersistentWorldState {
   }
 
   /**
-   * Safe, idempotent migration & restoration.
-   * Missing/legacy payloads safely default to empty state without mutating player saves.
-   * Invalid or obsolete records are skipped cleanly.
+   * Safe, atomic, idempotent migration & restoration.
+   * - Validates envelope, schema version (`=== 1`), and optional `expectedSlotId` BEFORE replacing active records.
+   * - Preserves existing valid state whenever restoration fails!
+   * - Skips invalid/malformed records safely without corrupting valid records.
    */
-  public restore(data: SerializedPersistentWorld | null | undefined): {
+  public restore(
+    data: SerializedPersistentWorld | null | undefined,
+    opts?: { expectedSlotId?: string; allowSlotImport?: boolean }
+  ): {
+    status: 'ok' | 'empty_legacy' | 'rejected_envelope' | 'rejected_version' | 'rejected_slot_mismatch';
     loaded: number;
     skipped: number;
   } {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    this.records.clear();
-    if (!data || typeof data !== 'object' || !Array.isArray(data.records)) {
+    if (data === null || data === undefined) {
+      this.records.clear();
       this.lastRestoreMs =
         Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0) * 1000) /
         1000;
-      return { loaded: 0, skipped: 0 };
+      return { status: 'empty_legacy', loaded: 0, skipped: 0 };
     }
-    if (typeof data.slotId === 'string' && data.slotId.length > 0) {
-      this.slotId = data.slotId;
+    if (typeof data !== 'object' || !Array.isArray(data.records)) {
+      this.lastRestoreMs =
+        Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0) * 1000) /
+        1000;
+      return { status: 'rejected_envelope', loaded: 0, skipped: 0 };
     }
+    if (data.version !== 1) {
+      this.lastRestoreMs =
+        Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0) * 1000) /
+        1000;
+      return { status: 'rejected_version', loaded: 0, skipped: 0 };
+    }
+    if (
+      opts?.expectedSlotId &&
+      !opts.allowSlotImport &&
+      typeof data.slotId === 'string' &&
+      data.slotId.length > 0 &&
+      data.slotId !== opts.expectedSlotId
+    ) {
+      this.lastRestoreMs =
+        Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0) * 1000) /
+        1000;
+      return { status: 'rejected_slot_mismatch', loaded: 0, skipped: 0 };
+    }
+
+    const next = new Map<string, PersistentEntityRecord>();
     let loaded = 0;
     let skipped = 0;
     for (const raw of data.records) {
@@ -234,13 +284,23 @@ export class PersistentWorldState {
         continue;
       }
       const key = makePersistentKey(raw.worldId, raw.stageId, raw.roomId, raw.targetId);
-      this.records.set(key, { ...raw });
+      next.set(key, { ...raw });
       loaded++;
     }
+
+    // Atomic swap only after full validation succeeds
+    this.records.clear();
+    for (const [k, v] of next.entries()) this.records.set(k, v);
+    if (opts?.expectedSlotId) {
+      this.slotId = opts.expectedSlotId;
+    } else if (typeof data.slotId === 'string' && data.slotId.length > 0) {
+      this.slotId = data.slotId;
+    }
+
     this.lastRestoreMs =
       Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0) * 1000) /
       1000;
-    return { loaded, skipped };
+    return { status: 'ok', loaded, skipped };
   }
 
   public getStorageStats(): PersistentStorageStats {

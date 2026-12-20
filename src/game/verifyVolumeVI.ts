@@ -384,4 +384,133 @@ const ROOM_CAVE = 'postern_cave';
   );
 }
 
+// 21. Phase I-B: Strict envelope, version, slot-mismatch & atomic rollback protection
+{
+  const pw = new PersistentWorldState('slot_1');
+  pw.recordChange({
+    worldId: WORLD,
+    stageId: STAGE,
+    roomId: ROOM_OUT,
+    targetId: 'keep_me',
+    kind: 'secret_entrance',
+    materialId: VoxelMaterialId.Stone,
+    authoredState: 'sealed',
+    currentState: 'discovered',
+    discovered: true,
+    logicalTimestampSec: 5,
+    classification: 'persistent',
+    recoveryPolicy: 'never',
+  });
+  const badVer = pw.restore(
+    { version: 99, slotId: 'slot_1', records: [] } as unknown as SerializedPersistentWorld,
+    { expectedSlotId: 'slot_1' }
+  );
+  const badSlot = pw.restore(
+    { version: 1, slotId: 'slot_2', records: [] },
+    { expectedSlotId: 'slot_1' }
+  );
+  const badEnv = pw.restore(
+    { notRecords: true } as unknown as SerializedPersistentWorld,
+    { expectedSlotId: 'slot_1' }
+  );
+  const kept = pw.getRecord(WORLD, STAGE, ROOM_OUT, 'keep_me');
+  assert(
+    badVer.status === 'rejected_version' &&
+      badSlot.status === 'rejected_slot_mismatch' &&
+      badEnv.status === 'rejected_envelope' &&
+      kept?.currentState === 'discovered',
+    '21. Failed restore (version/slot/envelope) rejects cleanly and preserves existing valid state'
+  );
+}
+
+// 22. Phase I-B: Malformed numeric / invalid classification / invalid recoveryPolicy skipped
+{
+  const pw = new PersistentWorldState('slot_1');
+  const res = pw.restore({
+    version: 1,
+    slotId: 'slot_1',
+    records: [
+      {
+        version: 1,
+        worldId: WORLD,
+        stageId: STAGE,
+        roomId: ROOM_OUT,
+        targetId: 'nan_hp',
+        kind: 'masonry',
+        materialId: VoxelMaterialId.Stone,
+        authoredState: 'intact',
+        currentState: 'damaged',
+        hp: Number.NaN,
+        logicalTimestampSec: 1,
+        classification: 'persistent',
+        recoveryPolicy: 'never',
+      },
+      {
+        version: 1,
+        worldId: WORLD,
+        stageId: STAGE,
+        roomId: ROOM_OUT,
+        targetId: 'bad_class',
+        kind: 'masonry',
+        materialId: VoxelMaterialId.Stone,
+        authoredState: 'intact',
+        currentState: 'damaged',
+        logicalTimestampSec: 1,
+        classification: 'temporary' as 'persistent',
+        recoveryPolicy: 'never',
+      },
+      {
+        version: 1,
+        worldId: WORLD,
+        stageId: STAGE,
+        roomId: ROOM_OUT,
+        targetId: 'neg_time',
+        kind: 'masonry',
+        materialId: VoxelMaterialId.Stone,
+        authoredState: 'intact',
+        currentState: 'damaged',
+        logicalTimestampSec: -5,
+        classification: 'persistent',
+        recoveryPolicy: 'never',
+      },
+    ],
+  });
+  assert(
+    res.status === 'ok' && res.loaded === 0 && res.skipped === 3,
+    '22. Malformed numeric, temporary-class, and negative-timestamp records rejected safely'
+  );
+}
+
+// 23. Sparse Storage Scaling Benchmark (synthetic: 0, 10, 100, 1000 entities)
+console.log('\n=== Synthetic Sparse Storage Scaling Benchmark ===');
+for (const count of [0, 10, 100, 1000]) {
+  const bench = new PersistentWorldState('bench_slot');
+  for (let i = 0; i < count; i++) {
+    bench.recordChange({
+      worldId: WORLD,
+      stageId: STAGE,
+      roomId: ROOM_OUT,
+      targetId: `entity_${String(i).padStart(4, '0')}`,
+      kind: 'masonry',
+      materialId: VoxelMaterialId.Stone,
+      authoredState: 'intact',
+      currentState: 'damaged',
+      hp: 3,
+      maxHp: 6,
+      structuralDamage: 0.5,
+      logicalTimestampSec: i * 0.1,
+      classification: 'persistent',
+      recoveryPolicy: 'never',
+    });
+  }
+  const ser = bench.serialize();
+  const sStats = bench.getStorageStats();
+  const rest = new PersistentWorldState('bench_slot');
+  rest.restore(ser, { expectedSlotId: 'bench_slot' });
+  const rStats = rest.getStorageStats();
+  console.log(
+    `  entities=${String(count).padStart(4)} bytes=${String(sStats.serializedBytes).padStart(6)} ser=${sStats.lastSerializeMs.toFixed(3)}ms restore=${rStats.lastRestoreMs.toFixed(3)}ms`
+  );
+}
+
 console.log(`\nALL ${passed} VOLUME VI PHASE I VERIFICATION CHECKS PASSED!`);

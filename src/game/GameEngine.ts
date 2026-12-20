@@ -32,6 +32,7 @@ import {
 } from './TollBellProgression';
 import { ResonanceSimulation } from './ResonanceSimulation';
 import { AlchemyEconomy, type PreparationId, type ReagentId } from './AlchemyEconomy';
+import { PersistentWorldState } from './PersistentWorldState';
 import { resolveEquipmentVisualFromSave } from './rendering/character/ModularCharacter';
 import {
   COURTYARD_Z_MAX,
@@ -111,6 +112,7 @@ export class GameEngine {
   private envState = new EnvironmentalState();
   private resonanceSim = new ResonanceSimulation();
   private alchemyEconomy = new AlchemyEconomy();
+  private persistentWorld = new PersistentWorldState('default');
   private armedPreparation: PreparationId | null = null;
   private nextAlchemyCraftSeq = 1;
   private nextResonanceCmdSeq = 1;
@@ -351,6 +353,10 @@ export class GameEngine {
     );
     this.envState.setWeather(resolveDefaultWeatherForTheme(this.stage.theme));
     this.renderer.setWeather(this.envState.getWeather());
+    if (this.save.persistentWorld) {
+      this.persistentWorld.restore(this.save.persistentWorld, { expectedSlotId: 'default' });
+      this.applyPersistentRecordsToWorld();
+    }
     this.renderer.attachBenchmarkRecorder(this.benchmarkRecorder);
     this.benchmarkRecorder.recordInitialLoadMs(performance.now() - initT0);
     this.showBanner(`${stage.chapterLabel} · ${stage.name}`, 2.6);
@@ -4151,6 +4157,21 @@ export class GameEngine {
         const sr = this.alchemyEconomy.recoverSalvage(prop.pickupId, prop.reagentId, 1);
         if (sr.status === 'recovered') {
           prop.opened = true;
+          this.persistentWorld.recordChange({
+            worldId: 'aressia',
+            stageId: this.stage.id,
+            roomId: 'courtyard',
+            targetId: prop.pickupId,
+            kind: 'resource_pickup',
+            materialId: 4,
+            authoredState: 'available',
+            currentState: 'collected',
+            rewardClaimed: true,
+            logicalTimestampSec: this.worldTime,
+            classification: 'persistent',
+            recoveryPolicy: 'never',
+          });
+          this.save.persistentWorld = this.persistentWorld.serialize();
           sound.playPhozon();
           this.spawnParticles(prop.x, prop.y - 24, '#fde047', 12, 'spark', prop.z);
           this.spawnFloatingNumber(prop.x, prop.y - 46, `+1 ${prop.label ?? prop.reagentId}`, '#fde047', false, prop.z);
@@ -4274,6 +4295,26 @@ export class GameEngine {
         }
         if (result.consumeKey) this.keysHeld -= 1;
         if (result.awardDiscovery) this.secretsFound += 1;
+        if (prop.doorId) {
+          this.persistentWorld.recordChange({
+            worldId: 'aressia',
+            stageId: this.stage.id,
+            roomId: 'courtyard',
+            targetId: prop.doorId,
+            kind: 'secret_entrance',
+            materialId: 1,
+            authoredState: 'sealed',
+            currentState: 'discovered',
+            unlocked: true,
+            opened: true,
+            discovered: true,
+            rewardClaimed: true,
+            logicalTimestampSec: this.worldTime,
+            classification: 'persistent',
+            recoveryPolicy: 'never',
+          });
+          this.save.persistentWorld = this.persistentWorld.serialize();
+        }
         this.enterSecretRoom(prop);
         return true;
       }
@@ -4295,6 +4336,41 @@ export class GameEngine {
       }
     }
     return false;
+  }
+
+  private applyPersistentRecordsToWorld() {
+    for (const rec of this.persistentWorld.getStageRecords(this.stage.id, 'courtyard')) {
+      if (rec.kind === 'resource_pickup') {
+        const p = this.props.find((o) => o.kind === 'reagentPickup' && o.pickupId === rec.targetId);
+        if (p && rec.currentState === 'collected') p.opened = true;
+      } else if (rec.kind === 'secret_entrance') {
+        const p = this.props.find((o) => o.kind === 'secretDoor' && o.doorId === rec.targetId);
+        if (p) {
+          p.unlocked = Boolean(rec.unlocked);
+          p.opened = Boolean(rec.opened);
+          p.discovered = Boolean(rec.discovered);
+        }
+      } else if (rec.kind === 'timber_barricade' || rec.kind === 'masonry') {
+        const p = this.props.find((o) => o.kind === 'resonanceTarget' && o.targetId === rec.targetId);
+        if (p) {
+          if (typeof rec.hp === 'number') p.hp = rec.hp;
+          p.opened = rec.currentState === 'fractured';
+          if (rec.currentState === 'fractured') p.materialState = 'fractured';
+          const rt = this.resonanceSim.getTarget(rec.targetId);
+          if (rt) {
+            this.resonanceSim.registerTarget({
+              ...rt,
+              hp: typeof rec.hp === 'number' ? rec.hp : rt.hp,
+              state: rec.currentState === 'fractured' ? 'fractured' : rt.state,
+              localStructuralDamage:
+                typeof rec.structuralDamage === 'number'
+                  ? rec.structuralDamage
+                  : rt.localStructuralDamage,
+            });
+          }
+        }
+      }
+    }
   }
 
   private syncResonanceProps() {
@@ -4650,6 +4726,25 @@ export class GameEngine {
           );
           if (ev.kind === 'target_fractured') {
             prop.opened = true;
+            this.persistentWorld.recordChange({
+              worldId: 'aressia',
+              stageId: this.stage.id,
+              roomId: 'courtyard',
+              targetId: prop.targetId,
+              kind: prop.materialId === 1 ? 'masonry' : 'timber_barricade',
+              materialId: prop.materialId ?? 4,
+              authoredState: 'intact',
+              currentState: 'fractured',
+              hp: 0,
+              maxHp: prop.maxHp,
+              structuralDamage: 1,
+              collisionBlocked: false,
+              rewardClaimed: true,
+              logicalTimestampSec: this.worldTime,
+              classification: 'persistent',
+              recoveryPolicy: 'never',
+            });
+            this.save.persistentWorld = this.persistentWorld.serialize();
             this.envState.recordImpact({
               simX: prop.x,
               simY: prop.y,

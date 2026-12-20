@@ -321,6 +321,8 @@ export interface SaveData {
   completedFinale: boolean;
   completedTraining?: boolean;
   metCompanions?: HeroId[];
+  /** Volume VI — Echoes: optional sparse persistent environmental state (versioned, safe default if absent). */
+  persistentWorld?: import('./PersistentWorldState').SerializedPersistentWorld;
 }
 
 export interface StageRunSummary {

@@ -1,3 +1,4 @@
+import { PersistentWorldState } from './PersistentWorldState';
 import { FORGE_TIERS, HERO_PROFILES, RESONANCE_SOCKETS, STAGES, getOutpostLevel } from './data';
 import type {
   ArtificialBellId,
@@ -256,7 +257,7 @@ export function createInitialSave(): SaveData {
   };
 }
 
-function normalizeSave(parsed: Partial<SaveData>): SaveData | null {
+export function normalizeSave(parsed: Partial<SaveData>): SaveData | null {
   if (
     !parsed ||
     (parsed.version !== 3 && parsed.version !== 4) ||
@@ -358,6 +359,12 @@ function normalizeSave(parsed: Partial<SaveData>): SaveData | null {
     unlockedStageIndex,
     completedFinale,
     metCompanions: Array.isArray(parsed.metCompanions) ? parsed.metCompanions : [],
+    persistentWorld: (() => {
+      if (!parsed.persistentWorld) return undefined;
+      const pw = new PersistentWorldState(parsed.persistentWorld.slotId || 'default');
+      const res = pw.restore(parsed.persistentWorld);
+      return res.status === 'ok' ? pw.serialize() : undefined;
+    })(),
     weaponSockets: {
       ...base.weaponSockets,
       ...(parsed.weaponSockets ?? {}),
