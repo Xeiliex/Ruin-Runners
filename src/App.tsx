@@ -70,6 +70,7 @@ export default function App() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [tacticalPauseOpen, setTacticalPauseOpen] = useState(false);
   const [combatMode, setCombatMode] = useState<CombatMode>('realtime');
+  const [devTwoHero, setDevTwoHero] = useState(false);
   const [tacticalActorId, setTacticalActorId] = useState<string>('alina');
   const [tacticalTargetId, setTacticalTargetId] = useState<string | null>(null);
   const [tacticalFeedback, setTacticalFeedback] = useState<string | null>(null);
@@ -752,6 +753,27 @@ export default function App() {
             >
               {combatMode === 'turn_based' ? 'Turn-Based (G)' : 'Real-Time (G)'}
             </button>
+            {import.meta.env.DEV && activeStage.id === 'mossbound-tollhouse' && (
+              <button
+                type="button"
+                onClick={() => {
+                  const engine = engineRef.current;
+                  if (!engine) return;
+                  const next = !devTwoHero;
+                  setDevTwoHero(next);
+                  engine.setDevPartyOverride(next ? ['alina', 'garren'] : null);
+                  setTacticalRev((n) => n + 1);
+                }}
+                className={`px-2 py-1 rounded border text-[10px] font-semibold uppercase tracking-wider transition-colors ${
+                  devTwoHero
+                    ? 'border-[#38bdf8] bg-[#163042] text-[#e0f2fe]'
+                    : 'border-[#4b5a68] bg-[#11161d]/85 text-[#9eb4c2] hover:text-[#f0e6d2]'
+                }`}
+                title="DEV ONLY: Toggle isolated Alina + Garren tactical test (never modifies SaveData)"
+              >
+                {devTwoHero ? 'DEV: 2H ON' : 'DEV: 2H'}
+              </button>
+            )}
           </div>
         )}
 

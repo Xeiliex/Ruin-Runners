@@ -640,7 +640,7 @@ export function TownHub({
       icon: BookOpen,
       badge: save.skillPoints,
     },
-    { id: 'chapters', label: 'Ruin Trail Gate', subtitle: '6 Ruins & 3 Contracts', icon: Map },
+    { id: 'chapters', label: 'Ruin Trail Gate', subtitle: `${STAGES.length} Ruins & 3 Contracts`, icon: Map },
   ];
 
   const weatherOptions: Array<{ id: WeatherKind; label: string; icon: typeof Wind }> = [

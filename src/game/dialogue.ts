@@ -137,7 +137,7 @@ function getRuinsComment(companion: HeroId, save: SaveData): DialogueLine[] {
       {
         speaker: 'alina',
         text: stage.isFinalApproach
-          ? `We’ve logged ${relicsFound}/6 relics so far. Beyond that hillside cave waits the real Stillbell—check Bram’s forge and Tala’s bells before we depart.`
+          ? `We’ve logged ${relicsFound}/${STAGES.length} relics so far. Something old hums past the hillside ridge—check Bram’s forge and Tala’s bells before we depart.`
           : `Word is ${stage.bossName} guards the vaults there. Grab every scrap of silvervein iron and watch for the glowing ${stage.relicName}.`,
       },
     ];
@@ -164,7 +164,7 @@ function getRuinsComment(companion: HeroId, save: SaveData): DialogueLine[] {
       },
       {
         speaker: 'garren',
-        text: `Remember our recovered count stands at ${relicsFound}/6 relics. When heavy shields form up on the stonework, swap me in to crack their line.`,
+        text: `Remember our recovered count stands at ${relicsFound}/${STAGES.length} relics. When heavy shields form up on the stonework, swap me in to crack their line.`,
       },
     ];
   }
