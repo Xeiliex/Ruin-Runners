@@ -268,19 +268,95 @@ export class GameEngine {
           continue;
         }
         const prop = this.props.find((o) => o.kind === 'resonanceTarget' && o.targetId === ev.targetId);
-        if (prop && !prop.opened) {
-          prop.hp = Math.max(0, prop.hp - ev.amount);
-          prop.hitFlash = 0.16;
+        if (prop && !prop.opened && prop.targetId) {
+          const hitEv = this.resonanceSim.applyStandardAttack(prop.targetId, ev.amount);
+          const updated = this.resonanceSim.getTarget(prop.targetId);
+          if (updated) {
+            prop.hp = updated.hp;
+            prop.materialState = updated.state;
+            prop.hitFlash = 0.16;
+            const isDestroyed = hitEv?.kind === 'target_fractured' || updated.hp <= 0;
+            if (prop.materialId === 1 || prop.materialId === 4) {
+              const fracDmg = Math.max(0, Math.min(1, 1 - updated.hp / Math.max(1, updated.maxHp)));
+              const severity = isDestroyed ? 'destroyed' : computeDamageSeverity(fracDmg);
+              const scarSeed = prop.scarSeed ?? deriveScarSeed(prop.targetId);
+              prop.damageSeverity = severity;
+              prop.scarSeed = scarSeed;
+              this.persistentWorld.recordChange({
+                worldId: 'aressia',
+                stageId: this.stage.id,
+                roomId: 'courtyard',
+                targetId: prop.targetId,
+                kind: prop.materialId === 1 ? 'masonry' : 'timber_barricade',
+                materialId: prop.materialId,
+                authoredState: 'intact',
+                currentState: isDestroyed ? 'fractured' : 'damaged',
+                hp: updated.hp,
+                maxHp: updated.maxHp,
+                structuralDamage: +fracDmg.toFixed(2),
+                severity,
+                variationSeed: scarSeed,
+                collisionBlocked: !isDestroyed,
+                rewardClaimed: isDestroyed,
+                logicalTimestampSec: this.worldTime,
+                classification: 'persistent',
+                recoveryPolicy: 'never',
+              });
+              this.save.persistentWorld = this.persistentWorld.serialize();
+              this.envRecovery.registerOrUpdate({
+                targetId: makePersistentKey('aressia', this.stage.id, 'courtyard', prop.targetId),
+                materialId: prop.materialId,
+                policy: 'gradual',
+                delaySec: 0,
+                decayRatePerSec: 0.008,
+                residueIntensity: 1,
+                debrisIntensity: 1,
+                seamIntensity: updated.state === 'brittle' ? 1 : 0,
+                structuralDamage: +fracDmg.toFixed(2),
+              });
+              this.save.environmentalRecovery = this.envRecovery.serialize();
+            }
+          }
           sound.playHit(false);
           this.spawnFloatingNumber(prop.x, prop.y - 52, `-${ev.amount}`, '#fde047', false, prop.z);
         }
       } else if (ev.kind === 'cover_destroyed' && ev.targetId) {
         const prop = this.props.find((o) => o.kind === 'resonanceTarget' && o.targetId === ev.targetId);
-        if (prop && !prop.opened) {
+        if (prop && prop.targetId) {
+          const rt = this.resonanceSim.getTarget(prop.targetId);
+          if (rt && rt.state !== 'fractured') {
+            this.resonanceSim.registerTarget({ ...rt, hp: 0, state: 'fractured', localStructuralDamage: 1 });
+          }
           prop.hp = 0;
           prop.opened = true;
           prop.materialState = 'fractured';
           prop.damageSeverity = 'destroyed';
+          if (prop.materialId === 1 || prop.materialId === 4) {
+            const scarSeed = prop.scarSeed ?? deriveScarSeed(prop.targetId);
+            prop.scarSeed = scarSeed;
+            this.persistentWorld.recordChange({
+              worldId: 'aressia',
+              stageId: this.stage.id,
+              roomId: 'courtyard',
+              targetId: prop.targetId,
+              kind: prop.materialId === 1 ? 'masonry' : 'timber_barricade',
+              materialId: prop.materialId,
+              authoredState: 'intact',
+              currentState: 'fractured',
+              hp: 0,
+              maxHp: prop.maxHp,
+              structuralDamage: 1,
+              severity: 'destroyed',
+              variationSeed: scarSeed,
+              collisionBlocked: false,
+              rewardClaimed: true,
+              logicalTimestampSec: this.worldTime,
+              classification: 'persistent',
+              recoveryPolicy: 'never',
+            });
+            this.save.persistentWorld = this.persistentWorld.serialize();
+            this.save.environmentalRecovery = this.envRecovery.serialize();
+          }
           sound.playHit(true);
           this.spawnParticles(prop.x, prop.y - 28, '#7dd3fc', 18, 'spark', prop.z);
           this.spawnFloatingNumber(prop.x, prop.y - 56, 'BREACHED!', '#38bdf8', true, prop.z);
@@ -594,7 +670,7 @@ export class GameEngine {
     const tick = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
       this.lastTime = now;
-      if (!this.paused && !this.ended) {
+      if (!this.paused && !this.tacticalPaused && !this.ended) {
         if (this.studioActive) {
           const previous = this.studioTime;
           this.studioTime += dt;
@@ -882,7 +958,7 @@ export class GameEngine {
       this.callbacks.onPauseToggle();
       return;
     }
-    if (this.paused || this.ended || !gp.connected) return;
+    if (this.paused || this.tacticalPaused || this.ended || !gp.connected) return;
 
     if (
       Math.abs(gp.moveX) > 0.12 ||
