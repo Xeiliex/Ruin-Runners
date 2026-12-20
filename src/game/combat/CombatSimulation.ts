@@ -76,7 +76,7 @@ export interface CombatCommand {
 
 export interface CombatCommandResult {
   commandId: string;
-  status: 'accepted' | 'queued' | 'rejected_invalid' | 'rejected_duplicate' | 'rejected_paused' | 'rejected_resource' | 'rejected_defeated' | 'rejected_queue_full';
+  status: 'accepted' | 'queued' | 'rejected_invalid' | 'rejected_duplicate' | 'rejected_paused' | 'rejected_resource' | 'rejected_defeated' | 'rejected_queue_full' | 'rejected_not_your_turn';
   reason?: string;
 }
 
@@ -363,6 +363,58 @@ export class CombatSimulation {
     this.emit('command_committed', actorId, undefined, undefined, 'end_turn');
   }
 
+  /**
+   * Executes one enemy AI decision strictly through the shared command & LOS/cover path.
+   * Attacks the nearest alive player if clear LOS; strikes blocking cover if obstructed; else ends turn.
+   */
+  public executeEnemyTurn(enemyId: string): { action: string; targetId?: string } {
+    const enemy = this.actors.get(enemyId);
+    if (!enemy || enemy.defeated || enemy.team !== 'enemy') {
+      return { action: 'skip' };
+    }
+    const target = Array.from(this.actors.values())
+      .filter((a) => a.team === 'player' && !a.defeated)
+      .sort((a, b) => Math.hypot(a.x - enemy.x, a.z - enemy.z) - Math.hypot(b.x - enemy.x, b.z - enemy.z))[0];
+    if (!target) {
+      this.endTurn(enemyId);
+      return { action: 'end_turn' };
+    }
+    const cmdId = `ai_${enemyId}_${this.tickCount}_${this.nextEventSeq}`;
+    const los = evaluateLineOfSight(
+      { x: enemy.x, z: enemy.z },
+      { x: target.x, z: target.z },
+      this.getTacticalTargets(),
+      36
+    );
+    if (!los.clear && los.blockedByTargetId) {
+      const res = this.submitCommand({
+        commandId: cmdId,
+        kind: 'attack_structure',
+        actorId: enemyId,
+        targetId: los.blockedByTargetId,
+        issuedAtSec: this.logicalTimeSec,
+      });
+      if (res.status === 'queued') {
+        this.advanceDiscrete(WINDUP_SEC + RECOVERY_SEC + 0.05);
+        return { action: 'attack_structure', targetId: los.blockedByTargetId };
+      }
+    } else {
+      const res = this.submitCommand({
+        commandId: cmdId,
+        kind: 'attack',
+        actorId: enemyId,
+        targetId: target.actorId,
+        issuedAtSec: this.logicalTimeSec,
+      });
+      if (res.status === 'queued') {
+        this.advanceDiscrete(WINDUP_SEC + RECOVERY_SEC + 0.05);
+        return { action: 'attack', targetId: target.actorId };
+      }
+    }
+    this.endTurn(enemyId);
+    return { action: 'end_turn' };
+  }
+
   public registerActor(actor: CombatActor) {
     this.actors.set(actor.actorId, { ...actor });
   }
@@ -507,6 +559,16 @@ export class CombatSimulation {
     }
     if (actor.defeated) {
       return { commandId: cmd.commandId, status: 'rejected_defeated', reason: 'Actor defeated' };
+    }
+    if (this.mode === 'turn_based' && cmd.kind !== 'cancel') {
+      const activeId = this.getActiveDecisionActorId();
+      if (activeId && activeId !== actor.actorId && !opts.committing) {
+        return {
+          commandId: cmd.commandId,
+          status: 'rejected_not_your_turn',
+          reason: `Not ${actor.label}'s turn (active: ${activeId})`,
+        };
+      }
     }
     if (cmd.kind === 'cancel' || cmd.kind === 'wait' || cmd.kind === 'stop' || cmd.kind === 'face') {
       return { commandId: cmd.commandId, status: 'accepted' };

@@ -219,4 +219,42 @@ function makeEncounter() {
   );
 }
 
+// 6. Out-of-turn ownership enforcement & dead actor skipped in initiative
+{
+  const sim = makeEncounter();
+  const outOfTurn = sim.submitCommand({
+    commandId: 'oot_1',
+    kind: 'attack',
+    actorId: 'brigand_01',
+    targetId: 'alina',
+    issuedAtSec: 0,
+  });
+  // Defeat crossbow_01 -> must never be selected as active decision actor
+  const xbow = sim.getActor('crossbow_01')!;
+  sim.registerActor({ ...xbow, hp: 0, defeated: true });
+  sim.endTurn('alina', 0.6);
+  const nextActive = sim.getActiveDecisionActorId();
+  assert(
+    outOfTurn.status === 'rejected_not_your_turn' && nextActive === 'brigand_01',
+    `6. Out-of-turn rejected (${outOfTurn.status}); defeated actor skipped (next=${nextActive})`
+  );
+}
+
+// 7. Enemy turn automation routes through shared LOS/cover & prevents duplicate damage events
+{
+  const sim = makeEncounter();
+  sim.endTurn('alina', 0.8);
+  const xbowAction = sim.executeEnemyTurn('crossbow_01');
+  const firstConsumed = sim.consumeUnpresentedEvents();
+  const secondConsumed = sim.consumeUnpresentedEvents();
+  assert(
+    xbowAction.action === 'attack_structure' &&
+      xbowAction.targetId === 'timber_01' &&
+      (sim.getStructure('timber_01')?.hp ?? 2) === 1 &&
+      firstConsumed.length > 0 &&
+      secondConsumed.length === 0,
+    `7. Automated enemy turn attacked blocking cover (${xbowAction.targetId} HP=1); 0 duplicate consumed events`
+  );
+}
+
 console.log(`\nALL ${passed} VOLUME VII PHASE III MEASURED STEEL CHECKS PASSED!`);

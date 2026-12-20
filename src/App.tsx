@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { CombatHud } from './components/CombatHud';
 import { BrasswrightTacticalPause } from './components/brasswright/BrasswrightTacticalPause';
-import type { CombatCommandKind } from './game/combat/CombatSimulation';
+import { BrasswrightTurnTimeline } from './components/brasswright/BrasswrightTurnTimeline';
+import type { CombatCommandKind, CombatMode } from './game/combat/CombatSimulation';
 import { ControlsModal } from './components/ControlsModal';
 import { GamepadUiController } from './components/GamepadUiController';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -68,6 +69,7 @@ export default function App() {
 
   const [saveError, setSaveError] = useState<string | null>(null);
   const [tacticalPauseOpen, setTacticalPauseOpen] = useState(false);
+  const [combatMode, setCombatMode] = useState<CombatMode>('realtime');
   const [tacticalTargetId, setTacticalTargetId] = useState<string | null>(null);
   const [tacticalFeedback, setTacticalFeedback] = useState<string | null>(null);
   const [tacticalRev, setTacticalRev] = useState(0);
@@ -89,10 +91,39 @@ export default function App() {
     }
   }, []);
 
+  const handleToggleCombatMode = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const sim = engine.getCombatSimulation();
+    const next: CombatMode = combatMode === 'realtime' ? 'turn_based' : 'realtime';
+    sim.setMode(next);
+    setCombatMode(next);
+    if (next === 'turn_based') {
+      engine.syncActorsIntoCombatSim();
+      engine.setTacticalPaused(true);
+      setTacticalPauseOpen(true);
+      const firstEnemy = sim.getAllActors().find((a) => a.team === 'enemy' && !a.defeated);
+      const firstStruct = sim.getAllStructures().find((s) => !s.destroyed);
+      setTacticalTargetId(firstEnemy?.actorId ?? firstStruct?.targetId ?? null);
+      setTacticalFeedback('Turn-Based active — select an order or End Turn');
+    } else {
+      engine.setTacticalPaused(false);
+      setTacticalPauseOpen(false);
+      setTacticalFeedback(null);
+    }
+    setTacticalRev((n) => n + 1);
+  }, [combatMode]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.repeat || e.code !== 'KeyT') return;
+      if (e.repeat) return;
       if (screen !== 'PLAYING' || gearDrawerOpen || controlsOpen || activeLoreTablet) return;
+      if (e.code === 'KeyG') {
+        e.preventDefault();
+        handleToggleCombatMode();
+        return;
+      }
+      if (e.code !== 'KeyT') return;
       const engine = engineRef.current;
       if (!engine) return;
       e.preventDefault();
@@ -110,7 +141,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, gearDrawerOpen, controlsOpen, activeLoreTablet]);
+  }, [screen, gearDrawerOpen, controlsOpen, activeLoreTablet, handleToggleCombatMode]);
 
   useEffect(() => {
     if (screen !== 'PLAYING' && tacticalPauseOpen) {
@@ -634,6 +665,29 @@ export default function App() {
                 compact
               />
             </div>
+          </div>
+        )}
+
+        {screen === 'PLAYING' && (
+          <div className="fixed top-3 right-3 z-40 flex items-center gap-2 pointer-events-auto">
+            {combatMode === 'turn_based' && engineRef.current && (() => {
+              void tacticalRev;
+              const sim = engineRef.current.getCombatSimulation();
+              return (
+                <BrasswrightTurnTimeline
+                  entries={sim.getInitiativeTimeline()}
+                  activeActorId={sim.getActiveDecisionActorId()}
+                />
+              );
+            })()}
+            <button
+              type="button"
+              onClick={handleToggleCombatMode}
+              className="px-2.5 py-1 rounded border border-[#b08d57]/70 bg-[#11161d]/88 text-[10px] font-semibold uppercase tracking-wider text-[#f0e6d2] hover:bg-[#1e2833] transition-colors"
+              title="Toggle Real-Time / Turn-Based Combat (G)"
+            >
+              {combatMode === 'turn_based' ? 'Turn-Based (G)' : 'Real-Time (G)'}
+            </button>
           </div>
         )}
 
