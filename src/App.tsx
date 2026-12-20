@@ -70,6 +70,7 @@ export default function App() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [tacticalPauseOpen, setTacticalPauseOpen] = useState(false);
   const [combatMode, setCombatMode] = useState<CombatMode>('realtime');
+  const [tacticalActorId, setTacticalActorId] = useState<string>('alina');
   const [tacticalTargetId, setTacticalTargetId] = useState<string | null>(null);
   const [tacticalFeedback, setTacticalFeedback] = useState<string | null>(null);
   const [tacticalRev, setTacticalRev] = useState(0);
@@ -150,6 +151,9 @@ export default function App() {
       enemyActions.push(`${actor.label}: ${res.action.replace('_', ' ')}`);
     }
     sim.setPaused(wasPaused);
+    if (nextTurnActor && sim.getActor(nextTurnActor)?.team === 'player') {
+      setTacticalActorId(nextTurnActor);
+    }
     const nextLabel = nextTurnActor
       ? sim.getActor(nextTurnActor)?.team === 'player'
         ? `${sim.getActor(nextTurnActor)?.label ?? nextTurnActor}'s turn`
@@ -754,7 +758,11 @@ export default function App() {
         {screen === 'PLAYING' && tacticalPauseOpen && engineRef.current && (() => {
           void tacticalRev;
           const sim = engineRef.current.getCombatSimulation();
-          const alina = sim.getActor('alina');
+          const party = sim.getPlayerParty();
+          const activeSel = party.some((m) => m.actorId === tacticalActorId)
+            ? tacticalActorId
+            : (party[0]?.actorId ?? 'alina');
+          const selectedHero = sim.getActor(activeSel);
           const enemies = sim
             .getAllActors()
             .filter((a) => a.team === 'enemy' && !a.defeated)
@@ -763,13 +771,19 @@ export default function App() {
             .getAllStructures()
             .map((structure) => ({ kind: 'structure' as const, structure }));
           const allTargets = [...enemies, ...structures];
-          const queue = sim.getPendingCommands('alina');
+          const queue = sim.getPendingCommands(activeSel);
           return (
             <BrasswrightTacticalPause
               mode={combatMode}
               activeActorId={sim.getActiveDecisionActorId()}
-              alina={alina}
-              reservedMp={sim.getReservedMpForActor('alina')}
+              party={party}
+              selectedActorId={activeSel}
+              onSelectActor={(id) => {
+                setTacticalActorId(id);
+                setTacticalFeedback(`Selected ${id}`);
+              }}
+              alina={selectedHero}
+              reservedMp={sim.getReservedMpForActor(activeSel)}
               targets={allTargets}
               selectedTargetId={tacticalTargetId}
               queue={queue}
@@ -783,13 +797,13 @@ export default function App() {
                 const res = sim.queueCommand({
                   commandId: `tac_${tacticalCmdSeqRef.current++}`,
                   kind,
-                  actorId: 'alina',
+                  actorId: activeSel,
                   targetId: kind === 'wait' ? undefined : (tacticalTargetId ?? undefined),
                   issuedAtSec: sim.getLogicalTimeSec(),
                 });
                 setTacticalFeedback(
                   res.status === 'queued'
-                    ? `Queued ${kind.replace('_', ' ')}`
+                    ? `Queued ${kind.replace('_', ' ')} (${activeSel})`
                     : (res.reason ?? res.status)
                 );
                 setTacticalRev((n) => n + 1);
@@ -800,7 +814,7 @@ export default function App() {
                 setTacticalRev((n) => n + 1);
               }}
               onClearQueue={() => {
-                sim.clearPendingCommands('alina');
+                sim.clearPendingCommands(activeSel);
                 setTacticalFeedback('Cleared queue');
                 setTacticalRev((n) => n + 1);
               }}

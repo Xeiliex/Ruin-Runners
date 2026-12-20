@@ -18,3 +18,9 @@ All stances route strictly through the **same** `submitCommand()` / `validateCom
 - Out-of-turn commands from any party member or enemy are rejected (`rejected_not_your_turn`).
 - Authoritative enemy damage events sync directly to live `this.heroHp[heroId]` in `GameEngine.applyCombatSimEvents()` and check defeat cleanly (generalized across `HERO_ORDER`).
 - Existing single-character saves remain 100% compatible.
+
+## Phase IV-B Playable Party Integration
+- **`GameEngine.syncActorsIntoCombatSim()`:** Registers the active canonical hero (`p.hero`) plus companion (`garren` or `alina`) simultaneously as independent actors with separate HP, MP, positions, cooldowns, and `companionStance`, preserving live timers across repeated pauses.
+- **`GameEngine.applyCombatSimEvents()`:** Syncs MP expenditure and incoming enemy damage dynamically for **any** hero in `HERO_ORDER` (no hardcoded `'alina'` assumption).
+- **`App.tsx` Party Switcher & Auto-Select:** Passes `party`, `selectedActorId`, and `onSelectActor` into `<BrasswrightTacticalPause />`; `handleEndPlayerTurn()` automatically selects whichever player hero receives the next turn.
+- **Headless Simulation Benchmark (NOT rendered FPS):** `verifyVolumeVIIPhase4.ts` benchmarks `2v4`, `2v8`, and `2v16` across 120 ticks alongside all 10 automated regression suites. Interactive browser screenshots/FPS capture remain pending Chrome remote debugging access.

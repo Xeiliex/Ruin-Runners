@@ -160,32 +160,44 @@ export class GameEngine {
    */
   public syncActorsIntoCombatSim() {
     const p = this.player;
-    const prevAlina = this.combatSim.getActor('alina');
-    this.combatSim.registerActor({
-      actorId: 'alina',
-      team: 'player',
-      label: 'Alina',
-      x: p.x,
-      z: p.z,
-      facing: p.facing,
-      hp: this.heroHp[p.hero],
-      maxHp: this.heroStats[p.hero].maxHp,
-      atk: this.heroStats[p.hero].atk,
-      moveSpeed: 240,
-      attackRange: 96,
-      mp: this.heroMp[p.hero],
-      maxMp: this.heroStats[p.hero].maxMp,
-      cooldownSec: prevAlina?.cooldownSec ?? 0,
-      actionPhase: prevAlina?.actionPhase ?? 'idle',
-      activeCommandId: prevAlina?.activeCommandId ?? null,
-      activeCommandKind: prevAlina?.activeCommandKind ?? null,
-      activeTargetId: prevAlina?.activeTargetId ?? null,
-      actionTimerSec: prevAlina?.actionTimerSec ?? 0,
-      moveTargetX: prevAlina?.moveTargetX ?? null,
-      moveTargetZ: prevAlina?.moveTargetZ ?? null,
-      hitAppliedForAction: prevAlina?.hitAppliedForAction ?? false,
-      defeated: this.heroHp[p.hero] <= 0,
-    });
+    const activeHeroId = p.hero;
+    const companionId: HeroId = activeHeroId === 'garren' ? 'alina' : 'garren';
+    const deployed: Array<{ id: HeroId; x: number; z: number; isLeader: boolean }> = [
+      { id: activeHeroId, x: p.x, z: p.z, isLeader: true },
+      { id: companionId, x: p.x - p.facing * 64, z: p.z + 18, isLeader: false },
+    ];
+    for (const member of deployed) {
+      const prev = this.combatSim.getActor(member.id);
+      const hp = this.heroHp[member.id];
+      const stats = this.heroStats[member.id];
+      const label = member.id.charAt(0).toUpperCase() + member.id.slice(1);
+      this.combatSim.registerActor({
+        actorId: member.id,
+        team: 'player',
+        label,
+        x: member.isLeader ? member.x : (prev?.x ?? member.x),
+        z: member.isLeader ? member.z : (prev?.z ?? member.z),
+        facing: p.facing,
+        hp,
+        maxHp: stats.maxHp,
+        atk: stats.atk,
+        moveSpeed: member.id === 'garren' ? 185 : 240,
+        attackRange: 96,
+        mp: this.heroMp[member.id],
+        maxMp: stats.maxMp,
+        cooldownSec: prev?.cooldownSec ?? 0,
+        actionPhase: prev?.actionPhase ?? 'idle',
+        activeCommandId: prev?.activeCommandId ?? null,
+        activeCommandKind: prev?.activeCommandKind ?? null,
+        activeTargetId: prev?.activeTargetId ?? null,
+        actionTimerSec: prev?.actionTimerSec ?? 0,
+        moveTargetX: prev?.moveTargetX ?? null,
+        moveTargetZ: prev?.moveTargetZ ?? null,
+        hitAppliedForAction: prev?.hitAppliedForAction ?? false,
+        defeated: hp <= 0,
+        companionStance: prev?.companionStance ?? (member.isLeader ? undefined : 'assist'),
+      });
+    }
     const liveEnemyIds = new Set<string>();
     for (const e of this.enemies) {
       if (e.state === 'dead') continue;
@@ -391,9 +403,17 @@ export class GameEngine {
         }
       }
     }
-    const simAlina = this.combatSim.getActor('alina');
-    if (simAlina && events.some((e) => e.kind === 'command_committed' && e.sourceActorId === 'alina' && e.detail === 'use_ability')) {
-      this.heroMp[p.hero] = Math.min(this.heroMp[p.hero], simAlina.mp);
+    // Sync MP expenditure for ANY deployed party hero (not hardcoded to Alina!)
+    for (const ev of events) {
+      if (
+        ev.kind === 'command_committed' &&
+        ev.detail === 'use_ability' &&
+        (HERO_ORDER as readonly string[]).includes(ev.sourceActorId)
+      ) {
+        const hid = ev.sourceActorId as HeroId;
+        const simHero = this.combatSim.getActor(hid);
+        if (simHero) this.heroMp[hid] = Math.min(this.heroMp[hid], simHero.mp);
+      }
     }
   }
   private armedPreparation: PreparationId | null = null;

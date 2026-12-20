@@ -246,4 +246,80 @@ function makePartyEncounter() {
   );
 }
 
+// 6. Complete multi-hero turn cycle: Alina -> Garren -> Enemies -> back to player
+{
+  const sim = makePartyEncounter();
+  sim.submitCommand({ commandId: 'p4_a1', kind: 'attack_structure', actorId: 'alina', targetId: 'timber_01', issuedAtSec: 0 });
+  sim.advanceDiscrete(0.46); // Resolve Alina's hit while keeping staggered readiness!
+  sim.endTurn('alina', 0.8);
+
+  const gTurn = sim.advanceToNextDecision(2.0);
+  const gAct = sim.executeCompanionAction('garren', 'alina', 'brigand_01');
+  sim.advanceDiscrete(0.55);
+  sim.endTurn('garren', 0.8);
+
+  let nextPlayer: string | null = null;
+  for (let i = 0; i < 6; i++) {
+    const id = sim.advanceToNextDecision(4.0);
+    if (!id) break;
+    const actor = sim.getActor(id);
+    if (!actor || actor.defeated) continue;
+    if (actor.team === 'player') {
+      nextPlayer = id;
+      break;
+    }
+    sim.executeEnemyTurn(id);
+  }
+  assert(
+    Boolean(gTurn) &&
+      gAct.action === 'attack_structure' &&
+      (sim.getStructure('timber_01')?.hp ?? 2) <= 1 &&
+      (nextPlayer === 'alina' || nextPlayer === 'garren'),
+    `6. Multi-hero turn cycle verified (Alina -> Garren:${gAct.action} -> enemies -> ${nextPlayer})`
+  );
+}
+
+// 7. Headless simulation benchmark (NOT rendered FPS!): 2 heroes vs 4, 8, and 16 enemies
+{
+  console.log('\n=== Headless CombatSimulation Benchmark (2 heroes vs N enemies, 120 ticks) ===');
+  for (const enemyCount of [4, 8, 16]) {
+    const sim = makePartyEncounter();
+    for (let i = 2; i < enemyCount; i++) {
+      sim.registerActor({
+        actorId: `enemy_${i}`,
+        team: 'enemy',
+        label: `Brigand ${i}`,
+        x: 360 + i * 24,
+        z: -32 + (i % 3) * 18,
+        facing: -1,
+        hp: 70,
+        maxHp: 70,
+        atk: 12,
+        moveSpeed: 132,
+        attackRange: 90,
+        mp: 0,
+        maxMp: 0,
+        cooldownSec: i * 0.1,
+        actionPhase: 'idle',
+        activeCommandId: null,
+        activeCommandKind: null,
+        activeTargetId: null,
+        actionTimerSec: 0,
+        moveTargetX: null,
+        moveTargetZ: null,
+        hitAppliedForAction: false,
+        defeated: false,
+      });
+    }
+    const t0 = performance.now();
+    for (let t = 0; t < 120; t++) sim.step(1 / 60);
+    const totalMs = performance.now() - t0;
+    const snapBytes = JSON.stringify(sim.serialize()).length;
+    console.log(
+      `  2v${String(enemyCount).padStart(2)}: total=${totalMs.toFixed(3)}ms avgTick=${(totalMs / 120).toFixed(4)}ms snap=${snapBytes}B`
+    );
+    assert(totalMs < 200, `7. Headless 2v${enemyCount} 120 ticks completed in ${totalMs.toFixed(2)}ms`);
+  }
+}
+
 console.log(`\nALL ${passed} VOLUME VII PHASE IV COMPANY OF HEROES CHECKS PASSED!`);
