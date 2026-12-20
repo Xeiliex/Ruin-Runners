@@ -65,6 +65,12 @@ export function deriveScarSeed(targetId: string): number {
   return h;
 }
 
+/** Quantizes a normalized local impact offset to 0.05 precision for compact deterministic storage. */
+export function quantizeLocalCoord(v: number): number {
+  if (!Number.isFinite(v)) return 0;
+  return Math.max(-1, Math.min(1, Math.round(v * 20) / 20));
+}
+
 export interface PersistentEntityRecord {
   version: 1;
   worldId: string;
@@ -84,6 +90,10 @@ export interface PersistentEntityRecord {
   variationSeed?: number;
   scorchLevel?: number;
   resonanceSeam?: boolean;
+  /** Quantized local impact offset (-1..1, 0.05 step) & horizontal hit direction (-1 | 1). */
+  localImpactX?: number;
+  localImpactY?: number;
+  localImpactDir?: -1 | 1;
   /** Whether physical collision obstruction remains active (false once destroyed/open). */
   collisionBlocked?: boolean;
   unlocked?: boolean;
@@ -153,7 +163,9 @@ function isValidRecord(r: unknown): r is PersistentEntityRecord {
     VALID_RECOVERY_POLICIES.has(rec.recoveryPolicy) &&
     isFiniteOptional(rec.hp) &&
     isFiniteOptional(rec.maxHp) &&
-    isFiniteOptional(rec.structuralDamage)
+    isFiniteOptional(rec.structuralDamage) &&
+    isFiniteOptional(rec.localImpactX) &&
+    isFiniteOptional(rec.localImpactY)
   );
 }
 

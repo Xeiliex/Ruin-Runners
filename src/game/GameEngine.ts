@@ -36,6 +36,7 @@ import {
   computeDamageSeverity,
   deriveScarSeed,
   PersistentWorldState,
+  quantizeLocalCoord,
 } from './PersistentWorldState';
 import { resolveEquipmentVisualFromSave } from './rendering/character/ModularCharacter';
 import {
@@ -4750,6 +4751,9 @@ export class GameEngine {
                   : 'timber_crack',
               variationSeed: scarSeed,
               resonanceSeam: hasSeam,
+              localImpactX: quantizeLocalCoord((hitX - prop.x) / 60),
+              localImpactY: quantizeLocalCoord((prop.y - hitY) / 90),
+              localImpactDir: p.facing,
               collisionBlocked: !isDestroyed,
               rewardClaimed: isDestroyed,
               logicalTimestampSec: this.worldTime,

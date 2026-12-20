@@ -3,6 +3,7 @@ import {
   deriveScarSeed,
   makePersistentKey,
   PersistentWorldState,
+  quantizeLocalCoord,
   type SerializedPersistentWorld,
 } from './PersistentWorldState';
 import { VoxelMaterialId } from './rendering/voxel/VoxelTypes';
@@ -572,6 +573,43 @@ for (const count of [0, 10, 100, 1000]) {
       cross.status === 'rejected_slot_mismatch' &&
       pw.getRecord(WORLD, STAGE, ROOM_OUT, 'legacy_door')?.discovered === true,
     '25. Legacy default slot migrates safely into slot_1 while genuine cross-slot mismatch still rejects'
+  );
+}
+
+// 26. Phase II-B: Quantized local impact coordinate persistence & clamping
+{
+  const q1 = quantizeLocalCoord(0.324);
+  const q2 = quantizeLocalCoord(-1.8);
+  const q3 = quantizeLocalCoord(Number.NaN);
+  const pw = new PersistentWorldState('slot_1');
+  pw.recordChange({
+    worldId: WORLD,
+    stageId: STAGE,
+    roomId: ROOM_OUT,
+    targetId: 'impact_timber',
+    kind: 'timber_barricade',
+    materialId: VoxelMaterialId.Timber,
+    authoredState: 'intact',
+    currentState: 'damaged',
+    hp: 2,
+    maxHp: 4,
+    structuralDamage: 0.5,
+    severity: 'moderate',
+    localImpactX: q1,
+    localImpactY: quantizeLocalCoord(0.22),
+    localImpactDir: 1,
+    logicalTimestampSec: 9.0,
+    classification: 'persistent',
+    recoveryPolicy: 'never',
+  });
+  const rec = pw.getRecord(WORLD, STAGE, ROOM_OUT, 'impact_timber');
+  assert(
+    q1 === 0.3 &&
+      q2 === -1 &&
+      q3 === 0 &&
+      rec?.localImpactX === 0.3 &&
+      rec?.localImpactDir === 1,
+    '26. Quantized local impact coords clamp, sanitize NaN, and persist cleanly'
   );
 }
 
