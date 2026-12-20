@@ -158,32 +158,48 @@ export class GameEngine {
    * WITHOUT resetting live cooldowns, committed windups, active actions, or pending orders!
    * Also prunes stale defeated/removed actors and structures cleanly.
    */
+  /** Development-only party override for isolated Mossbound Tollhouse testing (NEVER mutates SaveData). */
+  private devPartyOverride: HeroId[] | null = null;
+  public setDevPartyOverride(heroes: HeroId[] | null) {
+    this.devPartyOverride = heroes ? [...heroes] : null;
+    this.syncActorsIntoCombatSim();
+  }
+
+  /**
+   * Mirrors ONLY eligible, save-approved deployed heroes (via `playableHeroes(this.save)`),
+   * active enemies, and resonance structures into shared CombatSimulation WITHOUT resetting
+   * live cooldowns, committed windups, active actions, or pending orders.
+   * Opening Tactical Pause or switching combat modes NEVER introduces an unearned companion.
+   */
   public syncActorsIntoCombatSim() {
     const p = this.player;
-    const activeHeroId = p.hero;
-    const companionId: HeroId = activeHeroId === 'garren' ? 'alina' : 'garren';
-    const deployed: Array<{ id: HeroId; x: number; z: number; isLeader: boolean }> = [
-      { id: activeHeroId, x: p.x, z: p.z, isLeader: true },
-      { id: companionId, x: p.x - p.facing * 64, z: p.z + 18, isLeader: false },
-    ];
-    for (const member of deployed) {
-      const prev = this.combatSim.getActor(member.id);
-      const hp = this.heroHp[member.id];
-      const stats = this.heroStats[member.id];
-      const label = member.id.charAt(0).toUpperCase() + member.id.slice(1);
+    const eligible = this.devPartyOverride ?? Array.from(playableHeroes(this.save));
+    const deployedIds = new Set<string>(eligible);
+    if (!deployedIds.has(p.hero)) {
+      eligible.unshift(p.hero);
+      deployedIds.add(p.hero);
+    }
+    eligible.forEach((heroId, idx) => {
+      const isLeader = heroId === p.hero;
+      const prev = this.combatSim.getActor(heroId);
+      const hp = this.heroHp[heroId];
+      const stats = this.heroStats[heroId];
+      const label = heroId.charAt(0).toUpperCase() + heroId.slice(1);
+      const offsetX = isLeader ? p.x : (prev?.x ?? p.x - p.facing * (64 + idx * 24));
+      const offsetZ = isLeader ? p.z : (prev?.z ?? p.z + idx * 18);
       this.combatSim.registerActor({
-        actorId: member.id,
+        actorId: heroId,
         team: 'player',
         label,
-        x: member.isLeader ? member.x : (prev?.x ?? member.x),
-        z: member.isLeader ? member.z : (prev?.z ?? member.z),
+        x: offsetX,
+        z: offsetZ,
         facing: p.facing,
         hp,
         maxHp: stats.maxHp,
         atk: stats.atk,
-        moveSpeed: member.id === 'garren' ? 185 : 240,
+        moveSpeed: heroId === 'garren' ? 185 : 240,
         attackRange: 96,
-        mp: this.heroMp[member.id],
+        mp: this.heroMp[heroId],
         maxMp: stats.maxMp,
         cooldownSec: prev?.cooldownSec ?? 0,
         actionPhase: prev?.actionPhase ?? 'idle',
@@ -195,8 +211,14 @@ export class GameEngine {
         moveTargetZ: prev?.moveTargetZ ?? null,
         hitAppliedForAction: prev?.hitAppliedForAction ?? false,
         defeated: hp <= 0,
-        companionStance: prev?.companionStance ?? (member.isLeader ? undefined : 'assist'),
+        companionStance: prev?.companionStance ?? (isLeader ? undefined : 'assist'),
       });
+    });
+    // Prune any non-eligible player actors (e.g. exiting isolated dev encounter back to solo campaign)
+    for (const a of this.combatSim.getAllActors()) {
+      if (a.team === 'player' && !deployedIds.has(a.actorId)) {
+        this.combatSim.removeActor(a.actorId);
+      }
     }
     const liveEnemyIds = new Set<string>();
     for (const e of this.enemies) {
