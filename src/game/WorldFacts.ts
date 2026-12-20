@@ -13,6 +13,7 @@ import type { VoxelMaterialId } from './rendering/voxel/VoxelTypes';
 
 export interface StructuralConditionFact {
   targetId: string;
+  provenance: 'unknown' | 'authored_intact' | 'modified';
   materialId: VoxelMaterialId | null;
   structuralDamage: number; // 0..1
   severity: DamageSeverity;
@@ -87,17 +88,20 @@ export function getStructuralCondition(
   stageId: string,
   roomId: string,
   targetId: string,
-  worldId = 'aressia'
+  worldId = 'aressia',
+  authoredTargetIds?: ReadonlySet<string>
 ): StructuralConditionFact {
   const rec = world.getRecord(worldId, stageId, roomId, targetId);
   if (!rec) {
+    const isKnownAuthored = authoredTargetIds ? authoredTargetIds.has(targetId) : false;
     return {
       targetId,
+      provenance: isKnownAuthored ? 'authored_intact' : 'unknown',
       materialId: null,
       structuralDamage: 0,
       severity: 'intact',
       destroyed: false,
-      collisionBlocked: true,
+      collisionBlocked: isKnownAuthored,
       routeAccessible: false,
     };
   }
@@ -105,6 +109,7 @@ export function getStructuralCondition(
   const destroyed = dmg >= 1 || rec.currentState === 'fractured' || rec.severity === 'destroyed';
   return {
     targetId,
+    provenance: 'modified',
     materialId: (rec.materialId as VoxelMaterialId) ?? null,
     structuralDamage: +dmg.toFixed(3),
     severity: rec.severity ?? (destroyed ? 'destroyed' : 'intact'),

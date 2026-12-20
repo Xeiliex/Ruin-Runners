@@ -10,7 +10,7 @@ import {
   isCoverPositionUsable,
   isRouteAccessible,
 } from './WorldFacts';
-import { createInitialSave, importSaveJson, loadSave, persistSaveWithStatus } from './save';
+import { createInitialSave, importSaveJson, loadSave, loadSaveWithStatus, persistSaveWithStatus } from './save';
 import { VoxelMaterialId } from './rendering/voxel/VoxelTypes';
 
 /**
@@ -314,6 +314,70 @@ function assert(cond: boolean, label: string) {
     );
     assert(res.status === 'ok', `12. Scale ${count} restored cleanly`);
   }
+}
+
+// 13. Structurally invalid primary recovers from backup; unsupported version NEVER replaced by backup
+{
+  memStore.clear();
+  const validSave = createInitialSave();
+  validSave.gold = 512;
+  persistSaveWithStatus(validSave, 2);
+
+  // Corrupt primary with valid JSON that is structurally invalid (missing level/gold)
+  const slot2Key = Array.from(memStore.keys()).find((k) => !k.endsWith('_backup'))!;
+  persistSaveWithStatus({ ...validSave, gold: 600 }, 2);
+  memStore.set(slot2Key, JSON.stringify({ bogus: true }));
+  const recInvalid = loadSaveWithStatus(2);
+
+  // Now put a newer unsupported schema version into primary — must NOT fall back to older backup!
+  memStore.set(slot2Key, JSON.stringify({ ...validSave, schemaVersion: 99 }));
+  const recFuture = loadSaveWithStatus(2);
+
+  assert(
+    recInvalid.status === 'recovered_from_backup' &&
+      recInvalid.fromBackup &&
+      recInvalid.data?.gold === 512 &&
+      recFuture.status === 'unsupported_version' &&
+      recFuture.data === null &&
+      !recFuture.fromBackup,
+    `13. Structurally invalid primary recovers (${recInvalid.status}); unsupported v99 never replaced by backup (${recFuture.status})`
+  );
+}
+
+// 14. WorldFacts distinguishes unknown identities from intact authored targets & modified records
+{
+  const pw = new PersistentWorldState('slot_1');
+  const authored = new Set(['intact_wall', 'broken_wall']);
+  pw.recordChange({
+    worldId: 'aressia',
+    stageId: 'tollhouse',
+    roomId: 'courtyard',
+    targetId: 'broken_wall',
+    kind: 'timber_barricade',
+    materialId: VoxelMaterialId.Timber,
+    authoredState: 'intact',
+    currentState: 'fractured',
+    hp: 0,
+    maxHp: 4,
+    structuralDamage: 1,
+    severity: 'destroyed',
+    collisionBlocked: false,
+    logicalTimestampSec: 1,
+    classification: 'persistent',
+    recoveryPolicy: 'never',
+  });
+  const intactFact = getStructuralCondition(pw, 'tollhouse', 'courtyard', 'intact_wall', 'aressia', authored);
+  const brokenFact = getStructuralCondition(pw, 'tollhouse', 'courtyard', 'broken_wall', 'aressia', authored);
+  const unknownFact = getStructuralCondition(pw, 'tollhouse', 'courtyard', 'no_such_id', 'aressia', authored);
+  assert(
+    intactFact.provenance === 'authored_intact' &&
+      intactFact.collisionBlocked &&
+      brokenFact.provenance === 'modified' &&
+      brokenFact.destroyed &&
+      unknownFact.provenance === 'unknown' &&
+      !unknownFact.collisionBlocked,
+    '14. WorldFacts distinguishes authored_intact, modified, and unknown target identities cleanly'
+  );
 }
 
 console.log(`\nALL ${passed} VOLUME VI PHASE V CONTINUITY CHECKS PASSED!`);

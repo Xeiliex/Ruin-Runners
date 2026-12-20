@@ -387,27 +387,115 @@ function slotBackupKey(slot: SaveSlotIndex): string {
   return `${slotStorageKey(slot)}_backup`;
 }
 
+export const SUPPORTED_CAMPAIGN_SCHEMA_VERSION = 3;
+
+export type SaveLoadStatus =
+  | 'ok'
+  | 'missing'
+  | 'invalid_json'
+  | 'invalid_structure'
+  | 'unsupported_version'
+  | 'recovered_from_backup'
+  | 'storage_error';
+
+export interface SaveLoadResult {
+  status: SaveLoadStatus;
+  data: SaveData | null;
+  fromBackup: boolean;
+  warning?: string;
+}
+
 export interface SaveWriteResult {
   ok: boolean;
   error?: string;
 }
 
-export function loadSave(slot: SaveSlotIndex = getActiveSlot()): SaveData | null {
+function isStructurallyValidCampaignSave(raw: unknown): raw is Partial<SaveData> & { schemaVersion?: number } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.level !== 'number' || !Number.isFinite(obj.level) || obj.level < 1) return false;
+  if (typeof obj.gold !== 'number' || !Number.isFinite(obj.gold) || obj.gold < 0) return false;
+  if (obj.schemaVersion !== undefined) {
+    if (typeof obj.schemaVersion !== 'number' || !Number.isFinite(obj.schemaVersion)) return false;
+  }
+  return true;
+}
+
+export function loadSaveWithStatus(slot: SaveSlotIndex = getActiveSlot()): SaveLoadResult {
+  let primaryRaw: string | null = null;
   try {
-    const raw = localStorage.getItem(slotStorageKey(slot));
-    if (raw) {
-      return normalizeSave(JSON.parse(raw) as Partial<SaveData>, `slot_${slot}`);
+    primaryRaw = localStorage.getItem(slotStorageKey(slot));
+  } catch (err) {
+    return {
+      status: 'storage_error',
+      data: null,
+      fromBackup: false,
+      warning: err instanceof Error ? err.message : 'Unable to read storage',
+    };
+  }
+
+  let primaryFailure: SaveLoadStatus = 'missing';
+  if (primaryRaw !== null) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(primaryRaw);
+    } catch {
+      primaryFailure = 'invalid_json';
+      parsed = undefined;
     }
-  } catch {
-    // Primary slot corrupted or unreadable — attempt reversible backup recovery below.
+    if (primaryFailure !== 'invalid_json') {
+      if (!isStructurallyValidCampaignSave(parsed)) {
+        primaryFailure = 'invalid_structure';
+      } else if (
+        typeof parsed.schemaVersion === 'number' &&
+        parsed.schemaVersion > SUPPORTED_CAMPAIGN_SCHEMA_VERSION
+      ) {
+        // NEVER silently replace a newer unsupported campaign save with an older backup!
+        return {
+          status: 'unsupported_version',
+          data: null,
+          fromBackup: false,
+          warning: `Unsupported save schema version ${parsed.schemaVersion} (max ${SUPPORTED_CAMPAIGN_SCHEMA_VERSION})`,
+        };
+      } else {
+        return {
+          status: 'ok',
+          data: normalizeSave(parsed, `slot_${slot}`),
+          fromBackup: false,
+        };
+      }
+    }
   }
+
+  // Attempt reversible backup recovery ONLY for missing/corrupt/invalid-structure primary saves.
   try {
-    const backup = localStorage.getItem(slotBackupKey(slot));
-    if (!backup) return null;
-    return normalizeSave(JSON.parse(backup) as Partial<SaveData>, `slot_${slot}`);
+    const backupRaw = localStorage.getItem(slotBackupKey(slot));
+    if (!backupRaw) {
+      return { status: primaryFailure, data: null, fromBackup: false };
+    }
+    const parsedBackup = JSON.parse(backupRaw) as unknown;
+    if (!isStructurallyValidCampaignSave(parsedBackup)) {
+      return { status: primaryFailure, data: null, fromBackup: false };
+    }
+    if (
+      typeof parsedBackup.schemaVersion === 'number' &&
+      parsedBackup.schemaVersion > SUPPORTED_CAMPAIGN_SCHEMA_VERSION
+    ) {
+      return { status: 'unsupported_version', data: null, fromBackup: false };
+    }
+    return {
+      status: 'recovered_from_backup',
+      data: normalizeSave(parsedBackup, `slot_${slot}`),
+      fromBackup: true,
+      warning: `Recovered slot_${slot} from valid backup after ${primaryFailure}`,
+    };
   } catch {
-    return null;
+    return { status: primaryFailure, data: null, fromBackup: false };
   }
+}
+
+export function loadSave(slot: SaveSlotIndex = getActiveSlot()): SaveData | null {
+  return loadSaveWithStatus(slot).data;
 }
 
 export function persistSaveWithStatus(
@@ -416,13 +504,22 @@ export function persistSaveWithStatus(
 ): SaveWriteResult {
   try {
     const key = slotStorageKey(slot);
+    if (!isStructurallyValidCampaignSave(data)) {
+      return { ok: false, error: 'Refusing to persist structurally invalid campaign data' };
+    }
     const encoded = JSON.stringify(data);
-    // Validate JSON round-trip & keep previous valid payload as a reversible backup.
+    // Validate previous payload as structurally valid AND compatible before promoting to backup!
     const prev = localStorage.getItem(key);
     if (prev) {
       try {
-        JSON.parse(prev);
-        localStorage.setItem(slotBackupKey(slot), prev);
+        const parsedPrev = JSON.parse(prev) as unknown;
+        if (
+          isStructurallyValidCampaignSave(parsedPrev) &&
+          (parsedPrev.schemaVersion === undefined ||
+            parsedPrev.schemaVersion <= SUPPORTED_CAMPAIGN_SCHEMA_VERSION)
+        ) {
+          localStorage.setItem(slotBackupKey(slot), prev);
+        }
       } catch {
         // Do not overwrite good backup with corrupted previous payload.
       }
