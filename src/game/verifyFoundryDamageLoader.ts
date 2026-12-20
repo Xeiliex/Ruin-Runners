@@ -128,10 +128,21 @@ async function main() {
   loaderReal.dispose();
   assert(loaderReal.getCacheSize() === 0, '6. dispose() clears all cached entries cleanly');
 
-  // 7. Art Pass II registry exposes all 6 upcoming identifiers cleanly (20 total)
+  // 7. Art Pass II registry exposes all 6 upcoming IDs AND all 6 real staged GLB binaries validate as glTF v2 (20/20 total)
   const artPassII = getArtPassIIVariants();
+  let artPassIIValid = 0;
+  let artPassIIBytes = 0;
+  for (const spec of artPassII) {
+    const fp = path.join(dir, `${spec.variantId}.glb`);
+    if (!fs.existsSync(fp)) continue;
+    const raw = fs.readFileSync(fp);
+    artPassIIBytes += raw.length;
+    const gltf = inspectGlb(raw);
+    if (gltf && (gltf.meshes?.length ?? 0) > 0 && (gltf.materials?.length ?? 0) > 0) artPassIIValid++;
+  }
   assert(
     artPassII.length === 6 &&
+      artPassIIValid === 6 &&
       ALL_FOUNDRY_DAMAGE_VARIANT_IDS.length === 20 &&
       resolveArtPassIIVariant(13, 'minor')?.variantId === 'crystal_prism_chipped' &&
       resolveArtPassIIVariant(13, 'severe')?.variantId === 'crystal_prism_fractured' &&
@@ -139,7 +150,7 @@ async function main() {
       resolveArtPassIIVariant(6, 'minor')?.variantId === 'metal_bronze_tarnished' &&
       resolveArtPassIIVariant(11, 'moderate')?.variantId === 'bramble_crushed' &&
       resolveArtPassIIVariant(11, 'severe')?.variantId === 'bramble_desiccated',
-    '7. Art Pass II registry resolves all 6 upcoming IDs alongside 14 Art Pass I assets (20 total)'
+    `7. All 6/6 Art Pass II GLBs valid glTF v2 (${(artPassIIBytes / (1024 * 1024)).toFixed(2)} MB); 20/20 total manifest verified`
   );
 
   // 8. Malformed/truncated GLB headers rejected cleanly

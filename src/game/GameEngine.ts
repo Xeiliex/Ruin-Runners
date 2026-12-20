@@ -173,13 +173,21 @@ export class GameEngine {
     enemiesDefeated: number;
     chestsOpened: number;
     materialsFoundJson: string;
+    relicRecovered: string | null;
+    maxCombo: number;
+    damageTaken: number;
+    secretsFound: number;
+    loreFoundThisRun: number;
+    bellsUsedThisRunJson: string;
+    bellFoundThisRun: ArtificialBellId | null;
+    lootDropsJson: string;
   } | null = null;
   public isDevEncounterActive(): boolean {
     return this.devPartyOverride !== null;
   }
   public setDevPartyOverride(heroes: HeroId[] | null) {
     if (heroes && !this.devPartyOverride) {
-      // Capture isolated rollback snapshot (including encounter-local counters!) before entering dev encounter
+      // Capture isolated rollback snapshot (including ALL encounter-local counters!) before entering dev encounter
       this.devSavedSnapshot = {
         persistentWorld: this.persistentWorld.serialize(),
         envRecovery: this.envRecovery.serialize(),
@@ -190,10 +198,18 @@ export class GameEngine {
         enemiesDefeated: this.enemiesDefeated,
         chestsOpened: this.chestsOpened,
         materialsFoundJson: JSON.stringify(this.materialsFound),
+        relicRecovered: this.relicRecovered,
+        maxCombo: this.maxCombo,
+        damageTaken: this.damageTaken,
+        secretsFound: this.secretsFound,
+        loreFoundThisRun: this.loreFoundThisRun,
+        bellsUsedThisRunJson: JSON.stringify(this.bellsUsedThisRun),
+        bellFoundThisRun: this.bellFoundThisRun,
+        lootDropsJson: JSON.stringify(this.lootDrops),
       };
       this.devPartyOverride = [...heroes];
     } else if (!heroes && this.devPartyOverride) {
-      // Restore original campaign state & encounter-local counters cleanly on exit
+      // Restore original campaign state & ALL encounter-local counters cleanly on exit
       if (this.devSavedSnapshot) {
         this.persistentWorld.restore(this.devSavedSnapshot.persistentWorld, {
           expectedSlotId: `slot_${getActiveSlot()}`,
@@ -206,6 +222,14 @@ export class GameEngine {
         this.enemiesDefeated = this.devSavedSnapshot.enemiesDefeated;
         this.chestsOpened = this.devSavedSnapshot.chestsOpened;
         this.materialsFound = JSON.parse(this.devSavedSnapshot.materialsFoundJson);
+        this.relicRecovered = this.devSavedSnapshot.relicRecovered;
+        this.maxCombo = this.devSavedSnapshot.maxCombo;
+        this.damageTaken = this.devSavedSnapshot.damageTaken;
+        this.secretsFound = this.devSavedSnapshot.secretsFound;
+        this.loreFoundThisRun = this.devSavedSnapshot.loreFoundThisRun;
+        this.bellsUsedThisRun = JSON.parse(this.devSavedSnapshot.bellsUsedThisRunJson);
+        this.bellFoundThisRun = this.devSavedSnapshot.bellFoundThisRun;
+        this.lootDrops = JSON.parse(this.devSavedSnapshot.lootDropsJson);
         this.devSavedSnapshot = null;
       }
       this.devPartyOverride = null;
