@@ -120,8 +120,9 @@ export const BUILTIN_FOUNDRY_ASSETS: Record<string, FoundryAssetDescriptor> = {
   scavenger_brigand: {
     assetId: 'scavenger_brigand',
     category: 'creatures',
-    url: '/assets/foundry/creatures/scavenger_brigand.glb',
+    url: '/assets/foundry/creatures/scavenger_brigand_ivb.glb',
     metaUrl: '/assets/foundry/creatures/scavenger_brigand.meta.json',
+    fallbackUrl: '/assets/foundry/creatures/scavenger_brigand.glb',
   },
   tollhouse_waystone_arch: {
     assetId: 'tollhouse_waystone_arch',

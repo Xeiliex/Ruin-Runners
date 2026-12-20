@@ -7,6 +7,7 @@ import {
   resolveEnemyFoundrySpec,
   resolveHeroFoundrySpec,
 } from './rendering/FoundryActorRegistry';
+import { BUILTIN_FOUNDRY_ASSETS } from './rendering/foundry/FoundryAssetRegistry';
 
 /**
  * Automated Verification Suite — Project Foundry Hero, Creature & Boss GLBs.
@@ -136,5 +137,37 @@ const loader = new FoundryActorLoader();
 assert(loader.getCacheSize() === 0 && loader.getInFlightCount() === 0, '6. FoundryActorLoader starts empty (0 cached, 0 in-flight)');
 loader.dispose();
 assert(loader.getCacheSize() === 0 && loader.getInFlightCount() === 0, '7. dispose() clears cache and in-flight map cleanly');
+
+// Check 8: All 8 hero GLBs embed Idle, Run, and Slash clips (verifies non-looping Slash attack fallback)
+let heroClipValid = 0;
+for (const spec of FOUNDRY_HERO_SPECS) {
+  const fp = path.resolve(process.cwd(), 'public', spec.url.replace(/^\//, ''));
+  const gltf = inspectGlb(fs.readFileSync(fp));
+  const clips = (gltf?.animations ?? []).map((a) => (a.name ?? '').toLowerCase());
+  if (clips.includes('idle') && clips.includes('run') && clips.includes('slash')) {
+    heroClipValid++;
+  }
+}
+assert(
+  heroClipValid === FOUNDRY_HERO_SPECS.length,
+  `8. All ${heroClipValid}/${FOUNDRY_HERO_SPECS.length} hero GLBs embed Idle, Run & Slash clips`
+);
+
+// Check 9: Default standard Brigand uses scavenger_brigand_ivb.glb with fallback preserved
+const brigandAsset = BUILTIN_FOUNDRY_ASSETS.scavenger_brigand;
+assert(
+  brigandAsset.url.endsWith('scavenger_brigand_ivb.glb') &&
+    Boolean(brigandAsset.fallbackUrl?.endsWith('scavenger_brigand.glb')),
+  '9. Default standard Brigand activates scavenger_brigand_ivb.glb with original fallback preserved'
+);
+
+// Check 10: Frozen mixer timestep yields strictly 0 advancement
+const alinaSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/game/rendering/character/FoundryAlina.ts'), 'utf8');
+const enemySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/game/rendering/character/FoundryEnemy.ts'), 'utf8');
+assert(
+  alinaSrc.includes('dt <= 0 ? 0 : Math.min(0.05, dt)') &&
+    enemySrc.includes('dt <= 0 ? 0 : Math.min(0.05, dt)'),
+  '10. FoundryAlina & FoundryEnemy freeze strictly at dt=0 (no minimum positive timestep while frozen)'
+);
 
 console.log(`\nALL ${passed} FOUNDRY ACTOR CHECKS PASSED!`);

@@ -101,7 +101,7 @@ export class FoundryEnemy {
 
   public update(e: EnemyEntity, pathYaw: number, dt: number, worldTime: number) {
     if (!this.ready || !this.mixer) return;
-    const safeDt = Math.min(0.05, Math.max(0.001, dt));
+    const safeDt = dt <= 0 ? 0 : Math.min(0.05, dt);
 
     // Smooth facing yaw along curvilinear stage path
     const targetYaw = e.facing > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;

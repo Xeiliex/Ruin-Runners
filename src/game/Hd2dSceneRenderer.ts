@@ -4925,7 +4925,7 @@ export class Hd2dSceneRenderer {
           for (const clip of loaded.animations) {
             const key = clip.name.toLowerCase();
             const act = mixer.clipAction(clip);
-            if (key === 'hurt' || key === 'attack' || key === 'windup' || key === 'dash') {
+            if (key === 'hurt' || key === 'attack' || key === 'slash' || key === 'windup' || key === 'dash') {
               act.setLoop(THREE.LoopOnce, 1);
               act.clampWhenFinished = true;
             } else {
@@ -4981,8 +4981,10 @@ export class Hd2dSceneRenderer {
             p.action === 'aoeCast' ||
             p.action === 'bellCast' ||
             p.action === 'ultCast') &&
-          activeHeroGlb.actions.has('attack')
-        ) desired = 'attack';
+          (activeHeroGlb.actions.has('attack') || activeHeroGlb.actions.has('slash'))
+        ) {
+          desired = activeHeroGlb.actions.has('attack') ? 'attack' : 'slash';
+        }
         else if (p.action === 'dash' && activeHeroGlb.actions.has('dash')) desired = 'dash';
         else if (Math.hypot(p.vx || 0, p.vz || 0) > 16) {
           desired = activeHeroGlb.actions.has('walk') ? 'walk' : activeHeroGlb.actions.has('run') ? 'run' : 'idle';
@@ -5040,7 +5042,7 @@ export class Hd2dSceneRenderer {
         );
       }
       activeRig.root.position.set(footX, py3, footZ);
-      const animEvents = activeRig.update(p, t, pFrame.yaw, rawDt, inspectYawOverride);
+      const animEvents = activeRig.update(p, t, pFrame.yaw, mixerDt, inspectYawOverride);
       const rigScale = activeRig.getVisualScale();
       debugLeftFootY = py3 + animEvents.leftSoleLocalY * rigScale;
       debugRightFootY = py3 + animEvents.rightSoleLocalY * rigScale;
@@ -5692,7 +5694,7 @@ export class Hd2dSceneRenderer {
         entry.foundryRig.root.visible = Boolean(entry.foundryRig.ready);
         if (entry.foundryRig.ready) {
           entry.foundryRig.root.position.set(ex3, ey3, ez3);
-          entry.foundryRig.update(e, eFrame.yaw, rawDt, t);
+          entry.foundryRig.update(e, eFrame.yaw, mixerDt, t);
         }
       } else if (entry.foundryGlb) {
         const moving = Math.hypot(e.vx || 0, e.vz || 0) > 12;

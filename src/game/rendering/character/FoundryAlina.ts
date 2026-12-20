@@ -223,7 +223,7 @@ export class FoundryAlina {
     overrideYawRad?: number | null
   ): AnimationStepEvents {
     const start = performance.now();
-    const safeDt = Math.min(0.05, Math.max(0.001, dt));
+    const safeDt = dt <= 0 ? 0 : Math.min(0.05, dt);
 
     // Smooth facing yaw along curvilinear stage path (or turntable override in F8 Studio)
     const targetFacingYaw = p.facing > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
