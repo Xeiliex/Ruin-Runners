@@ -50,6 +50,8 @@ export interface BenchmarkScenarioResult {
   startedAtIso: string;
   durationSec: number;
   sampleCount: number;
+  totalFramesObserved: number;
+  droppedSamples: number;
   avgFps: number;
   medianFps: number;
   low1Fps: number;
@@ -93,6 +95,8 @@ function percentile(sorted: number[], p: number): number {
   return sorted[idx];
 }
 
+const MAX_RING_SAMPLES = 75000; // >10 min @ 120 Hz in O(1) per sample!
+
 export class BenchmarkRecorder {
   private recording = false;
   private activeScenario: string = BENCHMARK_SCENARIOS[0];
@@ -101,6 +105,9 @@ export class BenchmarkRecorder {
   private frameTimes: number[] = [];
   private drawCalls: number[] = [];
   private triangles: number[] = [];
+  private writeIdx = 0;
+  private totalFramesObserved = 0;
+  private droppedSamples = 0;
   private geometriesStart = 0;
   private geometriesEnd = 0;
   private texturesStart = 0;
@@ -156,6 +163,12 @@ export class BenchmarkRecorder {
     this.frameTimes = [];
     this.drawCalls = [];
     this.triangles = [];
+    this.frameTimes = [];
+    this.drawCalls = [];
+    this.triangles = [];
+    this.writeIdx = 0;
+    this.totalFramesObserved = 0;
+    this.droppedSamples = 0;
     this.geometriesStart = 0;
     this.geometriesEnd = 0;
     this.texturesStart = 0;
@@ -166,24 +179,28 @@ export class BenchmarkRecorder {
 
   public sample(input: BenchmarkSampleInput) {
     if (!this.recording || !(input.frameMs > 0) || !Number.isFinite(input.frameMs)) return;
-    if (this.frameTimes.length === 0) {
+    if (this.totalFramesObserved === 0) {
       this.geometriesStart = input.geometries;
       this.texturesStart = input.textures;
       this.heapStartMb = input.heapUsedMb;
     }
-    this.frameTimes.push(input.frameMs);
-    this.drawCalls.push(input.drawCalls);
-    this.triangles.push(input.triangles);
+    this.totalFramesObserved++;
+    if (this.frameTimes.length < MAX_RING_SAMPLES) {
+      this.frameTimes.push(input.frameMs);
+      this.drawCalls.push(input.drawCalls);
+      this.triangles.push(input.triangles);
+    } else {
+      // O(1) ring-buffer overwrite (zero array shifting!)
+      this.frameTimes[this.writeIdx] = input.frameMs;
+      this.drawCalls[this.writeIdx] = input.drawCalls;
+      this.triangles[this.writeIdx] = input.triangles;
+      this.writeIdx = (this.writeIdx + 1) % MAX_RING_SAMPLES;
+      this.droppedSamples++;
+    }
     this.geometriesEnd = input.geometries;
     this.texturesEnd = input.textures;
     if (input.heapUsedMb !== null) {
       this.heapEndMb = input.heapUsedMb;
-    }
-    // Bound memory during very long extended gameplay captures (~10 min @ 60fps = 36,000 samples)
-    if (this.frameTimes.length > 36000) {
-      this.frameTimes.shift();
-      this.drawCalls.shift();
-      this.triangles.shift();
     }
   }
 
@@ -224,6 +241,8 @@ export class BenchmarkRecorder {
       startedAtIso: this.startedAtIso,
       durationSec,
       sampleCount: n,
+      totalFramesObserved: this.totalFramesObserved,
+      droppedSamples: this.droppedSamples,
       avgFps: round1(avgMs > 0 ? 1000 / avgMs : 0),
       medianFps: round1(medianMs > 0 ? 1000 / medianMs : 0),
       low1Fps: round1(slowAvgMs > 0 ? 1000 / slowAvgMs : 0),

@@ -4461,6 +4461,10 @@ export class GameEngine {
 
   private enterSecretRoom(doorProp: WorldProp) {
     if (this.parentWorld) return;
+    if (!this.parentWorld) {
+      this.save.persistentWorld = this.persistentWorld.serialize();
+      this.save.environmentalRecovery = this.envRecovery.serialize();
+    }
     this.parentWorld = this.captureWorld();
     this.activeSecretDoorId = doorProp.id;
 
