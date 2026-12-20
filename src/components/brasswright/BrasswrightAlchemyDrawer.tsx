@@ -78,29 +78,32 @@ export function BrasswrightAlchemyDrawer({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.repeat) return; // Never duplicate actions on held keys
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         onClose();
-      } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+      } else if (e.key === 'ArrowDown') {
         e.preventDefault();
+        e.stopPropagation();
         setSelected((cur) => {
           const i = PREP_ORDER.indexOf(cur);
           return PREP_ORDER[(i + 1) % PREP_ORDER.length];
         });
-      } else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+      } else if (e.key === 'ArrowUp') {
         e.preventDefault();
+        e.stopPropagation();
         setSelected((cur) => {
           const i = PREP_ORDER.indexOf(cur);
           return PREP_ORDER[(i - 1 + PREP_ORDER.length) % PREP_ORDER.length];
         });
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        onCraft(selected, false);
       }
+      // Enter / Space are intentionally handled natively by the focused control
+      // (Prepare, Arm/Disarm, Cancel, or Close) — never triggering blind crafting.
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, onCraft, selected]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
 
   const recipe = PREPARATION_RECIPES[selected];
   const detail = PREP_DETAIL[selected];
@@ -114,7 +117,9 @@ export function BrasswrightAlchemyDrawer({
 
   return (
     <div
+      data-gamepad-ui="true"
       role="dialog"
+      aria-modal="true"
       aria-label="Brasswright Alchemy Ledger"
       className="pointer-events-auto relative w-[372px] max-w-[94vw] self-end border border-[#7c6334] bg-[#14171c]/96 text-[#ebe3d0] shadow-[0_14px_38px_rgba(0,0,0,0.68)] backdrop-blur-sm"
       style={{
@@ -151,6 +156,7 @@ export function BrasswrightAlchemyDrawer({
           </div>
           <button
             type="button"
+            data-gamepad-back="true"
             onClick={onClose}
             aria-label="Close Alchemy Ledger"
             className="border border-[#3d372e] px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-[#b8af9c] hover:border-[#a8874a] hover:text-[#ebe3d0]"
@@ -200,6 +206,7 @@ export function BrasswrightAlchemyDrawer({
             <button
               key={pid}
               type="button"
+              data-gamepad-autofocus={pid === 'fracturing_charge' ? 'true' : undefined}
               onClick={() => setSelected(pid)}
               className={`flex items-center justify-between border px-2.5 py-1.5 text-left transition-colors focus:outline-none focus:ring-1 focus:ring-[#c4a15e] ${
                 active
@@ -283,6 +290,7 @@ export function BrasswrightAlchemyDrawer({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
+            data-gamepad-primary="true"
             disabled={!canCraft}
             onClick={() => onCraft(selected, false)}
             className={`flex-1 border px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] transition-colors focus:outline-none focus:ring-1 focus:ring-[#c4a15e] ${
@@ -295,6 +303,7 @@ export function BrasswrightAlchemyDrawer({
           </button>
           <button
             type="button"
+            data-gamepad-secondary="true"
             disabled={heldCount <= 0 && !isArmed}
             onClick={() => onArm(isArmed ? null : selected)}
             className={`border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] transition-colors focus:outline-none focus:ring-1 focus:ring-[#5a96a3] ${

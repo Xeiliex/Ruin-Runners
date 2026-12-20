@@ -3,10 +3,10 @@
 ## Brasswright Alchemy Ledger (`BrasswrightAlchemyDrawer.tsx`)
 | Input | Action |
 |---|---|
-| `ArrowUp` / `W` | Select previous preparation recipe |
-| `ArrowDown` / `S` | Select next preparation recipe |
-| `Enter` | Craft selected recipe (if affordable & satchel has space) |
-| `Escape` | Close ledger cleanly without spending resources |
+| `ArrowUp` / `ArrowDown` / D-Pad | Select previous/next preparation recipe (`data-gamepad-ui`) |
+| `Enter` / `Space` / `A` | Activates the **focused control only** (`Prepare`, `Arm`/`Disarm`, `Cancel`, `Close`); key repeat ignored |
+| `X` / `data-gamepad-secondary` | Arm or disarm selected preparation |
+| `Escape` / `B` / `data-gamepad-back` | Close ledger cleanly without spending resources |
 | Mouse click | Select recipe, `Prepare`, `Arm`/`Disarm`, or `Cancel` (`0` cost) |
 
 ## In-World Interaction
