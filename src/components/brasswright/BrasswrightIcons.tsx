@@ -156,3 +156,64 @@ export function PreparationGlyph({
     </svg>
   );
 }
+
+export type BrasswrightMaterialKind =
+  | 'timber'
+  | 'stone'
+  | 'iron'
+  | 'bronze'
+  | 'vegetation'
+  | 'crystal';
+
+/** Engraved material silhouettes for all 6 canonical Resonance materials. */
+export function MaterialGlyph({
+  kind,
+  className = '',
+  size = 15,
+}: GlyphProps & { kind: BrasswrightMaterialKind }) {
+  switch (kind) {
+    case 'timber':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <rect x={4} y={6} width={16} height={12} rx={1} />
+          <path d="M4 10h16M4 14h16" opacity={0.7} />
+        </svg>
+      );
+    case 'stone':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M5 17 7.5 7 14 5l5 5.5L17.5 18 5 17Z" />
+          <path d="m10 10 3.5 2-1.5 4" opacity={0.7} />
+        </svg>
+      );
+    case 'iron':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M6 16h12l-1.5-8h-9L6 16Z" />
+          <path d="M9 12h6" opacity={0.7} />
+        </svg>
+      );
+    case 'bronze':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <circle cx={12} cy={12} r={7.5} />
+          <circle cx={12} cy={12} r={3.5} opacity={0.7} />
+        </svg>
+      );
+    case 'vegetation':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M12 20V8" />
+          <path d="M12 13c-3.5 0-6-2.5-6-6 3.5 0 6 2.5 6 6Z" />
+          <path d="M12 11c3.5 0 6-2.5 6-6-3.5 0-6 2.5-6 6Z" />
+        </svg>
+      );
+    case 'crystal':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M12 3 18 12l-6 9-6-9 6-9Z" />
+          <path d="M6 12h12" opacity={0.55} />
+        </svg>
+      );
+  }
+}
