@@ -44,7 +44,7 @@ import {
   type PhysicsBody,
 } from './PhysicsWorld';
 import { getStageLoreTablets, getLoreTabletById, type WorldLoreTablet } from './lore';
-import { computeHeroStats, xpForNextLevel } from './save';
+import { computeHeroStats, getActiveSlot, xpForNextLevel } from './save';
 import { sound } from './sound';
 import type {
   Afterimage,
@@ -112,7 +112,7 @@ export class GameEngine {
   private envState = new EnvironmentalState();
   private resonanceSim = new ResonanceSimulation();
   private alchemyEconomy = new AlchemyEconomy();
-  private persistentWorld = new PersistentWorldState('default');
+  private persistentWorld = new PersistentWorldState(`slot_${getActiveSlot()}`);
   private armedPreparation: PreparationId | null = null;
   private nextAlchemyCraftSeq = 1;
   private nextResonanceCmdSeq = 1;
@@ -354,7 +354,9 @@ export class GameEngine {
     this.envState.setWeather(resolveDefaultWeatherForTheme(this.stage.theme));
     this.renderer.setWeather(this.envState.getWeather());
     if (this.save.persistentWorld) {
-      this.persistentWorld.restore(this.save.persistentWorld, { expectedSlotId: 'default' });
+      this.persistentWorld.restore(this.save.persistentWorld, {
+        expectedSlotId: `slot_${getActiveSlot()}`,
+      });
       this.applyPersistentRecordsToWorld();
     }
     this.renderer.attachBenchmarkRecorder(this.benchmarkRecorder);
@@ -4156,22 +4158,9 @@ export class GameEngine {
       if (prop.kind === 'reagentPickup' && prop.pickupId && prop.reagentId && !prop.opened) {
         const sr = this.alchemyEconomy.recoverSalvage(prop.pickupId, prop.reagentId, 1);
         if (sr.status === 'recovered') {
+          // Experimental reagents remain encounter-scoped (tracked via alchemyEconomy.claimedPickupIds),
+          // NOT written as permanent persistentWorld records, so fresh runs restore supplies cleanly.
           prop.opened = true;
-          this.persistentWorld.recordChange({
-            worldId: 'aressia',
-            stageId: this.stage.id,
-            roomId: 'courtyard',
-            targetId: prop.pickupId,
-            kind: 'resource_pickup',
-            materialId: 4,
-            authoredState: 'available',
-            currentState: 'collected',
-            rewardClaimed: true,
-            logicalTimestampSec: this.worldTime,
-            classification: 'persistent',
-            recoveryPolicy: 'never',
-          });
-          this.save.persistentWorld = this.persistentWorld.serialize();
           sound.playPhozon();
           this.spawnParticles(prop.x, prop.y - 24, '#fde047', 12, 'spark', prop.z);
           this.spawnFloatingNumber(prop.x, prop.y - 46, `+1 ${prop.label ?? prop.reagentId}`, '#fde047', false, prop.z);
@@ -4341,8 +4330,8 @@ export class GameEngine {
   private applyPersistentRecordsToWorld() {
     for (const rec of this.persistentWorld.getStageRecords(this.stage.id, 'courtyard')) {
       if (rec.kind === 'resource_pickup') {
-        const p = this.props.find((o) => o.kind === 'reagentPickup' && o.pickupId === rec.targetId);
-        if (p && rec.currentState === 'collected') p.opened = true;
+        // Safe migration: experimental encounter reagents are not restored as permanently depleted.
+        continue;
       } else if (rec.kind === 'secret_entrance') {
         const p = this.props.find((o) => o.kind === 'secretDoor' && o.doorId === rec.targetId);
         if (p) {
@@ -4724,27 +4713,32 @@ export class GameEngine {
             isBrittle,
             prop.z
           );
-          if (ev.kind === 'target_fractured') {
-            prop.opened = true;
+          // Persist partial AND complete structural damage strictly for eligible structural materials (Stone=1, Timber=4).
+          if (prop.materialId === 1 || prop.materialId === 4) {
+            const fracDmg = Math.max(0, Math.min(1, 1 - updated.hp / Math.max(1, updated.maxHp)));
+            const isDestroyed = ev.kind === 'target_fractured' || updated.hp <= 0;
             this.persistentWorld.recordChange({
               worldId: 'aressia',
               stageId: this.stage.id,
               roomId: 'courtyard',
               targetId: prop.targetId,
               kind: prop.materialId === 1 ? 'masonry' : 'timber_barricade',
-              materialId: prop.materialId ?? 4,
+              materialId: prop.materialId,
               authoredState: 'intact',
-              currentState: 'fractured',
-              hp: 0,
-              maxHp: prop.maxHp,
-              structuralDamage: 1,
-              collisionBlocked: false,
-              rewardClaimed: true,
+              currentState: isDestroyed ? 'fractured' : 'damaged',
+              hp: updated.hp,
+              maxHp: updated.maxHp,
+              structuralDamage: +fracDmg.toFixed(2),
+              collisionBlocked: !isDestroyed,
+              rewardClaimed: isDestroyed,
               logicalTimestampSec: this.worldTime,
               classification: 'persistent',
               recoveryPolicy: 'never',
             });
             this.save.persistentWorld = this.persistentWorld.serialize();
+          }
+          if (ev.kind === 'target_fractured') {
+            prop.opened = true;
             this.envState.recordImpact({
               simX: prop.x,
               simY: prop.y,

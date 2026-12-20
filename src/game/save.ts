@@ -257,7 +257,10 @@ export function createInitialSave(): SaveData {
   };
 }
 
-export function normalizeSave(parsed: Partial<SaveData>): SaveData | null {
+export function normalizeSave(
+  parsed: Partial<SaveData>,
+  expectedSlotId?: string
+): SaveData | null {
   if (
     !parsed ||
     (parsed.version !== 3 && parsed.version !== 4) ||
@@ -361,8 +364,9 @@ export function normalizeSave(parsed: Partial<SaveData>): SaveData | null {
     metCompanions: Array.isArray(parsed.metCompanions) ? parsed.metCompanions : [],
     persistentWorld: (() => {
       if (!parsed.persistentWorld) return undefined;
-      const pw = new PersistentWorldState(parsed.persistentWorld.slotId || 'default');
-      const res = pw.restore(parsed.persistentWorld);
+      const targetSlot = expectedSlotId ?? (parsed.persistentWorld.slotId || 'slot_0');
+      const pw = new PersistentWorldState(targetSlot);
+      const res = pw.restore(parsed.persistentWorld, { expectedSlotId: expectedSlotId });
       return res.status === 'ok' ? pw.serialize() : undefined;
     })(),
     weaponSockets: {
@@ -376,7 +380,7 @@ export function loadSave(slot: SaveSlotIndex = getActiveSlot()): SaveData | null
   try {
     const raw = localStorage.getItem(slotStorageKey(slot));
     if (!raw) return null;
-    return normalizeSave(JSON.parse(raw) as Partial<SaveData>);
+    return normalizeSave(JSON.parse(raw) as Partial<SaveData>, `slot_${slot}`);
   } catch {
     return null;
   }
@@ -420,9 +424,9 @@ export function exportSaveJson(data: SaveData): string {
   return JSON.stringify(data, null, 2);
 }
 
-export function importSaveJson(raw: string): SaveData | null {
+export function importSaveJson(raw: string, expectedSlotId?: string): SaveData | null {
   try {
-    return normalizeSave(JSON.parse(raw) as Partial<SaveData>);
+    return normalizeSave(JSON.parse(raw) as Partial<SaveData>, expectedSlotId);
   } catch {
     return null;
   }
