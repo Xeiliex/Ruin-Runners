@@ -1,0 +1,33 @@
+# Project Foundry — Art Pass I Integration Report
+
+**Checkpoints:** `68bae42` (14 GLBs staged + Vite exclusion) · `34a4328` (real `GLTFLoader` parsing + `Hd2dSceneRenderer` integration) · `d569fcc` (DEV callback guards + real 14-GLB suite)
+
+## 1. Staged Runtime Assets (`public/assets/foundry/damage/` — `5.45 MB` total)
+All 14 approved GLBs copied from `src/assets/Battle-Scars-All/exports/architecture/` and confirmed present in `dist/assets/foundry/damage/`. The `Battle-Scars-All` authoring package is excluded from `dist/` via `vite.config.ts` filter.
+
+| Asset | SHA-256 |
+|---|---|
+| `timber_barricade_dmg_minor.glb` | `459e38cd91623ccd26ca6498ee7a4b6868133509f721de658ee2d10f2b3258f2` |
+| `timber_barricade_dmg_moderate.glb` | `2623b0cd3c69144ad472436c6e318bc9ab82df1b3bab6ebc8f2c70b37cb750b4` |
+| `timber_barricade_dmg_severe.glb` | `ecfc0484fad7df7f5a67230f4256093c539af50fdc9fd3e850096891cd80355a` |
+| `timber_barricade_dmg_destroyed.glb` | `0a84de12e03c1748507673b5f80ee2871c3151ab9d37371bd6e4bfd8d36e69fb` |
+| `waystone_masonry_dmg_minor.glb` | `94f9f081b01a95cf256d6c389ebaa3b204a9093c926dbb0a810f527ec4cdccc2` |
+| `waystone_masonry_dmg_moderate.glb` | `e0f87cda8950f989eff38f7cd702b2f609f9a458e053aaf23d07365ff71593ec` |
+| `waystone_masonry_dmg_severe.glb` | `6a655f5d6813d3f49a5492d4fcd4741315f314548c849fcc12734d22f3900d57` |
+| `waystone_masonry_dmg_destroyed.glb` | `16820789b80bc6c1c2023883ab0117f375c7b6ccf4b73b195cab9d2572fffb53` |
+| `debris_splinter_01.glb` | `93445912613cad00912e130e53b5bc60517bbed8a2cdc1686944383591b71a62` |
+| `debris_splinter_02.glb` | `9c6823cddd443afe138199216650d745e8926c5edab006b36edaa2dcb772b04f` |
+| `debris_splinter_03.glb` | `50298928d090cc538dcb019291b635a3c7dc6505d44ec7bf5c226ec2e4a1d2ff` |
+| `debris_rubble_01.glb` | `cef2aeba2dd2fd8bf685a2450c834eb17cbc1b8bca8f9603d8aed38a35dfea72` |
+| `debris_rubble_02.glb` | `28c956ca7d18590add7e811432a90ac841feaa65b5014440cdb98ab58fd5f686` |
+| `debris_rubble_03.glb` | `fcafd30b555e8002328475d2acfa736d09bf03e6968efbd0adbfb8583c775996` |
+
+## 2. Rendering & Isolation Guarantees
+- **Real `GLTFLoader` Parsing (`FoundryDamageLoader.ts`):** Validates mesh presence, finite bounding boxes, and material slots; caches reusable templates; protects against stale async responses via `generation` + `capturedSig`; disposes all cached geometries & materials on teardown.
+- **No Duplicate Geometry:** Swapping in parsed authored GLBs calls `targetGroup.clear()` before adding authored structure + debris.
+- **Dev Switch:** `Hd2dSceneRenderer.setUseAuthoredDamage(bool)` toggles between authored GLBs and procedural fallback (`SharedDamageArtworkPool`).
+- **Complete DEV Isolation (`App.tsx`):** `handleLiveXpGained`, `handleLootCollected`, `handleLoreDiscovered`, `handleBellConsumed`, `handleBellFoundInStage`, `handleBellEquippedChange`, and `handleStageEnd` all guard against `isDevEncounterActive()`.
+
+## 3. Verification & Pending Visual Evidence
+- **All 13 automated suites PASS**, `npm run lint` (`0` errors), `npm run build` (`370 ms`).
+- **Pending interactive browser capture:** Live authored-vs-procedural screenshots and rendered FPS comparison remain open because Chrome remote debugging is unavailable in this environment. Historical FPS and headless simulation throughput have **not** been substituted.

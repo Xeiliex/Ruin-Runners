@@ -2,8 +2,8 @@
 
 ## P0 — Release Blocking
 - **None in automated regression suites** (`13/13` suites PASS, `0` TS errors, clean `351 ms` Vite build).
-- **Foundry Loader Ready:** [FoundryDamageLoader.ts](file:///Users/wintercoker/Desktop/Ruin-Runners-main/src/game/rendering/FoundryDamageLoader.ts) (`verifyFoundryDamageLoader.ts` **5/5 PASS**) handles all 14 approved variants with caching, deterministic selection, disposal, and automatic procedural fallback.
-- **DEV Isolation Closed:** `handleLiveXpGained` and `handleStageEnd` skip `commitSave` when `isDevEncounterActive()` is true.
+- **Foundry Art Pass I Integrated:** All 14 approved GLBs staged in `public/assets/foundry/damage/` (`5.45 MB`), verified valid glTF v2 (`verifyFoundryDamageLoader.ts` **6/6 PASS**), parsed via `GLTFLoader` in `Hd2dSceneRenderer`, and excluded from `dist/src/assets/Battle-Scars-All`.
+- **DEV Isolation Closed:** All campaign-mutating callbacks (`handleLiveXpGained`, `handleLootCollected`, `handleLoreDiscovered`, `handleBellConsumed`, `handleBellFoundInStage`, `handleBellEquippedChange`, `handleStageEnd`) skip `commitSave` when `isDevEncounterActive()` is true.
 
 ## P1 — Required Production Polish / Pending Interactive Checks
 - **Interactive Browser Verification:** Live screenshots and rendered multi-stage captures (Tollhouse, Oakhaven, The Scar, Alderbrook Ridge, camp/equipment, solo & 2H dev encounter) remain pending Chrome remote debugging access. Built-in `BenchmarkRecorder` (`REC → STOP → JSON`) is live for manual capture.
