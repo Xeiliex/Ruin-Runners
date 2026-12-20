@@ -21,6 +21,24 @@ export const COMBAT_FIXED_DT = 1 / 60;
 export const COMBAT_SNAPSHOT_VERSION = 1;
 
 export type CombatTeam = 'player' | 'enemy';
+export type CombatMode = 'realtime' | 'turn_based';
+
+export interface InitiativeEntry {
+  actorId: string;
+  label: string;
+  team: CombatTeam;
+  nextReadySec: number;
+  actionPhase: ActionLifecyclePhase;
+  defeated: boolean;
+}
+
+export interface ActionPreview {
+  valid: boolean;
+  blockedByTargetId: string | null;
+  mpCost: number;
+  estimatedDamage: number;
+  reason?: string;
+}
 
 export type CombatCommandKind =
   | 'move'
@@ -148,6 +166,7 @@ export class CombatRandom {
 export interface CombatSnapshot {
   version: typeof COMBAT_SNAPSHOT_VERSION;
   encounterId: string;
+  mode?: CombatMode;
   logicalTimeSec: number;
   accumulatorSec?: number;
   tickCount: number;
@@ -193,6 +212,7 @@ export class CombatSimulation {
   private accumulatorSec = 0;
   private tickCount = 0;
   private paused = false;
+  private mode: CombatMode = 'realtime';
   private nextEventSeq = 1;
   private lastPresentedSeq = 0;
   private nextQueueSeq = 1;
@@ -232,6 +252,115 @@ export class CombatSimulation {
     this.paused = paused;
     this.resonanceSim?.setPaused(paused);
     this.envRecovery?.setPaused(paused);
+  }
+
+  public getMode(): CombatMode {
+    return this.mode;
+  }
+
+  public setMode(mode: CombatMode) {
+    this.mode = mode;
+  }
+
+  /**
+   * Timeline-based initiative schedule derived directly from authoritative cooldowns & timers.
+   * Tie-break: earliest `nextReadySec`, then lexicographically ascending `actorId`.
+   */
+  public getInitiativeTimeline(): InitiativeEntry[] {
+    const entries: InitiativeEntry[] = [];
+    for (const a of this.actors.values()) {
+      const remAction =
+        a.actionPhase === 'windup'
+          ? a.actionTimerSec + RECOVERY_SEC
+          : a.actionPhase === 'recovery'
+            ? a.actionTimerSec
+            : 0;
+      const readyIn = Math.max(remAction, a.cooldownSec);
+      entries.push({
+        actorId: a.actorId,
+        label: a.label,
+        team: a.team,
+        nextReadySec: +(this.logicalTimeSec + readyIn).toFixed(4),
+        actionPhase: a.actionPhase,
+        defeated: a.defeated,
+      });
+    }
+    entries.sort((a, b) => {
+      if (a.defeated !== b.defeated) return a.defeated ? 1 : -1;
+      if (Math.abs(a.nextReadySec - b.nextReadySec) > 1e-6) {
+        return a.nextReadySec - b.nextReadySec;
+      }
+      return a.actorId < b.actorId ? -1 : a.actorId > b.actorId ? 1 : 0;
+    });
+    return entries;
+  }
+
+  /** Returns the next alive actor ready at the current decision boundary. */
+  public getActiveDecisionActorId(): string | null {
+    const first = this.getInitiativeTimeline().find((e) => !e.defeated);
+    return first ? first.actorId : null;
+  }
+
+  /**
+   * Advances shared logical simulation time until the next alive actor is idle & off cooldown
+   * (or encounter completes / `maxAdvanceSec` reached). Freezes cleanly at decision boundaries
+   * so wall-clock time never consumes a player turn!
+   */
+  public advanceToNextDecision(maxAdvanceSec = 6): string | null {
+    if (this.paused) return null;
+    const maxSteps = Math.max(1, Math.round(maxAdvanceSec / this.fixedDt));
+    for (let i = 0; i < maxSteps; i++) {
+      this.stepFixed(this.fixedDt);
+      const alivePlayers = Array.from(this.actors.values()).some((a) => a.team === 'player' && !a.defeated);
+      const aliveEnemies = Array.from(this.actors.values()).some((a) => a.team === 'enemy' && !a.defeated);
+      if (!alivePlayers || !aliveEnemies) return null;
+      const ready = this.getInitiativeTimeline().find(
+        (e) => !e.defeated && e.nextReadySec <= this.logicalTimeSec + 1e-4 &&
+          (e.actionPhase === 'idle' || e.actionPhase === 'completed' || e.actionPhase === 'interrupted')
+      );
+      if (ready && this.pendingCommands.length === 0) return ready.actorId;
+    }
+    return this.getActiveDecisionActorId();
+  }
+
+  /** Read-only action preview sharing exact simulation validation & LOS/cover rules. */
+  public previewAction(cmd: CombatCommand): ActionPreview {
+    const check = this.validateCommand(cmd);
+    if (check.status !== 'accepted') {
+      return { valid: false, blockedByTargetId: null, mpCost: 0, estimatedDamage: 0, reason: check.reason };
+    }
+    const actor = this.actors.get(cmd.actorId)!;
+    const mpCost = cmd.kind === 'use_ability' ? 10 : 0;
+    if (cmd.kind === 'attack' || cmd.kind === 'use_ability') {
+      const target = this.actors.get(cmd.targetId!)!;
+      const los = evaluateLineOfSight(
+        { x: actor.x, z: actor.z },
+        { x: target.x, z: target.z },
+        this.getTacticalTargets(),
+        36
+      );
+      const blocked = cmd.kind === 'attack' && !los.clear ? los.blockedByTargetId : null;
+      const mult = cmd.kind === 'use_ability' ? 1.4 : 1.0;
+      return {
+        valid: blocked === null,
+        blockedByTargetId: blocked,
+        mpCost,
+        estimatedDamage: blocked ? 0 : Math.max(1, Math.round(actor.atk * mult)),
+        reason: blocked ? `Blocked by ${blocked}` : undefined,
+      };
+    }
+    if (cmd.kind === 'attack_structure') {
+      return { valid: true, blockedByTargetId: null, mpCost: 0, estimatedDamage: 1 };
+    }
+    return { valid: true, blockedByTargetId: null, mpCost, estimatedDamage: 0 };
+  }
+
+  /** Ends an actor's current decision opportunity cleanly (applies configurable wait delay). */
+  public endTurn(actorId: string, delaySec = 0.55) {
+    const a = this.actors.get(actorId);
+    if (!a || a.defeated) return;
+    a.cooldownSec = Math.max(a.cooldownSec, delaySec);
+    this.emit('command_committed', actorId, undefined, undefined, 'end_turn');
   }
 
   public registerActor(actor: CombatActor) {
@@ -728,6 +857,7 @@ export class CombatSimulation {
     return {
       version: COMBAT_SNAPSHOT_VERSION,
       encounterId: this.encounterId,
+      mode: this.mode,
       logicalTimeSec: this.logicalTimeSec,
       accumulatorSec: this.accumulatorSec,
       tickCount: this.tickCount,
@@ -754,6 +884,7 @@ export class CombatSimulation {
       return { ok: false, error: `Encounter ID mismatch (${snapshot.encounterId} !== ${this.encounterId})` };
     }
     this.logicalTimeSec = snapshot.logicalTimeSec;
+    this.mode = snapshot.mode ?? 'realtime';
     this.accumulatorSec = snapshot.accumulatorSec ?? 0;
     this.tickCount = snapshot.tickCount;
     this.paused = snapshot.paused;
