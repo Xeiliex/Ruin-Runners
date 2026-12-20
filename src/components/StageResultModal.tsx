@@ -2,6 +2,8 @@ import { ARTIFICIAL_BELLS, HERO_ORDER, HERO_PROFILES, MATERIAL_META, RARITY_COLO
 import type { ArtificialBellId, MaterialId, StageRunSummary } from '../game/types';
 import { HeroPixelSprite } from './HeroPixelSprite';
 import { HeroPortrait } from './HeroPortrait';
+import { BrasswrightButton, BrasswrightPanel } from './brasswright/BrasswrightPrimitives';
+import { ResonanceBellGlyph } from './brasswright/BrasswrightIcons';
 
 interface PauseModalProps {
   stageName: string;
@@ -27,10 +29,15 @@ export function PauseModal({
       aria-modal="true"
       className="fixed inset-0 z-30 flex items-center justify-center bg-[#0d0a08]/82 backdrop-blur-sm p-4"
     >
-      <div className="w-full max-w-md bg-[#1a1511] border border-[#4a3d31] rounded-lg p-6 space-y-5 shadow-2xl">
-        <div>
-          <div className="text-xs text-[#d9a441]">Ruin Raid Paused</div>
-          <h2 className="font-display text-2xl font-bold text-[#faf4ea] mt-0.5">{stageName}</h2>
+      <BrasswrightPanel className="w-full max-w-md p-6 space-y-5">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.2em] text-[#c4a15e]">
+              <ResonanceBellGlyph size={12} className="text-[#c4a15e]" />
+              Ruin Raid Paused
+            </div>
+            <h2 className="font-display text-2xl font-bold text-[#ebe3d0] mt-1">{stageName}</h2>
+          </div>
         </div>
 
         <div className="border-y border-[#342a21] py-4 space-y-1.5 text-xs text-[#c4b7a5] font-mono">
@@ -76,24 +83,24 @@ export function PauseModal({
           </div>
         </div>
 
-        <div className="flex flex-col gap-2.5">
-          <button
-            type="button"
+        <div className="flex flex-col gap-2">
+          <BrasswrightButton
+            variant="brass"
             data-gamepad-autofocus="true"
             data-gamepad-back="true"
             data-gamepad-start="true"
             onClick={onResume}
-            className="w-full py-2.5 px-4 text-sm font-semibold bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659] rounded-md transition-colors"
+            className="w-full py-2.5 px-4 text-xs"
           >
             Resume Raid
-          </button>
-          <button
-            type="button"
+          </BrasswrightButton>
+          <BrasswrightButton
+            variant="teal"
             onClick={onOpenGear}
-            className="w-full py-2.5 px-4 text-sm font-medium bg-[#241e19] text-[#fbbf24] border border-[#5c4a38] hover:border-[#d9a441] rounded-md transition-colors"
+            className="w-full py-2.5 px-4 text-xs"
           >
             Allocate Stats &amp; Equip Loot (I)
-          </button>
+          </BrasswrightButton>
           <button
             type="button"
             onClick={onOpenControls}
@@ -101,22 +108,22 @@ export function PauseModal({
           >
             Controls, Gamepad &amp; Saves
           </button>
-          <button
-            type="button"
+          <BrasswrightButton
+            variant="slate"
             onClick={onRestart}
-            className="w-full py-2.5 px-4 text-sm font-medium bg-[#241e19] text-[#f5efe6] border border-[#45382c] hover:border-[#d9a441] rounded-md transition-colors"
+            className="w-full py-2.5 px-4 text-xs"
           >
             Restart Ruin
-          </button>
-          <button
-            type="button"
+          </BrasswrightButton>
+          <BrasswrightButton
+            variant="slate"
             onClick={onRetreatToTown}
-            className="w-full py-2.5 px-4 text-sm font-medium text-[#c4b7a5] hover:text-[#faf4ea] transition-colors"
+            className="w-full py-2.5 px-4 text-xs border-transparent bg-transparent"
           >
             Return to Salvage Camp
-          </button>
+          </BrasswrightButton>
         </div>
-      </div>
+      </BrasswrightPanel>
     </div>
   );
 }
