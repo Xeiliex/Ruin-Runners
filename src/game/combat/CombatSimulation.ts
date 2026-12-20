@@ -254,6 +254,10 @@ export class CombatSimulation {
     return s ? { ...s } : undefined;
   }
 
+  public getAllStructures(): CombatStructure[] {
+    return Array.from(this.structures.values()).map((s) => ({ ...s }));
+  }
+
   public getEvents(): readonly CombatEvent[] {
     return this.events;
   }

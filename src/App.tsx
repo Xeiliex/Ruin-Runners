@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { CombatHud } from './components/CombatHud';
+import { BrasswrightTacticalPause } from './components/brasswright/BrasswrightTacticalPause';
+import type { CombatCommandKind } from './game/combat/CombatSimulation';
 import { ControlsModal } from './components/ControlsModal';
 import { GamepadUiController } from './components/GamepadUiController';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -65,6 +67,11 @@ export default function App() {
   saveRef.current = save;
 
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [tacticalPauseOpen, setTacticalPauseOpen] = useState(false);
+  const [tacticalTargetId, setTacticalTargetId] = useState<string | null>(null);
+  const [tacticalFeedback, setTacticalFeedback] = useState<string | null>(null);
+  const [tacticalRev, setTacticalRev] = useState(0);
+  const tacticalCmdSeqRef = useRef(1);
 
   const commitSave = useCallback((next: SaveData, syncToEngine = true) => {
     saveRef.current = next;
@@ -81,6 +88,36 @@ export default function App() {
       engineRef.current.syncSave(next);
     }
   }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || e.code !== 'KeyT') return;
+      if (screen !== 'PLAYING' || gearDrawerOpen || controlsOpen || activeLoreTablet) return;
+      const engine = engineRef.current;
+      if (!engine) return;
+      e.preventDefault();
+      const next = !engine.isTacticalPaused();
+      engine.setTacticalPaused(next);
+      setTacticalPauseOpen(next);
+      setTacticalFeedback(null);
+      if (next) {
+        const sim = engine.getCombatSimulation();
+        const firstEnemy = sim.getAllActors().find((a) => a.team === 'enemy' && !a.defeated);
+        const firstStruct = sim.getAllStructures().find((s) => !s.destroyed);
+        setTacticalTargetId(firstEnemy?.actorId ?? firstStruct?.targetId ?? null);
+      }
+      setTacticalRev((n) => n + 1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [screen, gearDrawerOpen, controlsOpen, activeLoreTablet]);
+
+  useEffect(() => {
+    if (screen !== 'PLAYING' && tacticalPauseOpen) {
+      setTacticalPauseOpen(false);
+      engineRef.current?.setTacticalPaused(false);
+    }
+  }, [screen, tacticalPauseOpen]);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = sound.toggleMute();
@@ -597,6 +634,79 @@ export default function App() {
                 compact
               />
             </div>
+          </div>
+        )}
+
+        {screen === 'PLAYING' && tacticalPauseOpen && engineRef.current && (() => {
+          void tacticalRev;
+          const sim = engineRef.current.getCombatSimulation();
+          const alina = sim.getActor('alina');
+          const enemies = sim
+            .getAllActors()
+            .filter((a) => a.team === 'enemy' && !a.defeated)
+            .map((actor) => ({ kind: 'actor' as const, actor }));
+          const structures = sim
+            .getAllStructures()
+            .map((structure) => ({ kind: 'structure' as const, structure }));
+          const allTargets = [...enemies, ...structures];
+          const queue = sim.getPendingCommands('alina');
+          return (
+            <BrasswrightTacticalPause
+              alina={alina}
+              reservedMp={sim.getReservedMpForActor('alina')}
+              targets={allTargets}
+              selectedTargetId={tacticalTargetId}
+              queue={queue}
+              maxQueue={3}
+              feedback={tacticalFeedback}
+              onSelectTarget={(id) => {
+                setTacticalTargetId(id);
+                setTacticalFeedback(null);
+              }}
+              onQueueCommand={(kind: CombatCommandKind) => {
+                const res = sim.queueCommand({
+                  commandId: `tac_${tacticalCmdSeqRef.current++}`,
+                  kind,
+                  actorId: 'alina',
+                  targetId: kind === 'wait' ? undefined : (tacticalTargetId ?? undefined),
+                  issuedAtSec: sim.getLogicalTimeSec(),
+                });
+                setTacticalFeedback(
+                  res.status === 'queued'
+                    ? `Queued ${kind.replace('_', ' ')}`
+                    : (res.reason ?? res.status)
+                );
+                setTacticalRev((n) => n + 1);
+              }}
+              onRemoveCommand={(id) => {
+                sim.removeQueuedCommand(id);
+                setTacticalFeedback('Removed order');
+                setTacticalRev((n) => n + 1);
+              }}
+              onClearQueue={() => {
+                sim.clearPendingCommands('alina');
+                setTacticalFeedback('Cleared queue');
+                setTacticalRev((n) => n + 1);
+              }}
+              onResume={() => {
+                engineRef.current?.setTacticalPaused(false);
+                setTacticalPauseOpen(false);
+                setTacticalFeedback(null);
+              }}
+            />
+          );
+        })()}
+
+        {saveError && (
+          <div className="fixed bottom-4 left-4 z-50 max-w-sm rounded border border-[#b45309] bg-[#1c1410]/95 px-3.5 py-2.5 text-xs text-[#f6e8d5] shadow-xl flex items-center gap-3">
+            <span className="flex-1">Save failed: {saveError}</span>
+            <button
+              type="button"
+              onClick={() => commitSave(saveRef.current, false)}
+              className="px-2.5 py-1 rounded bg-[#b08d57] text-[#11161d] font-semibold hover:bg-[#c8a369]"
+            >
+              Retry
+            </button>
           </div>
         )}
 
