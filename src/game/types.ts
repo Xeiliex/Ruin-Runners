@@ -577,6 +577,12 @@ export interface EnemyEntity {
   aimLockX?: number;
   aimLockY?: number;
   aimLockZ?: number;
+  /** Volume VI Phase IV-B: bounded Scavenger Brigand tactical cover state. */
+  coverTargetId?: string;
+  coverX?: number;
+  coverZ?: number;
+  coverDecisionTimer?: number;
+  coverCommitTimer?: number;
 }
 
 export interface HeroAoeZone {
@@ -712,6 +718,11 @@ export interface WorldProp {
   localImpactX?: number;
   localImpactY?: number;
   localImpactDir?: -1 | 1;
+  /** Volume VI Phase IV-B: mirrored authoritative recovery presentation fields. */
+  residueIntensity?: number;
+  debrisIntensity?: number;
+  seamIntensity?: number;
+  vegetationStage?: 'healthy' | 'disturbed' | 'flattened' | 'desiccated' | 'recovering' | 'restored';
   /** Volume V Phase III-B: reagent pickup identifier & kind. */
   pickupId?: string;
   reagentId?: 'heartwood_resin' | 'cinder_ash' | 'copper_filings';

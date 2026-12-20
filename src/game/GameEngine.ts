@@ -40,6 +40,13 @@ import {
   quantizeLocalCoord,
 } from './PersistentWorldState';
 import { EnvironmentalRecovery } from './EnvironmentalRecovery';
+import {
+  evaluateCover,
+  evaluateLineOfSight,
+  selectEnemyCoverPosition,
+  type TacticalTargetInput,
+} from './TacticalEnvironment';
+import { VoxelMaterialId } from './rendering/voxel/VoxelTypes';
 import { resolveEquipmentVisualFromSave } from './rendering/character/ModularCharacter';
 import {
   COURTYARD_Z_MAX,
@@ -4220,6 +4227,22 @@ export class GameEngine {
         prop.hitFlash = 0.22;
         this.syncResonanceProps();
         if (res.status === 'applied') {
+          if (prop.materialId === VoxelMaterialId.Vegetation) {
+            this.envRecovery.registerOrUpdate({
+              targetId: makePersistentKey('aressia', this.stage.id, 'courtyard', prop.targetId),
+              materialId: VoxelMaterialId.Vegetation,
+              policy: 'environmental',
+              delaySec: 0,
+              decayRatePerSec: 0.015,
+              residueIntensity: 1,
+              debrisIntensity: 0,
+              seamIntensity: 0.4,
+              structuralDamage: 0,
+              vegetationStage: 'desiccated',
+            });
+            this.save.environmentalRecovery = this.envRecovery.serialize();
+            this.syncResonanceProps();
+          }
           const isConduct = res.target?.state === 'conducting';
           if (isConduct) sound.playShieldClang();
           else sound.playLoreDiscovery();
@@ -4384,14 +4407,88 @@ export class GameEngine {
     }
   }
 
+  private getTacticalTargets(): TacticalTargetInput[] {
+    const out: TacticalTargetInput[] = [];
+    for (const prop of this.props) {
+      if (prop.kind !== 'resonanceTarget' || !prop.targetId) continue;
+      const matId = (prop.materialId ?? VoxelMaterialId.Timber) as VoxelMaterialId;
+      const rec = this.envRecovery.getRecord(
+        makePersistentKey('aressia', this.stage.id, 'courtyard', prop.targetId)
+      );
+      const dmg = prop.opened || prop.materialState === 'fractured'
+        ? 1
+        : Math.max(0, Math.min(1, 1 - prop.hp / Math.max(1, prop.maxHp)));
+      const vegStage =
+        matId === VoxelMaterialId.Vegetation
+          ? (rec?.vegetationStage ??
+            (prop.materialState === 'desiccated' ? 'desiccated' : 'healthy'))
+          : undefined;
+      out.push({
+        targetId: prop.targetId,
+        materialId: matId,
+        x: prop.x,
+        y: prop.y,
+        z: prop.z ?? -32,
+        structuralDamage: dmg,
+        vegetationStage: vegStage,
+        accessible: true,
+      });
+    }
+    return out;
+  }
+
+  private getPlayerConcealment(targets: readonly TacticalTargetInput[]): number {
+    let best = 0;
+    for (const t of targets) {
+      if (t.materialId !== VoxelMaterialId.Vegetation) continue;
+      const d = Math.hypot(this.player.x - t.x, this.player.z - t.z);
+      if (d > 86) continue;
+      const cov = evaluateCover(t);
+      if (cov.concealmentStrength > best) best = cov.concealmentStrength;
+    }
+    return best;
+  }
+
+  private isPositionNavigableForEnemy(
+    e: EnemyEntity,
+    x: number,
+    z: number,
+    targets: readonly TacticalTargetInput[]
+  ): boolean {
+    if (x < 72 || x > this.worldLength - 72) return false;
+    if (z < COURTYARD_Z_MIN + 12 || z > COURTYARD_Z_MAX - 12) return false;
+    for (const t of targets) {
+      const cov = evaluateCover(t);
+      if (cov.blocksMovement && Math.hypot(x - t.x, z - t.z) < 42) return false;
+    }
+    for (const other of this.enemies) {
+      if (other.id === e.id || other.state === 'dead') continue;
+      if (Math.hypot(x - other.x, z - other.z) < 34) return false;
+    }
+    return true;
+  }
+
   private syncResonanceProps() {
     for (const prop of this.props) {
       if (prop.kind !== 'resonanceTarget' || !prop.targetId) continue;
       const rt = this.resonanceSim.getTarget(prop.targetId);
-      if (!rt) continue;
-      prop.materialState = rt.state;
-      prop.hp = rt.hp;
-      prop.opened = rt.state === 'fractured';
+      if (rt) {
+        prop.materialState = rt.state;
+        prop.hp = rt.hp;
+        prop.opened = rt.state === 'fractured';
+      }
+      const rec = this.envRecovery.getRecord(
+        makePersistentKey('aressia', this.stage.id, 'courtyard', prop.targetId)
+      );
+      if (rec) {
+        prop.residueIntensity = rec.residueIntensity;
+        prop.debrisIntensity = rec.debrisIntensity;
+        prop.seamIntensity = rec.seamIntensity;
+        prop.vegetationStage = rec.vegetationStage;
+      } else if (prop.materialId === VoxelMaterialId.Vegetation) {
+        prop.vegetationStage =
+          prop.materialState === 'desiccated' ? 'desiccated' : 'healthy';
+      }
     }
   }
 
@@ -5255,6 +5352,9 @@ export class GameEngine {
 
   private updateEnemies(dt: number) {
     const p = this.player;
+    const tacticalTargets = this.getTacticalTargets();
+    const playerConcealment = this.getPlayerConcealment(tacticalTargets);
+    const enemyDetectRange = Math.round(720 * (1 - playerConcealment * 0.58));
     this.enemySnowTimer -= dt;
     const carveEnemyFoot = this.enemySnowTimer <= 0;
     if (carveEnemyFoot) this.enemySnowTimer = 0.14;
@@ -5368,7 +5468,7 @@ export class GameEngine {
           e.vz *= 0.85;
           if (e.stateTimer <= 0) e.state = 'chase';
         } else {
-          if (dist < 720 || e.zoneIndex >= 0) {
+          if (dist < enemyDetectRange || e.zoneIndex >= 0) {
             e.facing = dx >= 0 ? 1 : -1;
             const isLongRanged =
               e.kind === 'crossbowman' ||
@@ -5388,6 +5488,59 @@ export class GameEngine {
                         ? 148
                         : 96;
 
+            // Volume VI Phase IV-B: Bounded Scavenger Brigand tactical cover-seeking & repositioning
+            if (e.kind === 'brigand' && !e.isBoss && dist > attackDist * 1.15 && dist < 560) {
+              e.coverDecisionTimer = Math.max(0, (e.coverDecisionTimer ?? 0) - effDt);
+              e.coverCommitTimer = Math.max(0, (e.coverCommitTimer ?? 0) - effDt);
+              if (e.coverTargetId) {
+                const activeTarget = tacticalTargets.find((t) => t.targetId === e.coverTargetId);
+                const activeCov = activeTarget ? evaluateCover(activeTarget) : null;
+                if (!activeCov || !activeCov.usableAsCover) {
+                  // Cover destroyed or no longer usable -> clear & immediately re-evaluate
+                  e.coverTargetId = undefined;
+                  e.coverX = undefined;
+                  e.coverZ = undefined;
+                  e.coverDecisionTimer = 0;
+                  e.coverCommitTimer = 0;
+                }
+              }
+              if (!e.coverTargetId && (e.coverDecisionTimer ?? 0) <= 0 && tacticalTargets.length > 0) {
+                e.coverDecisionTimer = 0.8;
+                const candidate = selectEnemyCoverPosition(
+                  { x: e.x, z: e.z },
+                  { x: p.x, z: p.z },
+                  tacticalTargets,
+                  380,
+                  58
+                );
+                if (
+                  candidate &&
+                  this.isPositionNavigableForEnemy(e, candidate.coverX, candidate.coverZ, tacticalTargets)
+                ) {
+                  e.coverTargetId = candidate.targetId;
+                  e.coverX = candidate.coverX;
+                  e.coverZ = candidate.coverZ;
+                  e.coverCommitTimer = 2.2;
+                }
+              }
+              if (e.coverTargetId && e.coverX !== undefined && e.coverZ !== undefined) {
+                const cdx = e.coverX - e.x;
+                const cdz = e.coverZ - e.z;
+                const cdist = Math.hypot(cdx, cdz);
+                if (cdist > 14 && (e.coverCommitTimer ?? 0) > 0) {
+                  e.state = 'chase';
+                  e.vx = (cdx / cdist) * speed * 0.92;
+                  e.vz = (cdz / cdist) * speed * 0.72;
+                  e.facing = dx >= 0 ? 1 : -1;
+                  // Skip standard chase steering while moving deliberately to cover
+                  e.y += 0;
+                } else {
+                  e.coverTargetId = undefined;
+                }
+              }
+            }
+
+            if (!(e.kind === 'brigand' && e.coverTargetId)) {
             // Fair 2.5D plane alignment: ALL non-boss enemies (including ranged!) steer onto the player's Z-lane before firing!
             const desiredZ = p.z;
             const zDiff = desiredZ - e.z;
@@ -5436,6 +5589,7 @@ export class GameEngine {
             } else {
               e.state = 'chase';
               e.vx = dist > attackDist * 0.8 ? e.facing * speed : 0;
+            }
             }
           } else {
             e.vx = 0;
@@ -5768,8 +5922,11 @@ export class GameEngine {
 
   private updateProjectiles(dt: number) {
     const p = this.player;
+    const tacticalTargets = this.getTacticalTargets();
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const proj = this.projectiles[i];
+      const prevX = proj.x;
+      const prevZ = proj.z ?? 0;
       proj.life -= dt;
 
       if (proj.homing && proj.fromPlayer) {
@@ -5799,6 +5956,36 @@ export class GameEngine {
       if (proj.life <= 0) {
         this.projectiles.splice(i, 1);
         continue;
+      }
+
+      // Volume VI Phase IV-B: Solid intact physical cover (Stone/Timber) intercepts projectiles cleanly.
+      // Vegetation & destroyed breaches NEVER intercept projectiles.
+      if (!proj.pierce && tacticalTargets.length > 0 && proj.y >= GROUND_Y - 110) {
+        const los = evaluateLineOfSight(
+          { x: prevX, z: prevZ },
+          { x: proj.x, z: proj.z ?? 0 },
+          tacticalTargets,
+          36
+        );
+        if (!los.clear && los.blockedByTargetId) {
+          const hitTarget = tacticalTargets.find((t) => t.targetId === los.blockedByTargetId);
+          const hitProp = this.props.find((o) => o.targetId === los.blockedByTargetId);
+          if (hitTarget && evaluateCover(hitTarget).blocksProjectiles) {
+            sound.playShieldClang();
+            this.spawnParticles(
+              proj.x,
+              proj.y,
+              hitTarget.materialId === VoxelMaterialId.Stone ? '#cbd5e1' : '#d9a441',
+              7,
+              'spark',
+              proj.z
+            );
+            this.spawnFloatingNumber(proj.x, proj.y - 22, 'BLOCKED', '#cbd5e1', false, proj.z);
+            if (hitProp) hitProp.hitFlash = 0.1;
+            this.projectiles.splice(i, 1);
+            continue;
+          }
+        }
       }
 
       if (proj.fromPlayer) {
@@ -6061,6 +6248,32 @@ export class GameEngine {
             report.materialName === 'Timber' && report.envConditions.moisture >= 0.6
               ? ' · Damp'
               : '';
+          const tacCov = evaluateCover({
+            targetId: prop.targetId,
+            materialId: (prop.materialId ?? VoxelMaterialId.Timber) as VoxelMaterialId,
+            x: prop.x,
+            y: prop.y,
+            z: prop.z ?? -32,
+            structuralDamage:
+              prop.opened || report.state === 'fractured'
+                ? 1
+                : Math.max(0, Math.min(1, 1 - prop.hp / Math.max(1, prop.maxHp))),
+            vegetationStage: prop.vegetationStage,
+          });
+          const tacBadge =
+            report.state === 'fractured'
+              ? 'Open Passage'
+              : prop.materialId === VoxelMaterialId.Vegetation
+                ? prop.vegetationStage === 'recovering'
+                  ? 'Recovering'
+                  : tacCov.usableAsConcealment
+                    ? 'Concealment'
+                    : 'Exposed'
+                : tacCov.coverStrength >= 0.55
+                  ? 'Strong Cover'
+                  : tacCov.coverStrength >= 0.15
+                    ? 'Light Cover'
+                    : 'Damaged';
           const actionHint =
             report.state === 'fractured'
               ? 'Cleared'
@@ -6081,7 +6294,7 @@ export class GameEngine {
                           : report.eligibility === 'resistant'
                             ? 'Resists Resonance — damage first'
                             : 'Unaffected by Resonance';
-          this.interactPrompt = `${report.label} · ${report.materialName}${dampNote} · ${stateLabel} — ${actionHint}`;
+          this.interactPrompt = `${report.label} · ${report.materialName}${dampNote} · ${stateLabel} · ${tacBadge} — ${actionHint}`;
         }
       } else if (prop.kind === 'secretDoor') {
         this.interactPrompt = getSecretDoorPrompt(prop, this.keysHeld);
@@ -6195,6 +6408,8 @@ export class GameEngine {
   private finishStage(victory: boolean) {
     if (this.ended) return;
     this.ended = true;
+    this.save.persistentWorld = this.persistentWorld.serialize();
+    this.save.environmentalRecovery = this.envRecovery.serialize();
 
     let rank: StageRank = 'C';
     if (victory) {

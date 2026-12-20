@@ -5615,7 +5615,12 @@ export class Hd2dSceneRenderer {
       }
       if (prop.kind === 'resonanceTarget' && vis.glowMesh instanceof THREE.Mesh) {
         const sev = prop.damageSeverity ?? (prop.materialState === 'fractured' || prop.opened ? 'destroyed' : 'intact');
-        const sig = `${sev}:${prop.localImpactX ?? 0}:${prop.localImpactY ?? 0}:${prop.localImpactDir ?? 1}:${prop.resonanceSeam ? 1 : 0}`;
+        const resQ = Math.round((prop.residueIntensity ?? 0) * 4);
+        const debQ = Math.round((prop.debrisIntensity ?? 0) * 4);
+        const seamQ = Math.round((prop.seamIntensity ?? (prop.resonanceSeam ? 1 : 0)) * 4);
+        const vegStage = prop.vegetationStage ?? 'healthy';
+        const showSeam = Boolean(prop.resonanceSeam && (prop.seamIntensity ?? 1) > 0.08);
+        const sig = `${sev}:${prop.localImpactX ?? 0}:${prop.localImpactY ?? 0}:${prop.localImpactDir ?? 1}:${showSeam ? 1 : 0}:${resQ}:${debQ}:${seamQ}:${vegStage}`;
         if (this.damageSigByPropId.get(prop.id) !== sig) {
           this.damageSigByPropId.set(prop.id, sig);
           let dg = this.damageGroupByPropId.get(prop.id);
@@ -5636,7 +5641,7 @@ export class Hd2dSceneRenderer {
             localImpactX: prop.localImpactX,
             localImpactY: prop.localImpactY,
             localImpactDir: prop.localImpactDir,
-            resonanceSeam: prop.resonanceSeam,
+            resonanceSeam: showSeam,
           });
         } else {
           const dg = this.damageGroupByPropId.get(prop.id);
@@ -5651,7 +5656,25 @@ export class Hd2dSceneRenderer {
         const isBronze = prop.materialId === 6;
         const isVeg = prop.materialId === 11;
         const isCrystal = prop.materialId === 13;
-        if (prop.materialState === 'fractured' || prop.opened) {
+        if (isVeg) {
+          if (vegStage === 'desiccated' || vegStage === 'flattened') {
+            vis.group.scale.set(1.06, 0.72, 1.06);
+            rMat.color.setHex(0xb45309);
+            rMat.emissiveIntensity = 0.08;
+          } else if (vegStage === 'disturbed') {
+            vis.group.scale.set(1.03, 0.84, 1.03);
+            rMat.color.setHex(0x84cc16);
+            rMat.emissiveIntensity = 0.04;
+          } else if (vegStage === 'recovering') {
+            vis.group.scale.set(1.01, 0.92, 1.01);
+            rMat.color.setHex(0x4ade80);
+            rMat.emissiveIntensity = 0.02;
+          } else {
+            vis.group.scale.set(1, 1, 1);
+            rMat.color.setHex(0x22c55e);
+            rMat.emissiveIntensity = 0.02;
+          }
+        } else if (prop.materialState === 'fractured' || prop.opened) {
           vis.group.scale.set(1.08, 0.18, 1.08);
           rMat.color.setHex(0x64748b);
           rMat.emissiveIntensity = 0;

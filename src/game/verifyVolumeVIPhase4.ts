@@ -5,7 +5,9 @@ import {
   selectEnemyCoverPosition,
   type TacticalTargetInput,
 } from './TacticalEnvironment';
+import { solidWorldProps } from './PhysicsWorld';
 import { VoxelMaterialId } from './rendering/voxel/VoxelTypes';
+import type { WorldProp } from './types';
 
 /**
  * Automated Regression Suite — Project Volumetric Volume VI: Echoes
@@ -154,6 +156,76 @@ function assert(cond: boolean, label: string) {
   assert(
     c30 === c60 && c60 === c120 && c120 === cTurn,
     `12. Identical concealment outcome at 30/60/120 FPS & turn steps (${cTurn})`
+  );
+}
+
+// 13. Production solidWorldProps() movement obstruction & breach opening
+{
+  const mkProp = (id: number, matId: VoxelMaterialId, hp: number, opened: boolean): WorldProp => ({
+    id,
+    kind: 'resonanceTarget',
+    targetId: `p_${id}`,
+    materialId: matId,
+    x: 400 + id * 100,
+    y: 584,
+    z: -32,
+    hp,
+    maxHp: 4,
+    opened,
+    glowPhase: 0,
+    hitFlash: 0,
+  });
+  const intact = solidWorldProps([
+    mkProp(1, VoxelMaterialId.Stone, 4, false),
+    mkProp(2, VoxelMaterialId.Timber, 2, false),
+    mkProp(3, VoxelMaterialId.Vegetation, 2, false),
+  ]);
+  const breached = solidWorldProps([
+    mkProp(1, VoxelMaterialId.Stone, 0, true),
+    mkProp(2, VoxelMaterialId.Timber, 0, true),
+    mkProp(3, VoxelMaterialId.Vegetation, 2, false),
+  ]);
+  assert(
+    intact.length === 2 && breached.length === 0,
+    `13. solidWorldProps blocks intact Stone/Timber (${intact.length}), never blocks Vegetation, and opens breaches (${breached.length})`
+  );
+}
+
+// 14. Vegetation concealment scales enemy detection range cleanly
+{
+  const detectRange = (concealment: number) => Math.round(720 * (1 - concealment * 0.58));
+  const healthy = evaluateCover({
+    targetId: 'veg_d', materialId: VoxelMaterialId.Vegetation, x: 100, y: 0, z: 0, structuralDamage: 0, vegetationStage: 'healthy',
+  }).concealmentStrength;
+  const desiccated = evaluateCover({
+    targetId: 'veg_d', materialId: VoxelMaterialId.Vegetation, x: 100, y: 0, z: 0, structuralDamage: 0, vegetationStage: 'desiccated',
+  }).concealmentStrength;
+  const recovering = evaluateCover({
+    targetId: 'veg_d', materialId: VoxelMaterialId.Vegetation, x: 100, y: 0, z: 0, structuralDamage: 0, vegetationStage: 'recovering',
+  }).concealmentStrength;
+  assert(
+    detectRange(healthy) < detectRange(recovering) && detectRange(recovering) < detectRange(desiccated),
+    `14. Detection range scales with vegetation stage: healthy=${detectRange(healthy)} < recovering=${detectRange(recovering)} < desiccated=${detectRange(desiccated)}`
+  );
+}
+
+// 15. Projectile interception respects intact vs destroyed cover and never blocks on vegetation
+{
+  const targets: TacticalTargetInput[] = [
+    { targetId: 't_cov', materialId: VoxelMaterialId.Timber, x: 200, y: 0, z: -32, structuralDamage: 0.25 },
+    { targetId: 'v_cov', materialId: VoxelMaterialId.Vegetation, x: 300, y: 0, z: -32, structuralDamage: 0, vegetationStage: 'healthy' },
+  ];
+  const hitTimber = evaluateLineOfSight({ x: 120, z: -32 }, { x: 260, z: -32 }, targets, 36);
+  const throughVeg = evaluateLineOfSight({ x: 250, z: -32 }, { x: 360, z: -32 }, targets, 36);
+  targets[0].structuralDamage = 1.0;
+  const throughBreach = evaluateLineOfSight({ x: 120, z: -32 }, { x: 260, z: -32 }, targets, 36);
+  assert(
+    !hitTimber.clear &&
+      hitTimber.blockedByTargetId === 't_cov' &&
+      throughVeg.clear &&
+      throughVeg.concealedByTargetId === 'v_cov' &&
+      throughBreach.clear,
+    '15. Projectiles intercept intact Timber, pass through healthy Vegetation (concealed), and pass through destroyed breach'
   );
 }
 
