@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { HeroId, EnemyKind } from '../types';
 
 /**
@@ -52,6 +53,14 @@ export const FOUNDRY_ENEMY_SPECS: readonly FoundryActorSpec[] = [
   { id: 'cutthroat_vey', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'mossbound-tollhouse', url: '/assets/foundry/creatures/cutthroat_vey.glb', note: 'Boss: Cutthroat Vey (Mossbound Tollhouse)' },
   { id: 'mire_hound_garm', role: 'enemy', enemyKind: 'bossHound', stageId: 'sunken-granary', url: '/assets/foundry/creatures/mire_hound_garm.glb', note: 'Boss: Mire-Hound Garm (Sunken Granary)' },
   { id: 'sergeant_harsk', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'ironback-watchtower', url: '/assets/foundry/creatures/sergeant_harsk.glb', note: 'Boss: Sergeant Harsk (Ironback Watchtower)' },
+  // Rim IV-C (stage-specific bosses)
+  { id: 'envoy_captain_dorel', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'vaelor-highlands', url: '/assets/foundry/creatures/envoy_captain_dorel.glb', note: 'Boss: Envoy-Captain Dorel (Vaelor Highlands)' },
+  { id: 'fen_reaver_skald', role: 'enemy', enemyKind: 'bossWarden', stageId: 'salt-causeway', url: '/assets/foundry/creatures/fen_reaver_skald.glb', note: 'Boss: Fen-Reaver Skald (Salt Causeway)' },
+  { id: 'foundry_colossus_orin', role: 'enemy', enemyKind: 'bossBrute', stageId: 'scar-outer-rim', url: '/assets/foundry/creatures/foundry_colossus_orin.glb', note: 'Boss: Foundry-Colossus Orin (Scar Outer Rim)' },
+  // Wardens IV-C (stage-specific bosses)
+  { id: 'abbey_warden_vael', role: 'enemy', enemyKind: 'bossWarden', stageId: 'drowned-abbey', url: '/assets/foundry/creatures/abbey_warden_vael.glb', note: 'Boss: Abbey Warden Vael (Drowned Abbey)' },
+  { id: 'kiln_keeper_brakk', role: 'enemy', enemyKind: 'bossBrute', stageId: 'ashen-kiln', url: '/assets/foundry/creatures/kiln_keeper_brakk.glb', note: 'Boss: Kiln-Keeper Brakk (Ashen Kiln)' },
+  { id: 'auditor_inquisitor_mael', role: 'enemy', enemyKind: 'bossInquisitor', stageId: 'oakhaven-cellars', url: '/assets/foundry/creatures/auditor_inquisitor_mael.glb', note: 'Boss: Auditor-Inquisitor Mael (Oakhaven Cellars)' },
 ];
 
 export function resolveHeroFoundrySpec(heroId: HeroId, armed = true): FoundryActorSpec | null {
@@ -78,8 +87,13 @@ export function resolveEnemyFoundrySpec(
   return preferLatest ? matches[matches.length - 1] : matches[0];
 }
 
+export interface LoadedFoundryActor {
+  root: THREE.Group;
+  animations: THREE.AnimationClip[];
+}
+
 export class FoundryActorLoader {
-  private readonly parsedCache = new Map<string, THREE.Group>();
+  private readonly parsedCache = new Map<string, LoadedFoundryActor>();
   private readonly gltfLoader = new GLTFLoader();
   private generation = 0;
 
@@ -87,9 +101,14 @@ export class FoundryActorLoader {
     return this.parsedCache.size;
   }
 
-  public async loadSpec(spec: FoundryActorSpec): Promise<THREE.Group | null> {
+  private instantiate(template: LoadedFoundryActor): LoadedFoundryActor {
+    const cloned = cloneSkinned(template.root) as THREE.Group;
+    return { root: cloned, animations: template.animations };
+  }
+
+  public async loadSpec(spec: FoundryActorSpec): Promise<LoadedFoundryActor | null> {
     const cached = this.parsedCache.get(spec.id);
-    if (cached) return cached.clone(true);
+    if (cached) return this.instantiate(cached);
 
     const gen = this.generation;
     try {
@@ -100,7 +119,7 @@ export class FoundryActorLoader {
       }
       const buf = await res.arrayBuffer();
       if (gen !== this.generation) return null;
-      const root = await new Promise<THREE.Group | null>((resolve) => {
+      const loaded = await new Promise<LoadedFoundryActor | null>((resolve) => {
         this.gltfLoader.parse(
           buf,
           '',
@@ -125,9 +144,11 @@ export class FoundryActorLoader {
               resolve(null);
               return;
             }
-            console.info(`[FoundryActor] loaded ${spec.id} (${meshes} meshes)`);
-            this.parsedCache.set(spec.id, g);
-            resolve(g);
+            const animations = gltf.animations ?? [];
+            console.info(`[FoundryActor] loaded ${spec.id} (${meshes} meshes, ${animations.length} clips)`);
+            const entry: LoadedFoundryActor = { root: g, animations };
+            this.parsedCache.set(spec.id, entry);
+            resolve(entry);
           },
           (err) => {
             console.warn(`[FoundryActor] parse failed for ${spec.id}:`, err);
@@ -135,7 +156,7 @@ export class FoundryActorLoader {
           }
         );
       });
-      return root ? root.clone(true) : null;
+      return loaded ? this.instantiate(loaded) : null;
     } catch (err) {
       console.warn(`[FoundryActor] fetch error for ${spec.id}:`, err);
       return null;
@@ -148,8 +169,8 @@ export class FoundryActorLoader {
     const disposedMat = new Set<THREE.Material>();
     const disposedTex = new Set<THREE.Texture>();
     const texSlots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const;
-    for (const root of this.parsedCache.values()) {
-      root.traverse((obj) => {
+    for (const cached of this.parsedCache.values()) {
+      cached.root.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           if (obj.geometry && !disposedGeo.has(obj.geometry)) {
             disposedGeo.add(obj.geometry);

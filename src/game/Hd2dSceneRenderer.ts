@@ -748,6 +748,9 @@ export class Hd2dSceneRenderer {
       foundryRig?: FoundryEnemy;
       foundryGlb?: THREE.Group;
       foundryGlbBaseY?: number;
+      foundryMixer?: THREE.AnimationMixer;
+      foundryActions?: Map<string, THREE.AnimationAction>;
+      foundryActiveClip?: string;
     }
   >();
   private npcMeshes = new Map<
@@ -5479,8 +5482,9 @@ export class Hd2dSceneRenderer {
             const capturedEntry = entry;
             const capturedId = e.id;
             const targetHeight = (e.isBoss ? 2.8 : 1.92) * (e.isElite ? 1.14 : 1.0);
-            void this.foundryActorLoader.loadSpec(actorSpec).then((glb) => {
-              if (!glb || this.enemyMeshes.get(capturedId) !== capturedEntry) return;
+            void this.foundryActorLoader.loadSpec(actorSpec).then((loaded) => {
+              if (!loaded || this.enemyMeshes.get(capturedId) !== capturedEntry) return;
+              const glb = loaded.root;
               const rawBox = new THREE.Box3().setFromObject(glb);
               const rawH = Math.max(0.25, rawBox.max.y - rawBox.min.y);
               const normScale = targetHeight / rawH;
@@ -5488,6 +5492,30 @@ export class Hd2dSceneRenderer {
               const scaledBox = new THREE.Box3().setFromObject(glb);
               capturedEntry.foundryGlbBaseY = -scaledBox.min.y;
               capturedEntry.foundryGlb = glb;
+              if (loaded.animations.length > 0) {
+                const mixer = new THREE.AnimationMixer(glb);
+                const actions = new Map<string, THREE.AnimationAction>();
+                for (const clip of loaded.animations) {
+                  const key = clip.name.toLowerCase();
+                  const action = mixer.clipAction(clip);
+                  if (key === 'hurt' || key === 'attack' || key === 'volley' || key === 'shockwave') {
+                    action.setLoop(THREE.LoopOnce, 1);
+                    action.clampWhenFinished = true;
+                  } else {
+                    action.setLoop(THREE.LoopRepeat, Infinity);
+                  }
+                  actions.set(key, action);
+                }
+                const idleAction = actions.get('idle') ?? actions.values().next().value;
+                if (idleAction) {
+                  idleAction.play();
+                  capturedEntry.foundryActiveClip = actions.has('idle')
+                    ? 'idle'
+                    : loaded.animations[0].name.toLowerCase();
+                }
+                capturedEntry.foundryMixer = mixer;
+                capturedEntry.foundryActions = actions;
+              }
               this.scene.add(glb);
             });
           }
@@ -5548,13 +5576,47 @@ export class Hd2dSceneRenderer {
         }
       } else if (entry.foundryGlb) {
         const moving = Math.hypot(e.vx || 0, e.vz || 0) > 12;
-        const bob = moving
-          ? Math.abs(Math.sin(e.animTime * 9.5)) * 0.08
-          : Math.sin(t * 2.4 + e.id) * 0.025;
-        const lean = e.state === 'windup' ? -0.14 : e.state === 'attack' ? 0.16 : 0;
-        entry.foundryGlb.visible = true;
-        entry.foundryGlb.position.set(ex3, ey3 + (entry.foundryGlbBaseY ?? 0) + bob, ez3);
-        entry.foundryGlb.rotation.set(0, eFrame.yaw + (e.facing >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5), lean);
+        if (entry.foundryMixer && entry.foundryActions && entry.foundryActions.size > 0) {
+          let desiredClip = 'idle';
+          if (e.hitFlash > 0 || e.state === 'hurt') {
+            desiredClip = entry.foundryActions.has('hurt') ? 'hurt' : 'idle';
+          } else if (e.state === 'windup') {
+            desiredClip = entry.foundryActions.has('windup') ? 'windup' : 'idle';
+          } else if (e.state === 'attack') {
+            if (e.isBoss && entry.foundryActions.has('shockwave') && e.attackPattern >= 2) {
+              desiredClip = 'shockwave';
+            } else if (e.isBoss && entry.foundryActions.has('volley') && (e.attackPattern === 1 || Math.abs(p.x - e.x) > 170)) {
+              desiredClip = 'volley';
+            } else {
+              desiredClip = entry.foundryActions.has('attack') ? 'attack' : 'idle';
+            }
+          } else if (moving && entry.foundryActions.has('walk')) {
+            desiredClip = 'walk';
+          }
+          if (desiredClip !== entry.foundryActiveClip) {
+            const prev = entry.foundryActiveClip
+              ? entry.foundryActions.get(entry.foundryActiveClip)
+              : undefined;
+            const next = entry.foundryActions.get(desiredClip);
+            if (next) {
+              prev?.fadeOut(0.12);
+              next.reset().fadeIn(0.12).play();
+              entry.foundryActiveClip = desiredClip;
+            }
+          }
+          entry.foundryMixer.update(rawDt);
+          entry.foundryGlb.visible = true;
+          entry.foundryGlb.position.set(ex3, ey3 + (entry.foundryGlbBaseY ?? 0), ez3);
+          entry.foundryGlb.rotation.set(0, eFrame.yaw + (e.facing >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5), 0);
+        } else {
+          const bob = moving
+            ? Math.abs(Math.sin(e.animTime * 9.5)) * 0.08
+            : Math.sin(t * 2.4 + e.id) * 0.025;
+          const lean = e.state === 'windup' ? -0.14 : e.state === 'attack' ? 0.16 : 0;
+          entry.foundryGlb.visible = true;
+          entry.foundryGlb.position.set(ex3, ey3 + (entry.foundryGlbBaseY ?? 0) + bob, ez3);
+          entry.foundryGlb.rotation.set(0, eFrame.yaw + (e.facing >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5), lean);
+        }
       }
 
       // Volume IV-B (P0): Resolve enemy ground/platform elevation identically to player grounding!
@@ -5591,6 +5653,10 @@ export class Hd2dSceneRenderer {
     for (const [id, entry] of this.enemyMeshes.entries()) {
       if (!activeEnemyIds.has(id)) {
         entry.foundryRig?.dispose();
+        if (entry.foundryMixer) {
+          entry.foundryMixer.stopAllAction();
+          if (entry.foundryGlb) entry.foundryMixer.uncacheRoot(entry.foundryGlb);
+        }
         if (entry.foundryGlb) this.scene.remove(entry.foundryGlb);
         this.scene.remove(entry.mesh, entry.shadow, entry.ring);
         entry.mat.dispose();
@@ -7130,6 +7196,12 @@ export class Hd2dSceneRenderer {
       this.activeLandmarkGroup = null;
     }
     this.foundryLandmarkLoader.dispose();
+    for (const entry of this.enemyMeshes.values()) {
+      if (entry.foundryMixer) {
+        entry.foundryMixer.stopAllAction();
+        if (entry.foundryGlb) entry.foundryMixer.uncacheRoot(entry.foundryGlb);
+      }
+    }
     this.foundryActorLoader.dispose();
     this.foundry?.dispose();
     foundryAssetRegistry.disposeUnused();

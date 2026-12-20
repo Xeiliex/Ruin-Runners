@@ -10,8 +10,8 @@ import {
 
 /**
  * Automated Verification Suite — Project Foundry Hero, Creature & Boss GLBs.
- * Validates all 8 hero GLBs (armed/unarmed) + 13 creature GLBs + 3 boss GLBs (24 registered total)
- * as real glTF v2 binaries with non-empty meshes & materials.
+ * Validates all 8 hero GLBs (armed/unarmed) + 13 creature GLBs + 9 boss GLBs (30 registered total)
+ * as real glTF v2 binaries with non-empty meshes, materials, and embedded animation clips.
  * Run with: npx tsx src/game/verifyFoundryActors.ts
  */
 
@@ -36,6 +36,7 @@ function inspectGlb(buf: Buffer) {
   return JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8').replace(/\0+$/, '')) as {
     meshes?: unknown[];
     materials?: unknown[];
+    animations?: { name?: string }[];
   };
 }
 
@@ -87,13 +88,36 @@ assert(
   resolveEnemyFoundrySpec('bossBrigand', true, 'mossbound-tollhouse')?.id === 'cutthroat_vey' &&
     resolveEnemyFoundrySpec('bossBrigand', true, 'ironback-watchtower')?.id === 'sergeant_harsk' &&
     resolveEnemyFoundrySpec('bossHound', true, 'sunken-granary')?.id === 'mire_hound_garm' &&
+    resolveEnemyFoundrySpec('bossBrigand', true, 'vaelor-highlands')?.id === 'envoy_captain_dorel' &&
+    resolveEnemyFoundrySpec('bossWarden', true, 'salt-causeway')?.id === 'fen_reaver_skald' &&
+    resolveEnemyFoundrySpec('bossBrute', true, 'scar-outer-rim')?.id === 'foundry_colossus_orin' &&
+    resolveEnemyFoundrySpec('bossWarden', true, 'drowned-abbey')?.id === 'abbey_warden_vael' &&
+    resolveEnemyFoundrySpec('bossBrute', true, 'ashen-kiln')?.id === 'kiln_keeper_brakk' &&
+    resolveEnemyFoundrySpec('bossInquisitor', true, 'oakhaven-cellars')?.id === 'auditor_inquisitor_mael' &&
     resolveEnemyFoundrySpec('bossBrigand', true, 'unknown-stage') === null,
-  '4. Stage-specific bosses (Cutthroat Vey, Sergeant Harsk, Mire-Hound Garm) resolve cleanly'
+  '4. All 9/9 stage-specific bosses resolve cleanly'
+);
+
+let animatedCount = 0;
+let maelHasShockwave = false;
+for (const spec of FOUNDRY_ENEMY_SPECS) {
+  if (spec.id === 'scavenger_brigand') continue;
+  const fp = path.resolve(process.cwd(), 'public', spec.url.replace(/^\//, ''));
+  const gltf = inspectGlb(fs.readFileSync(fp));
+  const clipNames = (gltf?.animations ?? []).map((a) => (a.name ?? '').toLowerCase());
+  if (clipNames.includes('idle') && clipNames.includes('attack')) animatedCount++;
+  if (spec.id === 'auditor_inquisitor_mael' && clipNames.includes('shockwave')) {
+    maelHasShockwave = true;
+  }
+}
+assert(
+  animatedCount === FOUNDRY_ENEMY_SPECS.length - 1 && maelHasShockwave,
+  `5. All ${animatedCount}/${FOUNDRY_ENEMY_SPECS.length - 1} rigged creature & boss GLBs embed Idle/Attack clips (+ Shockwave on Mael)`
 );
 
 const loader = new FoundryActorLoader();
-assert(loader.getCacheSize() === 0, '5. FoundryActorLoader starts empty (lazy load)');
+assert(loader.getCacheSize() === 0, '6. FoundryActorLoader starts empty (lazy load)');
 loader.dispose();
-assert(loader.getCacheSize() === 0, '6. dispose() clears cache cleanly');
+assert(loader.getCacheSize() === 0, '7. dispose() clears cache cleanly');
 
 console.log(`\nALL ${passed} FOUNDRY ACTOR CHECKS PASSED!`);
