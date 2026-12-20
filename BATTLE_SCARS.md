@@ -10,4 +10,6 @@ Authoritative modules:
 - **No permanent glowing effects:** `resonanceSeam` renders as a subtle matte desaturated seam, never leaving expired magical glows active.
 - **Bounded sparse storage:** Scars overwrite in place on the entity record (zero unbounded array growth on repeated hits).
 - **Encounter-scoped reagents:** Experimental alchemy reagents stay encounter-scoped (`alchemyEconomy.claimedPickupIds`), while structural damage and secret discoveries persist durably.
+- **Foundry Damage Variant Registry ([DamageArtwork.ts](file:///Users/wintercoker/Desktop/Ruin-Runners-main/src/game/rendering/DamageArtwork.ts)):** Registers all **7 planned Foundry asset families / 20 variants** with deterministic `selectDamageVariantId()` and graceful procedural fallback (`SharedDamageArtworkPool`).
+- **Localized Fracture & Settled Debris:** Anchors crack/splinter/fissure seams directly at quantized `(localImpactX, localImpactY, localImpactDir)` and places bounded deterministic debris (`1–6` fragments by severity, jagged broken support post on destroyed timber), rebuilt strictly when a prop's damage signature changes and cleanly disposed on `renderer.dispose()`.
 - **Real save-slot identity:** Uses `slot_${getActiveSlot()}` instead of a fixed placeholder.

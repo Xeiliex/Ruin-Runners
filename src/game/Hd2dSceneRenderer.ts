@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SharedDamageArtworkPool } from './rendering/DamageArtwork';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -779,6 +780,9 @@ export class Hd2dSceneRenderer {
   private aoeWallGeo: THREE.CylinderGeometry;
   private ultPillarGeo: THREE.CylinderGeometry;
   private ultSwordGeo: THREE.BoxGeometry;
+  private damageArtwork = new SharedDamageArtworkPool();
+  private damageSigByPropId = new Map<number, string>();
+  private damageGroupByPropId = new Map<number, THREE.Group>();
   private disposableGeos: THREE.BufferGeometry[] = [];
   private disposableMats: THREE.Material[] = [];
 
@@ -5610,6 +5614,27 @@ export class Hd2dSceneRenderer {
         vis.glowMesh.position.y = 0.42 + Math.sin(t * 3.4 + prop.id) * 0.08;
       }
       if (prop.kind === 'resonanceTarget' && vis.glowMesh instanceof THREE.Mesh) {
+        const sev = prop.damageSeverity ?? (prop.materialState === 'fractured' || prop.opened ? 'destroyed' : 'intact');
+        const sig = `${sev}:${prop.localImpactX ?? 0}:${prop.localImpactY ?? 0}:${prop.localImpactDir ?? 1}:${prop.resonanceSeam ? 1 : 0}`;
+        if (this.damageSigByPropId.get(prop.id) !== sig) {
+          this.damageSigByPropId.set(prop.id, sig);
+          let dg = this.damageGroupByPropId.get(prop.id);
+          if (!dg) {
+            dg = new THREE.Group();
+            dg.name = `DamageArt_${prop.targetId ?? prop.id}`;
+            this.damageGroupByPropId.set(prop.id, dg);
+            vis.group.add(dg);
+          }
+          this.damageArtwork.populate(dg, {
+            materialId: prop.materialId ?? 4,
+            severity: sev,
+            seed: prop.scarSeed ?? prop.id,
+            localImpactX: prop.localImpactX,
+            localImpactY: prop.localImpactY,
+            localImpactDir: prop.localImpactDir,
+            resonanceSeam: prop.resonanceSeam,
+          });
+        }
         const rMat = vis.glowMesh.material as THREE.MeshStandardMaterial;
         const isTimber = prop.materialId === 4;
         const isStone = prop.materialId === 1;
@@ -6943,6 +6968,9 @@ export class Hd2dSceneRenderer {
     this.voxelDestruction = null;
     this.alinaVoxelRig?.dispose();
     this.alinaVoxelRig = null;
+    this.damageArtwork.dispose();
+    this.damageSigByPropId.clear();
+    this.damageGroupByPropId.clear();
     this.foundry?.dispose();
     foundryAssetRegistry.disposeUnused();
     this.alinaHybridRig?.dispose();

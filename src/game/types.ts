@@ -707,6 +707,9 @@ export interface WorldProp {
   damageSeverity?: 'intact' | 'minor' | 'moderate' | 'severe' | 'destroyed';
   scarSeed?: number;
   resonanceSeam?: boolean;
+  localImpactX?: number;
+  localImpactY?: number;
+  localImpactDir?: -1 | 1;
   /** Volume V Phase III-B: reagent pickup identifier & kind. */
   pickupId?: string;
   reagentId?: 'heartwood_resin' | 'cinder_ash' | 'copper_filings';

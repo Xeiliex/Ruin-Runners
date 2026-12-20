@@ -4353,6 +4353,9 @@ export class GameEngine {
           p.damageSeverity = rec.severity ?? computeDamageSeverity(rec.structuralDamage ?? 0);
           p.scarSeed = rec.variationSeed ?? deriveScarSeed(rec.targetId);
           p.resonanceSeam = Boolean(rec.resonanceSeam);
+          p.localImpactX = rec.localImpactX;
+          p.localImpactY = rec.localImpactY;
+          p.localImpactDir = rec.localImpactDir;
           const rt = this.resonanceSim.getTarget(rec.targetId);
           if (rt) {
             this.resonanceSim.registerTarget({
@@ -4728,9 +4731,14 @@ export class GameEngine {
             const severity = isDestroyed ? 'destroyed' : computeDamageSeverity(fracDmg);
             const scarSeed = prop.scarSeed ?? deriveScarSeed(prop.targetId);
             const hasSeam = Boolean(prop.resonanceSeam || updated.state === 'brittle');
+            const impactX = quantizeLocalCoord((hitX - prop.x) / 60);
+            const impactY = quantizeLocalCoord((prop.y - hitY) / 90);
             prop.damageSeverity = severity;
             prop.scarSeed = scarSeed;
             prop.resonanceSeam = hasSeam;
+            prop.localImpactX = impactX;
+            prop.localImpactY = impactY;
+            prop.localImpactDir = p.facing;
             this.persistentWorld.recordChange({
               worldId: 'aressia',
               stageId: this.stage.id,
@@ -4751,8 +4759,8 @@ export class GameEngine {
                   : 'timber_crack',
               variationSeed: scarSeed,
               resonanceSeam: hasSeam,
-              localImpactX: quantizeLocalCoord((hitX - prop.x) / 60),
-              localImpactY: quantizeLocalCoord((prop.y - hitY) / 90),
+              localImpactX: impactX,
+              localImpactY: impactY,
               localImpactDir: p.facing,
               collisionBlocked: !isDestroyed,
               rewardClaimed: isDestroyed,

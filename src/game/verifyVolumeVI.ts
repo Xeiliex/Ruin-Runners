@@ -1,4 +1,8 @@
 import {
+  FOUNDRY_DAMAGE_VARIANTS,
+  selectDamageVariantId,
+} from './rendering/DamageArtwork';
+import {
   computeDamageSeverity,
   deriveScarSeed,
   makePersistentKey,
@@ -610,6 +614,22 @@ for (const count of [0, 10, 100, 1000]) {
       rec?.localImpactX === 0.3 &&
       rec?.localImpactDir === 1,
     '26. Quantized local impact coords clamp, sanitize NaN, and persist cleanly'
+  );
+}
+
+// 27. Phase II-B Completion: Foundry damage variant registry (7 families / 20 variants) & deterministic lookup
+{
+  const families = new Set(FOUNDRY_DAMAGE_VARIANTS.map((v) => v.assetFamily));
+  const vTimber = selectDamageVariantId(4, 'moderate', 42);
+  const vStone = selectDamageVariantId(1, 'severe', 42);
+  const vIntact = selectDamageVariantId(4, 'intact', 42);
+  assert(
+    families.size === 7 &&
+      FOUNDRY_DAMAGE_VARIANTS.length === 20 &&
+      vTimber === 'timber_barricade_dmg_moderate' &&
+      vStone === 'waystone_masonry_dmg_severe' &&
+      vIntact === null,
+    '27. Foundry damage registry exposes 7 families / 20 variants with deterministic fallback selection'
   );
 }
 
