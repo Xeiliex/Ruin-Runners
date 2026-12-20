@@ -5989,25 +5989,60 @@ export class GameEngine {
       } else if (prop.kind === 'resonanceTarget' && prop.targetId) {
         const report = this.resonanceSim.inspectTarget(prop.targetId, this.envState);
         if (report) {
-          const stateBadge = `[${report.eligibility.toUpperCase()} · ${report.state.toUpperCase()}]`;
-          const envBadge = `M:${report.envConditions.moisture.toFixed(1)} D:${report.envConditions.structuralDamage.toFixed(1)}`;
+          const stateLabel =
+            report.state === 'intact'
+              ? 'Intact'
+              : report.state === 'brittle'
+                ? 'Embrittled'
+                : report.state === 'conducting'
+                  ? 'Conducting'
+                  : report.state === 'amplifying'
+                    ? 'Amplifying'
+                    : report.state === 'desiccated'
+                      ? 'Dried'
+                      : report.state === 'charged'
+                        ? 'Charged'
+                        : 'Destroyed';
+          const processName =
+            report.process === 'embrittle'
+              ? 'Embrittlement'
+              : report.process === 'fracture'
+                ? 'Fracture'
+                : report.process === 'conduct'
+                  ? 'Conduction'
+                  : report.process === 'amplify'
+                    ? 'Amplification'
+                    : report.process === 'desiccate'
+                      ? 'Desiccation'
+                      : report.process === 'store'
+                        ? 'Storage'
+                        : 'None';
+          const stored = this.resonanceSim.getTarget(prop.targetId)?.storedCharges ?? 0;
+          const dampNote =
+            report.materialName === 'Timber' && report.envConditions.moisture >= 0.6
+              ? ' · Damp'
+              : '';
           const actionHint =
             report.state === 'fractured'
-              ? 'Fractured'
+              ? 'Cleared'
               : report.state === 'brittle'
-                ? 'Attack to Shatter!'
+                ? 'Strike to break'
                 : report.state === 'conducting'
-                  ? 'Conducting Active'
+                  ? 'Pulse active'
                   : report.state === 'amplifying'
-                    ? 'Amplifying (1.25×)'
+                    ? 'Next echo amplified'
                     : report.state === 'desiccated'
-                      ? 'Desiccated (1.5× Dmg)'
+                      ? 'Vulnerable to strikes'
                       : report.state === 'charged'
-                        ? `[F / A] ${(this.resonanceSim.getTarget(prop.targetId)?.storedCharges ?? 0) >= 2 ? 'Discharge Crystal' : 'Store 1 Charge'}`
+                        ? stored >= 2 || this.resonanceSim.getBorrowedResonance() === 0
+                          ? `[F / A] Reclaim ${stored} Resonance`
+                          : `[F / A] Store Resonance (${stored}/2)`
                         : report.eligibility === 'eligible'
-                          ? `[F / A] ${report.process} (Cost: ${report.resourceCost} · Have: ${this.resonanceSim.getBorrowedResonance()})`
-                          : `[F / A] Inspect (0 Cost)`;
-          this.interactPrompt = `${report.label} ${stateBadge} [${report.materialName} · HP:${report.hp}/${report.maxHp} · ${envBadge}] — ${report.expectedOutcome} · ${actionHint}`;
+                          ? `[F / A] ${processName} (${report.resourceCost} Resonance)`
+                          : report.eligibility === 'resistant'
+                            ? 'Resists Resonance — damage first'
+                            : 'Unaffected by Resonance';
+          this.interactPrompt = `${report.label} · ${report.materialName}${dampNote} · ${stateLabel} — ${actionHint}`;
         }
       } else if (prop.kind === 'secretDoor') {
         this.interactPrompt = getSecretDoorPrompt(prop, this.keysHeld);
