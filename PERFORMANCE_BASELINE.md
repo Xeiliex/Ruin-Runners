@@ -137,3 +137,19 @@ A reusable **In-Game Benchmark Recorder** (`src/game/rendering/BenchmarkRecorder
 - **Draw calls (avg / max):** `943 / 1,228` → **`890 / 1,160`**
 - **Textures (start → end):** `72 → 68` (-4, zero leak)
 - **Unavailable metric:** `heapStartMb` / `heapEndMb` remain `null` (Firefox does not expose `performance.memory`).
+
+## 9. Volume VI Phase III-B Max-Size Capture (Build `541414e` — Firefox 161, Metal)
+- **Exported:** `2026-12-20T01:17:57.079Z`
+- **Duration / Cap:** **`442.8 s` (7 min 23 s) / `36,000` samples** — hit `BenchmarkRecorder`'s built-in 36,000-sample cap (note: at 120 Hz, 10 minutes requires `~72,000` samples).
+- **Browser / Backend:** Firefox `161.0` (`macOS`, `12` cores), `ANGLE (Apple, ANGLE Metal Renderer: Apple M1), or similar`, `1381×624`, `DPR 2`, `volumetricEnabled: true`, `alinaMode: "foundry"`.
+- **Initial Load Time:** **`543 ms`**
+- **Chamber Transitions (4×):** **`431, 431, 266, 281 ms`** (mean `352.3 ms`, max `431 ms`)
+
+| Scenario | Duration | Samples | Avg FPS | Median FPS | 1% Low FPS | Median ms | P95 / P99 ms | Max ms | Draw Calls (Avg/Max) | Triangles (Avg/Max) | Geo Start→End | Tex Start→End |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Max-size session (labeled `Outdoor idle`) | `442.8s` | 36,000 | **119.8** | 125 | **80.0** | **8.0** | **9 / 10** | **63** | **919 / 1,151** | **271,737 / 354,723** | 377 → 478 | 74 → 60 |
+
+### Key Highlights
+- **Best frame pacing recorded to date:** **`119.8 avg FPS`**, **`80.0` 1% low**, **`9 ms` P95**, **`10 ms` P99**, **`63 ms` worst frame** across `36,000` samples.
+- **Textures dropped cleanly (`74 → 60`)**; geometries rose (`377 → 478`) across scene change / active damage state.
+- **Unavailable metric:** `heapStartMb` / `heapEndMb` remain `null` (Firefox does not expose `performance.memory`).
