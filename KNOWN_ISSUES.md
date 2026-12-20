@@ -5,7 +5,7 @@
 
 ## P1 — Material Verification Gaps / Follow-ups
 - **UI Overhaul Roadmap (Alchemy Drawer, Material Inspection & Controller HUD):** Replace the functional Phase III-B Alchemy popover and verbose text-heavy material prompts with a cohesive, diegetic Brasswright-styled UI (clear iconography, progressive disclosure, keyboard/controller navigation, and readable non-color-only state badges).
-- **Live Browser WebGL Telemetry & Visual Capture:** Phase II `164.1 s` Firefox 161.0 / Metal capture is complete (`119.0 avg FPS`, `P95 9 ms`, `P99 13 ms`, `792` avg draw calls, `249,882` avg tris, `0` GPU leaks). A matching 10-minute Phase III-B capture (plus JS heap via Chromium) remains to be logged.
+- **Live Browser WebGL Telemetry & Visual Capture:** Phase II (`164.1 s`, `119.0 avg FPS`, `P95 9 ms`, `P99 13 ms`) and Volume V Final / Volume VI Phase I (`163.7 s`, `119.3 avg FPS`, `1% low 59.6`, `P95 9 ms`, `P99 12 ms`, `61 ms` initial load) Firefox 161.0 / Metal captures are logged. JS heap delta (`performance.memory`) remains unavailable on Firefox (requires Chromium).
 - **Audio Transition Polish (Verify by Ear):** Verify mountain wind ambience volume balance against `playWaystoneBellStrike()` and chamber enter/exit transitions on speakers/headphones.
 
 ## P2 — Minor Polish & Housekeeping

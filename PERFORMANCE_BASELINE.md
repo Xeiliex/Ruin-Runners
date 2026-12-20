@@ -99,3 +99,22 @@ A reusable **In-Game Benchmark Recorder** (`src/game/rendering/BenchmarkRecorder
 ### Chamber Transition Profiling & Fix (`e09c866`)
 - **Before caching `detectSoftwareWebGL()`:** `[TransitionProfile] total=277.0ms dispose=3.0ms construct=274.0ms`
 - **After caching `detectSoftwareWebGL()`:** `[ConstructProfile] theme=granary webgl=1.0ms pmrem=35.0ms tex=1.0ms rigs=15.0ms total=62.0ms` (**4.4× faster** room construction; remaining top costs are `pmrem` `35 ms` and unused character rigs `15 ms`).
+
+## 7. Volume V Final / Volume VI Phase I Full-Scene Capture (Build `9dd6f00` — Firefox 161, Metal)
+- **Exported:** `2026-12-20T00:00:48.019Z`
+- **Browser / Backend:** Firefox `161.0` (`macOS`, `12` cores), `ANGLE (Apple, ANGLE Metal Renderer: Apple M1), or similar`, `1381×624`, `DPR 2`, `volumetricEnabled: true`, `alinaMode: "foundry"`.
+- **Initial Load Time:** **`61 ms`** (**3.6× faster** than `221 ms` baseline)
+- **Chamber Transitions (6×):** **`425, 279, 274, 72, 396, 271 ms`** (mean `286.2 ms`, max `425 ms`)
+
+| Scenario | Duration | Samples | Avg FPS | Median FPS | 1% Low FPS | Median ms | P95 / P99 ms | Max ms | Draw Calls (Avg/Max) | Triangles (Avg/Max) | Geo Start→End | Tex Start→End |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended gameplay | `163.7s` | 19,076 | **119.3** | 125 | **59.6** | **8.0** | **9 / 12** | 248 | **943 / 1,228** | **279,307 / 374,957** | 184 → 357 | 58 → 67 |
+
+### Delta vs. Phase II Baseline (`e2228ce`)
+- **Initial load:** `221 ms` → **`61 ms`** (**-72%**)
+- **Avg FPS:** `119.0` → **`119.3`**
+- **1% Low FPS:** `55.1` → **`59.6`** (**+4.5 FPS**)
+- **P99 frame time:** `13 ms` → **`12 ms`** (**-1 ms**)
+- **Draw calls (avg / max):** `792 / 999` → `943 / 1,228` (all 6 material props + reagent pickups live in Tollhouse)
+- **Geometries / Textures note:** Recording started in a lighter scene (`184` geo / `58` tex) and ended in full outdoor Mossbound Tollhouse (`357` geo / `67` tex); matching chamber-return counts confirm normal scene-dependent footprint rather than monotonic leak.
+- **Unavailable metric:** `heapStartMb` / `heapEndMb` remain `null` (Firefox does not expose `performance.memory`).
