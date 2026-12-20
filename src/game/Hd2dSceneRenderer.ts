@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { SharedDamageArtworkPool } from './rendering/DamageArtwork';
+import {
+  FoundryDamageLoader,
+  resolveDebrisVariant,
+  resolveStructuralVariant,
+} from './rendering/FoundryDamageLoader';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -781,6 +786,12 @@ export class Hd2dSceneRenderer {
   private ultPillarGeo: THREE.CylinderGeometry;
   private ultSwordGeo: THREE.BoxGeometry;
   private damageArtwork = new SharedDamageArtworkPool();
+  private foundryDamageLoader = new FoundryDamageLoader();
+  private useAuthoredDamage = true;
+  public setUseAuthoredDamage(enabled: boolean) {
+    this.useAuthoredDamage = enabled;
+    this.damageSigByPropId.clear();
+  }
   private damageSigByPropId = new Map<number, string>();
   private damageGroupByPropId = new Map<number, THREE.Group>();
   private disposableGeos: THREE.BufferGeometry[] = [];
@@ -5645,6 +5656,33 @@ export class Hd2dSceneRenderer {
             debrisIntensity: prop.debrisIntensity,
             residueIntensity: prop.residueIntensity,
           });
+          // Progressively swap in approved authored Foundry GLB (with zero overlap & stale-sig guard!)
+          if (
+            this.useAuthoredDamage &&
+            sev !== 'intact' &&
+            (prop.materialId === 1 || prop.materialId === 4)
+          ) {
+            const matId = prop.materialId as 1 | 4;
+            const structSpec = resolveStructuralVariant(matId, sev);
+            const debrisSpec =
+              sev === 'destroyed' && (prop.debrisIntensity ?? 1) > 0.02
+                ? resolveDebrisVariant(matId, prop.scarSeed ?? prop.id)
+                : null;
+            const capturedSig = sig;
+            const capturedPropId = prop.id;
+            const targetGroup = dg;
+            if (structSpec) {
+              void Promise.all([
+                this.foundryDamageLoader.loadParsedVariant(structSpec),
+                debrisSpec ? this.foundryDamageLoader.loadParsedVariant(debrisSpec) : Promise.resolve(null),
+              ]).then(([structMesh, debrisMesh]) => {
+                if (!structMesh || this.damageSigByPropId.get(capturedPropId) !== capturedSig) return;
+                targetGroup.clear();
+                targetGroup.add(structMesh);
+                if (debrisMesh) targetGroup.add(debrisMesh);
+              });
+            }
+          }
         } else {
           const dg = this.damageGroupByPropId.get(prop.id);
           if (dg) {
@@ -7009,6 +7047,7 @@ export class Hd2dSceneRenderer {
     this.damageArtwork.dispose();
     this.damageSigByPropId.clear();
     this.damageGroupByPropId.clear();
+    this.foundryDamageLoader.dispose();
     this.foundry?.dispose();
     foundryAssetRegistry.disposeUnused();
     this.alinaHybridRig?.dispose();

@@ -1,3 +1,5 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { DamageSeverity } from '../PersistentWorldState';
 import { FOUNDRY_DAMAGE_VARIANTS, type FoundryDamageVariantSpec } from './DamageArtwork';
 
@@ -67,8 +69,12 @@ export function resolveDebrisVariant(
 
 export class FoundryDamageLoader {
   private readonly cache = new Map<string, LoadedDamageAssetResult>();
+  private readonly parsedCache = new Map<string, THREE.Group>();
   private readonly inFlight = new Map<string, Promise<LoadedDamageAssetResult>>();
+  private readonly parsedInFlight = new Map<string, Promise<THREE.Group | null>>();
+  private readonly gltfLoader = new GLTFLoader();
   private readonly fetchFn: DamageFetchFn;
+  private generation = 0;
 
   constructor(fetchFn?: DamageFetchFn) {
     this.fetchFn = fetchFn ?? ((url: string) => fetch(url));
@@ -136,7 +142,90 @@ export class FoundryDamageLoader {
     return task;
   }
 
+  /**
+   * Parses a fetched GLB into a validated, reusable Three.js Group template.
+   * Rejects empty scenes, missing meshes, or invalid bounds so corrupt assets safely fall back.
+   */
+  public async loadParsedVariant(spec: FoundryDamageVariantSpec): Promise<THREE.Group | null> {
+    const cached = this.parsedCache.get(spec.variantId);
+    if (cached) return cached.clone(true);
+
+    const inflight = this.parsedInFlight.get(spec.variantId);
+    if (inflight) {
+      const tpl = await inflight;
+      return tpl ? tpl.clone(true) : null;
+    }
+
+    const gen = this.generation;
+    const task = (async (): Promise<THREE.Group | null> => {
+      const res = await this.loadVariant(spec);
+      if (gen !== this.generation || res.source !== 'foundry_glb' || !res.payload) return null;
+      return await new Promise<THREE.Group | null>((resolve) => {
+        this.gltfLoader.parse(
+          res.payload!.slice(0),
+          '',
+          (gltf) => {
+            if (gen !== this.generation) {
+              resolve(null);
+              return;
+            }
+            const root = gltf.scene;
+            let meshCount = 0;
+            root.traverse((obj) => {
+              if (obj instanceof THREE.Mesh && obj.geometry && obj.material) {
+                meshCount++;
+                obj.castShadow = true;
+                obj.receiveShadow = true;
+              }
+            });
+            const box = new THREE.Box3().setFromObject(root);
+            const validBounds =
+              meshCount > 0 &&
+              !box.isEmpty() &&
+              Number.isFinite(box.min.y) &&
+              Number.isFinite(box.max.y);
+            if (!validBounds) {
+              resolve(null);
+              return;
+            }
+            this.parsedCache.set(spec.variantId, root);
+            resolve(root);
+          },
+          () => resolve(null)
+        );
+      });
+    })().finally(() => {
+      this.parsedInFlight.delete(spec.variantId);
+    });
+
+    this.parsedInFlight.set(spec.variantId, task);
+    const tpl = await task;
+    return tpl ? tpl.clone(true) : null;
+  }
+
   public dispose() {
+    this.generation += 1;
+    const disposedGeo = new Set<THREE.BufferGeometry>();
+    const disposedMat = new Set<THREE.Material>();
+    for (const root of this.parsedCache.values()) {
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          if (obj.geometry && !disposedGeo.has(obj.geometry)) {
+            disposedGeo.add(obj.geometry);
+            obj.geometry.dispose();
+          }
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m && !disposedMat.has(m)) {
+              disposedMat.add(m);
+              m.dispose();
+            }
+          }
+        }
+      });
+    }
+    this.parsedCache.clear();
+    this.parsedInFlight.clear();
     this.cache.clear();
     this.inFlight.clear();
   }
