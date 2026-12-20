@@ -114,6 +114,41 @@ export default function App() {
     setTacticalRev((n) => n + 1);
   }, [combatMode]);
 
+  const handleEndPlayerTurn = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const sim = engine.getCombatSimulation();
+    if (sim.getMode() !== 'turn_based') return;
+    // Temporarily allow stepping the shared simulation while keeping GameEngine's loop frozen.
+    const wasPaused = sim.isPaused();
+    sim.setPaused(false);
+    // Execute any pending player actions first, then advance readiness cleanly.
+    if (sim.getPendingCommandCount() > 0) {
+      sim.advanceDiscrete(0.9);
+      engine.flushCombatSimEvents();
+    }
+    sim.endTurn('alina', 0.55);
+    const enemyActions: string[] = [];
+    let guard = 0;
+    while (guard < 8) {
+      guard++;
+      const nextActorId = sim.advanceToNextDecision(4.0);
+      if (!nextActorId || nextActorId === 'alina') break;
+      const actor = sim.getActor(nextActorId);
+      if (!actor || actor.defeated || actor.team === 'player') break;
+      const res = sim.executeEnemyTurn(nextActorId);
+      engine.flushCombatSimEvents();
+      enemyActions.push(`${actor.label}: ${res.action.replace('_', ' ')}`);
+    }
+    sim.setPaused(wasPaused);
+    setTacticalFeedback(
+      enemyActions.length > 0
+        ? `Enemy turns: ${enemyActions.join(' · ')} — Your turn`
+        : 'Your turn'
+    );
+    setTacticalRev((n) => n + 1);
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -123,7 +158,18 @@ export default function App() {
         handleToggleCombatMode();
         return;
       }
+      if (e.code === 'KeyE' && combatMode === 'turn_based') {
+        e.preventDefault();
+        handleEndPlayerTurn();
+        return;
+      }
       if (e.code !== 'KeyT') return;
+      if (combatMode === 'turn_based') {
+        // Prevent Tactical Pause toggle from unintentionally dropping turn-based mode into real-time!
+        e.preventDefault();
+        setTacticalFeedback('Use End Turn (E) or switch to Real-Time (G)');
+        return;
+      }
       const engine = engineRef.current;
       if (!engine) return;
       e.preventDefault();
@@ -141,7 +187,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, gearDrawerOpen, controlsOpen, activeLoreTablet, handleToggleCombatMode]);
+  }, [screen, gearDrawerOpen, controlsOpen, activeLoreTablet, combatMode, handleToggleCombatMode, handleEndPlayerTurn]);
 
   useEffect(() => {
     if (screen !== 'PLAYING' && tacticalPauseOpen) {
@@ -706,6 +752,8 @@ export default function App() {
           const queue = sim.getPendingCommands('alina');
           return (
             <BrasswrightTacticalPause
+              mode={combatMode}
+              activeActorId={sim.getActiveDecisionActorId()}
               alina={alina}
               reservedMp={sim.getReservedMpForActor('alina')}
               targets={allTargets}
@@ -743,10 +791,15 @@ export default function App() {
                 setTacticalRev((n) => n + 1);
               }}
               onResume={() => {
+                if (combatMode === 'turn_based') {
+                  handleEndPlayerTurn();
+                  return;
+                }
                 engineRef.current?.setTacticalPaused(false);
                 setTacticalPauseOpen(false);
                 setTacticalFeedback(null);
               }}
+              onEndTurn={handleEndPlayerTurn}
             />
           );
         })()}

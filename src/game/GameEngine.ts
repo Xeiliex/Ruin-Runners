@@ -256,6 +256,11 @@ export class GameEngine {
   }
 
   /** Applies authoritative resolved CombatSimulation events directly to live GameEngine state once. */
+  public flushCombatSimEvents() {
+    this.applyCombatSimEvents();
+    this.syncResonanceProps();
+  }
+
   private applyCombatSimEvents() {
     const events = this.combatSim.consumeUnpresentedEvents();
     if (events.length === 0) return;

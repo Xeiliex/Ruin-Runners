@@ -257,4 +257,34 @@ function makeEncounter() {
   );
 }
 
+// 8. Complete production turn cycle: Player action -> endTurn -> advanceToNextDecision -> enemy turns -> back to Alina
+{
+  const sim = makeEncounter();
+  sim.setMode('turn_based');
+  sim.submitCommand({ commandId: 'cyc_1', kind: 'attack_structure', actorId: 'alina', targetId: 'timber_01', issuedAtSec: 0 });
+  sim.advanceDiscrete(0.9);
+  sim.endTurn('alina', 0.55);
+  const enemyLog: string[] = [];
+  let returnedToAlina = false;
+  for (let i = 0; i < 8; i++) {
+    const nextId = sim.advanceToNextDecision(4.0);
+    if (!nextId) break;
+    if (nextId === 'alina') {
+      returnedToAlina = true;
+      break;
+    }
+    const actor = sim.getActor(nextId);
+    if (!actor || actor.defeated || actor.team === 'player') break;
+    const res = sim.executeEnemyTurn(nextId);
+    enemyLog.push(`${nextId}:${res.action}`);
+  }
+  assert(
+    returnedToAlina &&
+      enemyLog.length >= 1 &&
+      sim.getStructure('timber_01')?.destroyed === true &&
+      sim.getActiveDecisionActorId() === 'alina',
+    `8. Full turn cycle completed (${enemyLog.join(', ')}) -> timber_01 destroyed -> returned to Alina`
+  );
+}
+
 console.log(`\nALL ${passed} VOLUME VII PHASE III MEASURED STEEL CHECKS PASSED!`);

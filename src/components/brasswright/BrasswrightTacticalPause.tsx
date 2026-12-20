@@ -1,9 +1,11 @@
 import React from 'react';
 import { Play, Shield, Trash2, X } from 'lucide-react';
-import type { CombatActor, CombatCommand, CombatCommandKind, CombatStructure } from '../../game/combat/CombatSimulation';
+import type { CombatActor, CombatCommand, CombatCommandKind, CombatMode, CombatStructure } from '../../game/combat/CombatSimulation';
 import { BrasswrightBadge, BrasswrightButton, BrasswrightPanel } from './BrasswrightPrimitives';
 
 export interface BrasswrightTacticalPauseProps {
+  mode?: CombatMode;
+  activeActorId?: string | null;
   alina: CombatActor | undefined;
   reservedMp: number;
   targets: Array<{ kind: 'actor'; actor: CombatActor } | { kind: 'structure'; structure: CombatStructure }>;
@@ -16,9 +18,12 @@ export interface BrasswrightTacticalPauseProps {
   onRemoveCommand: (commandId: string) => void;
   onClearQueue: () => void;
   onResume: () => void;
+  onEndTurn?: () => void;
 }
 
 export const BrasswrightTacticalPause: React.FC<BrasswrightTacticalPauseProps> = ({
+  mode = 'realtime',
+  activeActorId = 'alina',
   alina,
   reservedMp,
   targets,
@@ -31,7 +36,10 @@ export const BrasswrightTacticalPause: React.FC<BrasswrightTacticalPauseProps> =
   onRemoveCommand,
   onClearQueue,
   onResume,
+  onEndTurn,
 }) => {
+  const isTurnBased = mode === 'turn_based';
+  const isAlinaTurn = !isTurnBased || activeActorId === 'alina';
   const selected = targets.find((t) =>
     t.kind === 'actor' ? t.actor.actorId === selectedTargetId : t.structure.targetId === selectedTargetId
   );
@@ -46,10 +54,10 @@ export const BrasswrightTacticalPause: React.FC<BrasswrightTacticalPauseProps> =
       <div className="fixed top-4 left-1/2 -translate-x-1/2 pointer-events-none flex items-center gap-2 px-3 py-1.5 rounded border border-[#b08d57]/70 bg-[#11161d]/85 shadow-lg">
         <Shield className="w-3.5 h-3.5 text-[#7aa2b8]" />
         <span className="text-[11px] font-semibold tracking-[0.2em] uppercase text-[#f0e6d2]">
-          Tactical Pause
+          {isTurnBased ? 'Turn-Based' : 'Tactical Pause'}
         </span>
         <span className="text-[10px] text-[#9eb4c2] font-mono">
-          Queue {queue.length}/{maxQueue}
+          {isTurnBased ? `Active: ${activeActorId ?? '—'}` : `Queue ${queue.length}/${maxQueue}`}
         </span>
       </div>
 
@@ -194,15 +202,27 @@ export const BrasswrightTacticalPause: React.FC<BrasswrightTacticalPauseProps> =
                 ))
               )}
             </div>
-            <BrasswrightButton
-              data-gamepad-primary="true"
-              data-gamepad-back="true"
-              onClick={onResume}
-              className="w-full justify-center gap-1.5 text-xs py-1.5"
-            >
-              <Play className="w-3.5 h-3.5" />
-              <span>Resume Combat (T)</span>
-            </BrasswrightButton>
+            {isTurnBased && onEndTurn ? (
+              <BrasswrightButton
+                data-gamepad-primary="true"
+                onClick={onEndTurn}
+                disabled={!isAlinaTurn}
+                className="w-full justify-center gap-1.5 text-xs py-1.5"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>End Turn (E)</span>
+              </BrasswrightButton>
+            ) : (
+              <BrasswrightButton
+                data-gamepad-primary="true"
+                data-gamepad-back="true"
+                onClick={onResume}
+                className="w-full justify-center gap-1.5 text-xs py-1.5"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Resume Combat (T)</span>
+              </BrasswrightButton>
+            )}
           </div>
         </div>
       </BrasswrightPanel>
