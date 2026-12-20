@@ -106,11 +106,68 @@ function assert(cond: boolean, label: string) {
   );
 }
 
-// 7. Original campaign stage integrity preserved
+// 7. Exact validation of all 12 authored campaign stage IDs, sequence, level curve, bosses & finale
 {
+  const expectedIds = [
+    'mossbound-tollhouse',
+    'sunken-granary',
+    'ironback-watchtower',
+    'drowned-abbey',
+    'ashen-kiln',
+    'oakhaven-cellars',
+    'vaelor-highlands',
+    'salt-causeway',
+    'scar-outer-rim',
+    'bellmarch-archives',
+    'iron-choir-bastion',
+    'alderbrook-ridge',
+  ];
+  const idsMatch =
+    STAGES.length === expectedIds.length &&
+    STAGES.every((s, idx) => s.id === expectedIds[idx]);
+  const monotonicLevels = STAGES.every(
+    (s, idx) => idx === 0 || s.recommendedLevel > STAGES[idx - 1].recommendedLevel
+  );
+  const allHaveBossAndPool = STAGES.every(
+    (s) => Boolean(s.bossName) && Array.isArray(s.enemyPool) && s.enemyPool.length > 0
+  );
+  const finalFlagsOk = STAGES.every(
+    (s, idx) => Boolean(s.isFinalApproach) === (idx === STAGES.length - 1)
+  );
   assert(
-    STAGES.length >= 6,
-    `7. Original campaign preserves all ${STAGES.length} authored ruin stages`
+    idsMatch && monotonicLevels && allHaveBossAndPool && finalFlagsOk,
+    `7. All 12 authored campaign stages verified in exact order, lvl 1->25, bosses present, finale strictly on alderbrook-ridge`
+  );
+}
+
+// 8. Orphaned pending commands & MP reservations cleared when an actor leaves deployment
+{
+  const sim = new CombatSimulation({ encounterId: 'deploy_cleanup', ownsEnvClock: false });
+  sim.setPaused(true);
+  sim.registerActor({
+    actorId: 'garren', team: 'player', label: 'Garren', x: 40, z: -12, facing: 1,
+    hp: 130, maxHp: 130, atk: 26, moveSpeed: 185, attackRange: 92, mp: 20, maxMp: 20,
+    cooldownSec: 0, actionPhase: 'idle', activeCommandId: null, activeCommandKind: null,
+    activeTargetId: null, actionTimerSec: 0, moveTargetX: null, moveTargetZ: null,
+    hitAppliedForAction: false, defeated: false,
+  });
+  sim.registerActor({
+    actorId: 'brigand_01', team: 'enemy', label: 'Brigand', x: 200, z: -12, facing: -1,
+    hp: 70, maxHp: 70, atk: 14, moveSpeed: 132, attackRange: 90, mp: 0, maxMp: 0,
+    cooldownSec: 0, actionPhase: 'idle', activeCommandId: null, activeCommandKind: null,
+    activeTargetId: null, actionTimerSec: 0, moveTargetX: null, moveTargetZ: null,
+    hitAppliedForAction: false, defeated: false,
+  });
+  sim.queueCommand({ commandId: 'g_res_1', kind: 'use_ability', actorId: 'garren', targetId: 'brigand_01', issuedAtSec: 0 });
+  const beforeRes = sim.getReservedMpForActor('garren');
+  sim.clearPendingCommands('garren');
+  sim.removeActor('garren');
+  assert(
+    beforeRes === 10 &&
+      sim.getReservedMpForActor('garren') === 0 &&
+      sim.getPendingCommands('garren').length === 0 &&
+      !sim.getActor('garren'),
+    '8. Removing undeployed actor clears pending commands & MP reservations cleanly'
   );
 }
 

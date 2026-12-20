@@ -166,21 +166,21 @@ export class GameEngine {
   }
 
   /**
-   * Mirrors ONLY eligible, save-approved deployed heroes (via `playableHeroes(this.save)`),
-   * active enemies, and resonance structures into shared CombatSimulation WITHOUT resetting
-   * live cooldowns, committed windups, active actions, or pending orders.
-   * Opening Tactical Pause or switching combat modes NEVER introduces an unearned companion.
+   * Mirrors the EXPLICITLY DEPLOYED hero(es) — `[this.player.hero]` during normal campaign play
+   * (eligibility checked via `playableHeroes(this.save)`), OR `this.devPartyOverride` during an
+   * isolated development encounter (NEVER mutates `SaveData`, NEVER auto-deploys every unlocked hero!).
+   * Clears orphaned pending commands whenever an actor leaves deployment.
    */
   public syncActorsIntoCombatSim() {
     const p = this.player;
-    const eligible = this.devPartyOverride ?? Array.from(playableHeroes(this.save));
-    const deployedIds = new Set<string>(eligible);
-    if (!deployedIds.has(p.hero)) {
-      eligible.unshift(p.hero);
-      deployedIds.add(p.hero);
-    }
-    eligible.forEach((heroId, idx) => {
-      const isLeader = heroId === p.hero;
+    const eligibleSet = new Set<HeroId>(playableHeroes(this.save));
+    const activeHeroId: HeroId = eligibleSet.has(p.hero) ? p.hero : 'alina';
+    const deployed: HeroId[] = this.devPartyOverride
+      ? [...this.devPartyOverride]
+      : [activeHeroId];
+    const deployedIds = new Set<string>(deployed);
+    deployed.forEach((heroId, idx) => {
+      const isLeader = heroId === activeHeroId;
       const prev = this.combatSim.getActor(heroId);
       const hp = this.heroHp[heroId];
       const stats = this.heroStats[heroId];
@@ -214,9 +214,10 @@ export class GameEngine {
         companionStance: prev?.companionStance ?? (isLeader ? undefined : 'assist'),
       });
     });
-    // Prune any non-eligible player actors (e.g. exiting isolated dev encounter back to solo campaign)
+    // Prune any non-deployed player actors AND clear their orphaned pending commands / MP reservations.
     for (const a of this.combatSim.getAllActors()) {
       if (a.team === 'player' && !deployedIds.has(a.actorId)) {
+        this.combatSim.clearPendingCommands(a.actorId);
         this.combatSim.removeActor(a.actorId);
       }
     }
