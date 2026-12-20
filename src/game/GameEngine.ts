@@ -153,9 +153,14 @@ export class GameEngine {
     }
     this.emitHud();
   }
-  /** Mirrors live player, active brigand/enemies, and resonance structures into shared CombatSimulation. */
+  /**
+   * Mirrors live player, active enemies, and resonance structures into shared CombatSimulation
+   * WITHOUT resetting live cooldowns, committed windups, active actions, or pending orders!
+   * Also prunes stale defeated/removed actors and structures cleanly.
+   */
   public syncActorsIntoCombatSim() {
     const p = this.player;
+    const prevAlina = this.combatSim.getActor('alina');
     this.combatSim.registerActor({
       actorId: 'alina',
       team: 'player',
@@ -170,21 +175,25 @@ export class GameEngine {
       attackRange: 96,
       mp: this.heroMp[p.hero],
       maxMp: this.heroStats[p.hero].maxMp,
-      cooldownSec: 0,
-      actionPhase: 'idle',
-      activeCommandId: null,
-      activeCommandKind: null,
-      activeTargetId: null,
-      actionTimerSec: 0,
-      moveTargetX: null,
-      moveTargetZ: null,
-      hitAppliedForAction: false,
+      cooldownSec: prevAlina?.cooldownSec ?? 0,
+      actionPhase: prevAlina?.actionPhase ?? 'idle',
+      activeCommandId: prevAlina?.activeCommandId ?? null,
+      activeCommandKind: prevAlina?.activeCommandKind ?? null,
+      activeTargetId: prevAlina?.activeTargetId ?? null,
+      actionTimerSec: prevAlina?.actionTimerSec ?? 0,
+      moveTargetX: prevAlina?.moveTargetX ?? null,
+      moveTargetZ: prevAlina?.moveTargetZ ?? null,
+      hitAppliedForAction: prevAlina?.hitAppliedForAction ?? false,
       defeated: this.heroHp[p.hero] <= 0,
     });
+    const liveEnemyIds = new Set<string>();
     for (const e of this.enemies) {
       if (e.state === 'dead') continue;
+      const aid = `${e.kind}_${e.id}`;
+      liveEnemyIds.add(aid);
+      const prevE = this.combatSim.getActor(aid);
       this.combatSim.registerActor({
-        actorId: `${e.kind}_${e.id}`,
+        actorId: aid,
         team: 'enemy',
         label: e.name,
         x: e.x,
@@ -197,20 +206,37 @@ export class GameEngine {
         attackRange: 96,
         mp: 0,
         maxMp: 0,
-        cooldownSec: 0,
-        actionPhase: e.state === 'windup' ? 'windup' : 'idle',
-        activeCommandId: null,
-        activeCommandKind: null,
-        activeTargetId: null,
-        actionTimerSec: e.state === 'windup' ? Math.max(0, e.stateTimer) : 0,
-        moveTargetX: null,
-        moveTargetZ: null,
-        hitAppliedForAction: false,
+        cooldownSec: prevE?.cooldownSec ?? 0,
+        actionPhase:
+          prevE && prevE.actionPhase !== 'idle'
+            ? prevE.actionPhase
+            : e.state === 'windup'
+              ? 'windup'
+              : 'idle',
+        activeCommandId: prevE?.activeCommandId ?? null,
+        activeCommandKind: prevE?.activeCommandKind ?? null,
+        activeTargetId: prevE?.activeTargetId ?? null,
+        actionTimerSec:
+          prevE && prevE.actionTimerSec > 0
+            ? prevE.actionTimerSec
+            : e.state === 'windup'
+              ? Math.max(0, e.stateTimer)
+              : 0,
+        moveTargetX: prevE?.moveTargetX ?? null,
+        moveTargetZ: prevE?.moveTargetZ ?? null,
+        hitAppliedForAction: prevE?.hitAppliedForAction ?? false,
         defeated: false,
       });
     }
+    for (const a of this.combatSim.getAllActors()) {
+      if (a.team === 'enemy' && !liveEnemyIds.has(a.actorId)) {
+        this.combatSim.removeActor(a.actorId);
+      }
+    }
+    const liveStructIds = new Set<string>();
     for (const prop of this.props) {
       if (prop.kind !== 'resonanceTarget' || !prop.targetId) continue;
+      liveStructIds.add(prop.targetId);
       this.combatSim.registerStructure({
         targetId: prop.targetId,
         materialId: (prop.materialId ?? VoxelMaterialId.Timber) as VoxelMaterialId,
@@ -221,6 +247,55 @@ export class GameEngine {
         destroyed: prop.opened || prop.materialState === 'fractured',
         vegetationStage: prop.vegetationStage,
       });
+    }
+    for (const s of this.combatSim.getAllStructures()) {
+      if (!liveStructIds.has(s.targetId)) {
+        this.combatSim.removeStructure(s.targetId);
+      }
+    }
+  }
+
+  /** Applies authoritative resolved CombatSimulation events directly to live GameEngine state once. */
+  private applyCombatSimEvents() {
+    const events = this.combatSim.consumeUnpresentedEvents();
+    if (events.length === 0) return;
+    const p = this.player;
+    for (const ev of events) {
+      if (ev.kind === 'damage_inflicted' && ev.targetId && typeof ev.amount === 'number') {
+        const enemy = this.enemies.find((e) => `${e.kind}_${e.id}` === ev.targetId);
+        if (enemy && enemy.state !== 'dead') {
+          this.damageEnemy(enemy, ev.amount, p.facing, false, ev.detail === 'crit', ev.detail === 'crit');
+          continue;
+        }
+        const prop = this.props.find((o) => o.kind === 'resonanceTarget' && o.targetId === ev.targetId);
+        if (prop && !prop.opened) {
+          prop.hp = Math.max(0, prop.hp - ev.amount);
+          prop.hitFlash = 0.16;
+          sound.playHit(false);
+          this.spawnFloatingNumber(prop.x, prop.y - 52, `-${ev.amount}`, '#fde047', false, prop.z);
+        }
+      } else if (ev.kind === 'cover_destroyed' && ev.targetId) {
+        const prop = this.props.find((o) => o.kind === 'resonanceTarget' && o.targetId === ev.targetId);
+        if (prop && !prop.opened) {
+          prop.hp = 0;
+          prop.opened = true;
+          prop.materialState = 'fractured';
+          prop.damageSeverity = 'destroyed';
+          sound.playHit(true);
+          this.spawnParticles(prop.x, prop.y - 28, '#7dd3fc', 18, 'spark', prop.z);
+          this.spawnFloatingNumber(prop.x, prop.y - 56, 'BREACHED!', '#38bdf8', true, prop.z);
+        }
+      } else if (ev.kind === 'projectile_intercepted' && ev.targetId) {
+        const prop = this.props.find((o) => o.kind === 'resonanceTarget' && o.targetId === ev.targetId);
+        sound.playShieldClang();
+        if (prop) {
+          this.spawnFloatingNumber(prop.x, prop.y - 50, 'BLOCKED', '#cbd5e1', false, prop.z);
+        }
+      }
+    }
+    const simAlina = this.combatSim.getActor('alina');
+    if (simAlina && events.some((e) => e.kind === 'command_committed' && e.sourceActorId === 'alina' && e.detail === 'use_ability')) {
+      this.heroMp[p.hero] = Math.min(this.heroMp[p.hero], simAlina.mp);
     }
   }
   private armedPreparation: PreparationId | null = null;
@@ -2344,6 +2419,7 @@ export class GameEngine {
     });
     this.resonanceSim.step(dt);
     this.combatSim.step(dt);
+    this.applyCombatSimEvents();
     this.syncResonanceProps();
 
     // Training Grounds: keep sparring partners alive, MP/Ult charged, and Hero healthy!

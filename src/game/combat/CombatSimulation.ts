@@ -195,6 +195,8 @@ export class CombatSimulation {
   private paused = false;
   private nextEventSeq = 1;
   private lastPresentedSeq = 0;
+  private nextQueueSeq = 1;
+  private readonly queueSeqByCmdId = new Map<string, number>();
 
   private readonly actors = new Map<string, CombatActor>();
   private readonly structures = new Map<string, CombatStructure>();
@@ -245,6 +247,14 @@ export class CombatSimulation {
     return Array.from(this.actors.values()).map((a) => ({ ...a }));
   }
 
+  public removeActor(actorId: string) {
+    this.actors.delete(actorId);
+  }
+
+  public removeStructure(targetId: string) {
+    this.structures.delete(targetId);
+  }
+
   public registerStructure(s: CombatStructure) {
     this.structures.set(s.targetId, { ...s });
   }
@@ -273,10 +283,15 @@ export class CombatSimulation {
     return src.map((c) => ({ ...c }));
   }
 
-  public getReservedMpForActor(actorId: string): number {
-    return this.pendingCommands
-      .filter((c) => c.actorId === actorId && c.kind === 'use_ability')
-      .length * 10;
+  public getReservedMpForActor(actorId: string, excludeCommandId?: string): number {
+    return (
+      this.pendingCommands.filter(
+        (c) =>
+          c.actorId === actorId &&
+          c.kind === 'use_ability' &&
+          c.commandId !== excludeCommandId
+      ).length * 10
+    );
   }
 
   public removeQueuedCommand(commandId: string): boolean {
@@ -350,7 +365,10 @@ export class CombatSimulation {
   }
 
   /** Read-only command validation (safe during tactical pause!). */
-  public validateCommand(cmd: CombatCommand): CombatCommandResult {
+  public validateCommand(
+    cmd: CombatCommand,
+    opts: { committing?: boolean } = {}
+  ): CombatCommandResult {
     if (!cmd.commandId || this.processedCommandIds.has(cmd.commandId)) {
       return { commandId: cmd.commandId, status: 'rejected_duplicate', reason: 'Duplicate command ID' };
     }
@@ -371,20 +389,23 @@ export class CombatSimulation {
       return { commandId: cmd.commandId, status: 'accepted' };
     }
     if (cmd.kind === 'attack' || cmd.kind === 'use_ability') {
-      if (actor.cooldownSec > 1e-6) {
+      if (opts.committing && actor.cooldownSec > 1e-6) {
         return { commandId: cmd.commandId, status: 'rejected_resource', reason: 'Cooldown active' };
       }
-      if (!cmd.targetId || !this.actors.has(cmd.targetId)) {
-        return { commandId: cmd.commandId, status: 'rejected_invalid', reason: 'Invalid target actor' };
+      const target = cmd.targetId ? this.actors.get(cmd.targetId) : undefined;
+      if (!target || target.defeated) {
+        return { commandId: cmd.commandId, status: 'rejected_invalid', reason: 'Invalid or defeated target actor' };
       }
-      if (cmd.kind === 'use_ability' && actor.mp - this.getReservedMpForActor(actor.actorId) < 10) {
+      const reserved = this.getReservedMpForActor(actor.actorId, opts.committing ? cmd.commandId : undefined);
+      if (cmd.kind === 'use_ability' && actor.mp - reserved < 10) {
         return { commandId: cmd.commandId, status: 'rejected_resource', reason: 'Insufficient MP (reserved by queued commands)' };
       }
       return { commandId: cmd.commandId, status: 'accepted' };
     }
     if (cmd.kind === 'attack_structure' || cmd.kind === 'interact_target') {
-      if (!cmd.targetId || !this.structures.has(cmd.targetId)) {
-        return { commandId: cmd.commandId, status: 'rejected_invalid', reason: 'Invalid structure target' };
+      const s = cmd.targetId ? this.structures.get(cmd.targetId) : undefined;
+      if (!s || s.destroyed) {
+        return { commandId: cmd.commandId, status: 'rejected_invalid', reason: 'Invalid or destroyed structure target' };
       }
       return { commandId: cmd.commandId, status: 'accepted' };
     }
@@ -412,6 +433,7 @@ export class CombatSimulation {
         reason: `Queue limit reached (${this.maxQueuePerActor})`,
       };
     }
+    this.queueSeqByCmdId.set(cmd.commandId, this.nextQueueSeq++);
     this.pendingCommands.push({ ...cmd });
     this.pendingCommands.sort((a, b) => {
       if (Math.abs(a.issuedAtSec - b.issuedAtSec) > 1e-6) return a.issuedAtSec - b.issuedAtSec;
@@ -419,6 +441,9 @@ export class CombatSimulation {
       const pb = b.priority ?? 0;
       if (pb !== pa) return pb - pa;
       if (a.actorId !== b.actorId) return a.actorId < b.actorId ? -1 : 1;
+      const sa = this.queueSeqByCmdId.get(a.commandId) ?? 0;
+      const sb = this.queueSeqByCmdId.get(b.commandId) ?? 0;
+      if (sa !== sb) return sa - sb;
       return a.commandId < b.commandId ? -1 : a.commandId > b.commandId ? 1 : 0;
     });
     return { commandId: cmd.commandId, status: 'queued' };
@@ -433,21 +458,30 @@ export class CombatSimulation {
     return this.queueCommand(cmd);
   }
 
+  /**
+   * True per-actor sequential queue execution:
+   *  - Commands submitted at the same paused instant preserve player FIFO order.
+   *  - An ordinary action starts ONLY when previous windup/recovery/cooldown/move finishes.
+   *  - Explicit `cancel` may preempt an active windup immediately.
+   *  - Invalid/stale orders fail cleanly, release reservations, and advance to the next order.
+   */
   private commitDueCommands() {
-    while (
-      this.pendingCommands.length > 0 &&
-      this.pendingCommands[0].issuedAtSec <= this.logicalTimeSec + 1e-6
-    ) {
-      const cmd = this.pendingCommands.shift()!;
-      const valid = this.validateCommand(cmd);
-      if (valid.status !== 'accepted') {
-        this.emit('command_rejected', cmd.actorId, cmd.targetId, undefined, valid.reason);
+    const remaining: CombatCommand[] = [];
+    const committedActorThisTick = new Set<string>();
+
+    for (const cmd of this.pendingCommands) {
+      if (cmd.issuedAtSec > this.logicalTimeSec + 1e-6) {
+        remaining.push(cmd);
         continue;
       }
-      this.processedCommandIds.add(cmd.commandId);
-      const actor = this.actors.get(cmd.actorId)!;
-
+      const actor = this.actors.get(cmd.actorId);
+      if (!actor || actor.defeated) {
+        this.processedCommandIds.add(cmd.commandId);
+        this.emit('command_rejected', cmd.actorId, cmd.targetId, undefined, 'Actor missing or defeated');
+        continue;
+      }
       if (cmd.kind === 'cancel') {
+        this.processedCommandIds.add(cmd.commandId);
         actor.actionPhase = 'idle';
         actor.activeCommandId = null;
         actor.activeCommandKind = null;
@@ -458,6 +492,32 @@ export class CombatSimulation {
         this.emit('action_cancelled', actor.actorId, undefined, undefined, 'Cancelled before resolution');
         continue;
       }
+
+      // Hold command in FIFO order if this actor already committed this tick or is busy!
+      const isIdle =
+        actor.actionPhase === 'idle' ||
+        actor.actionPhase === 'completed' ||
+        actor.actionPhase === 'interrupted';
+      const isMoving = actor.moveTargetX !== null && actor.moveTargetZ !== null;
+      const needsFreeActor = cmd.kind !== 'stop' && cmd.kind !== 'face';
+      if (
+        committedActorThisTick.has(actor.actorId) ||
+        (needsFreeActor && (!isIdle || actor.cooldownSec > 1e-6 || isMoving))
+      ) {
+        remaining.push(cmd);
+        continue;
+      }
+
+      const valid = this.validateCommand(cmd, { committing: true });
+      if (valid.status !== 'accepted') {
+        this.processedCommandIds.add(cmd.commandId);
+        this.emit('command_rejected', cmd.actorId, cmd.targetId, undefined, valid.reason);
+        continue;
+      }
+
+      this.processedCommandIds.add(cmd.commandId);
+      committedActorThisTick.add(actor.actorId);
+
       if (cmd.kind === 'stop') {
         actor.moveTargetX = null;
         actor.moveTargetZ = null;
@@ -491,6 +551,9 @@ export class CombatSimulation {
       actor.hitAppliedForAction = false;
       this.emit('command_committed', actor.actorId, cmd.targetId, undefined, cmd.kind);
     }
+
+    this.pendingCommands.length = 0;
+    for (const c of remaining) this.pendingCommands.push(c);
   }
 
   private resolveAction(actor: CombatActor) {

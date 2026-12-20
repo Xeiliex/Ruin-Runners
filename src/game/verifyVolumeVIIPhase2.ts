@@ -205,4 +205,84 @@ function makeSim(encounterId = 'tollhouse_courtyard_enc') {
   );
 }
 
+// 9. Three same-timestamp queued orders execute STRICTLY SEQUENTIALLY (no overwritten windups!)
+{
+  const sim = makeSim();
+  sim.setPaused(true);
+  // Queue 2 structure strikes (destroys timber_01) + 1 attack against brigand_01 ALL at issuedAtSec: 0
+  sim.queueCommand({ commandId: 'seq_1', kind: 'attack_structure', actorId: 'alina', targetId: 'timber_01', issuedAtSec: 0 });
+  sim.queueCommand({ commandId: 'seq_2', kind: 'attack_structure', actorId: 'alina', targetId: 'timber_01', issuedAtSec: 0 });
+  sim.queueCommand({ commandId: 'seq_3', kind: 'attack', actorId: 'alina', targetId: 'brigand_01', issuedAtSec: 0 });
+  sim.setPaused(false);
+  sim.advanceDiscrete(3.0);
+  const committed = sim.getEvents().filter((e) => e.kind === 'command_committed').map((e) => e.detail);
+  const brigandHp = sim.getActor('brigand_01')?.hp ?? 80;
+  assert(
+    committed.length === 3 &&
+      committed[0] === 'attack_structure' &&
+      committed[1] === 'attack_structure' &&
+      committed[2] === 'attack' &&
+      sim.getStructure('timber_01')?.destroyed === true &&
+      brigandHp < 80,
+    `9. 3 same-timestamp orders executed sequentially (${committed.join(' -> ')}), Brigand HP 80 -> ${brigandHp}`
+  );
+}
+
+// 10. Movement followed by attack waits until movement completes; target death releases queued MP
+{
+  const sim = makeSim();
+  sim.registerActor({
+    ...sim.getActor('brigand_01')!,
+    actorId: 'brigand_low',
+    hp: 10,
+    maxHp: 10,
+  });
+  sim.setPaused(true);
+  sim.queueCommand({ commandId: 'm1', kind: 'move', actorId: 'alina', targetX: 160, targetZ: -32, issuedAtSec: 0 });
+  sim.queueCommand({ commandId: 'a_kill', kind: 'attack', actorId: 'alina', targetId: 'brigand_low', issuedAtSec: 0 });
+  sim.queueCommand({ commandId: 'ab_dead', kind: 'use_ability', actorId: 'alina', targetId: 'brigand_low', issuedAtSec: 0 });
+  sim.setPaused(false);
+  // Step enough for move + attack (no cover between x=160 and x=260 if timber_01 removed)
+  sim.removeStructure('timber_01');
+  sim.advanceDiscrete(2.5);
+  const alinaAfter = sim.getActor('alina')!;
+  const events = sim.getEvents();
+  const moveDoneIdx = events.findIndex((e) => e.kind === 'movement_completed');
+  const atkCommitIdx = events.findIndex((e) => e.kind === 'command_committed' && e.detail === 'attack');
+  const rejectedAfterDeath = events.some((e) => e.kind === 'command_rejected' && e.targetId === 'brigand_low');
+  assert(
+    moveDoneIdx >= 0 &&
+      atkCommitIdx > moveDoneIdx &&
+      rejectedAfterDeath &&
+      alinaAfter.mp === 15, // MP was NOT spent on the dead target!
+    `10. Move->Attack sequenced strictly; dead target rejected & MP preserved (${alinaAfter.mp}/15)`
+  );
+}
+
+// 11. Full deep event-trace equality across 30/60/120 FPS & discrete turn steps
+{
+  const runTrace = (mode: '30' | '60' | '120' | 'turn') => {
+    const sim = makeSim();
+    sim.queueCommand({ commandId: 't1', kind: 'attack_structure', actorId: 'alina', targetId: 'timber_01', issuedAtSec: 0 });
+    sim.queueCommand({ commandId: 't2', kind: 'attack_structure', actorId: 'alina', targetId: 'timber_01', issuedAtSec: 0 });
+    sim.queueCommand({ commandId: 't3', kind: 'attack', actorId: 'alina', targetId: 'brigand_01', issuedAtSec: 0 });
+    if (mode === 'turn') {
+      sim.advanceDiscrete(3.0);
+    } else {
+      const dt = 1 / Number(mode);
+      const frames = Math.round(3.0 / dt);
+      for (let i = 0; i < frames; i++) sim.step(dt);
+    }
+    return JSON.stringify(sim.getEvents());
+  };
+  const tr30 = runTrace('30');
+  const tr60 = runTrace('60');
+  const tr120 = runTrace('120');
+  const trTurn = runTrace('turn');
+  assert(
+    tr30 === tr60 && tr60 === tr120 && tr120 === trTurn,
+    '11. Full deep JSON event-trace identical across 30 FPS, 60 FPS, 120 FPS, and discrete turn steps'
+  );
+}
+
 console.log(`\nALL ${passed} VOLUME VII PHASE II TACTICAL PAUSE CHECKS PASSED!`);

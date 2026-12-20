@@ -63,8 +63,16 @@ export const BrasswrightTacticalPause: React.FC<BrasswrightTacticalPauseProps> =
               </span>
               <BrasswrightBadge tone="armed">
                 HP {alina?.hp ?? 0}/{alina?.maxHp ?? 0} · MP {availMp}/{alina?.maxMp ?? 0}
+                {reservedMp > 0 ? ` (${reservedMp} res.)` : ''}
               </BrasswrightBadge>
             </div>
+            {alina && (alina.actionPhase === 'windup' || alina.actionPhase === 'recovery' || alina.cooldownSec > 0.01) && (
+              <div className="text-[10px] font-mono text-[#7aa2b8]">
+                {alina.actionPhase === 'windup' || alina.actionPhase === 'recovery'
+                  ? `Active: ${alina.activeCommandKind?.replace('_', ' ') ?? alina.actionPhase} (${alina.actionTimerSec.toFixed(2)}s)`
+                  : `Cooldown: ${alina.cooldownSec.toFixed(2)}s`}
+              </div>
+            )}
             <div className="text-[10px] uppercase tracking-wider text-[#9eb4c2]">
               Select Target
             </div>
