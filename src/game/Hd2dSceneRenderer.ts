@@ -5642,6 +5642,8 @@ export class Hd2dSceneRenderer {
             localImpactY: prop.localImpactY,
             localImpactDir: prop.localImpactDir,
             resonanceSeam: showSeam,
+            debrisIntensity: prop.debrisIntensity,
+            residueIntensity: prop.residueIntensity,
           });
         } else {
           const dg = this.damageGroupByPropId.get(prop.id);

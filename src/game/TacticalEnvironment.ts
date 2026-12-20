@@ -176,9 +176,50 @@ export function evaluateLineOfSight(
 }
 
 /**
+ * Returns all valid cover candidates deterministically ranked:
+ * highest `coverStrength`, shortest distance, lexicographically ascending `targetId`.
+ */
+export function rankEnemyCoverPositions(
+  enemyPos: { x: number; z: number },
+  threatPos: { x: number; z: number },
+  targets: readonly TacticalTargetInput[],
+  maxRangePx = 380,
+  standoffPx = 56
+): EnemyCoverChoice[] {
+  const candidates: EnemyCoverChoice[] = [];
+  for (const t of targets) {
+    const cov = evaluateCover(t);
+    if (!cov.usableAsCover) continue;
+    const tx = t.x - threatPos.x;
+    const tz = t.z - threatPos.z;
+    const tLen = Math.hypot(tx, tz) || 1;
+    const coverX = Math.round(t.x + (tx / tLen) * standoffPx);
+    const coverZ = Math.round(t.z + (tz / tLen) * standoffPx);
+    const dist = Math.hypot(coverX - enemyPos.x, coverZ - enemyPos.z);
+    if (dist > maxRangePx) continue;
+    candidates.push({
+      targetId: t.targetId,
+      coverX,
+      coverZ,
+      coverStrength: cov.coverStrength,
+      distance: +dist.toFixed(2),
+    });
+  }
+  candidates.sort((a, b) => {
+    if (Math.abs(b.coverStrength - a.coverStrength) > 1e-6) {
+      return b.coverStrength - a.coverStrength;
+    }
+    if (Math.abs(a.distance - b.distance) > 1e-6) {
+      return a.distance - b.distance;
+    }
+    return a.targetId < b.targetId ? -1 : a.targetId > b.targetId ? 1 : 0;
+  });
+  return candidates;
+}
+
+/**
  * Deterministic bounded cover selection for Scavenger Brigand AI.
  * Places enemy on the side of the cover opposite `threatPos`.
- * Tie-break: higher `coverStrength`, shorter distance, lexicographically ascending `targetId`.
  */
 export function selectEnemyCoverPosition(
   enemyPos: { x: number; z: number },
@@ -187,37 +228,5 @@ export function selectEnemyCoverPosition(
   maxRangePx = 380,
   standoffPx = 56
 ): EnemyCoverChoice | null {
-  let best: EnemyCoverChoice | null = null;
-
-  for (const t of targets) {
-    const cov = evaluateCover(t);
-    if (!cov.usableAsCover) continue;
-
-    // Position opposite the threat vector relative to cover center
-    const tx = t.x - threatPos.x;
-    const tz = t.z - threatPos.z;
-    const tLen = Math.hypot(tx, tz) || 1;
-    const coverX = Math.round(t.x + (tx / tLen) * standoffPx);
-    const coverZ = Math.round(t.z + (tz / tLen) * standoffPx);
-    const dist = Math.hypot(coverX - enemyPos.x, coverZ - enemyPos.z);
-    if (dist > maxRangePx) continue;
-
-    if (
-      !best ||
-      cov.coverStrength > best.coverStrength + 1e-6 ||
-      (Math.abs(cov.coverStrength - best.coverStrength) <= 1e-6 &&
-        (dist < best.distance - 1e-6 ||
-          (Math.abs(dist - best.distance) <= 1e-6 && t.targetId < best.targetId)))
-    ) {
-      best = {
-        targetId: t.targetId,
-        coverX,
-        coverZ,
-        coverStrength: cov.coverStrength,
-        distance: +dist.toFixed(2),
-      };
-    }
-  }
-
-  return best;
+  return rankEnemyCoverPositions(enemyPos, threatPos, targets, maxRangePx, standoffPx)[0] ?? null;
 }

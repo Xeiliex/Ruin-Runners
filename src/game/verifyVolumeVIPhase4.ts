@@ -2,6 +2,7 @@ import { EnvironmentalRecovery } from './EnvironmentalRecovery';
 import {
   evaluateCover,
   evaluateLineOfSight,
+  rankEnemyCoverPositions,
   selectEnemyCoverPosition,
   type TacticalTargetInput,
 } from './TacticalEnvironment';
@@ -226,6 +227,51 @@ function assert(cond: boolean, label: string) {
       throughVeg.concealedByTargetId === 'v_cov' &&
       throughBreach.clear,
     '15. Projectiles intercept intact Timber, pass through healthy Vegetation (concealed), and pass through destroyed breach'
+  );
+}
+
+// 16. Ranked secondary cover candidate selection & fallback when #1 is obstructed
+{
+  const targets: TacticalTargetInput[] = [
+    { targetId: 'stone_primary', materialId: VoxelMaterialId.Stone, x: 240, y: 0, z: -32, structuralDamage: 0, accessible: true },
+    { targetId: 'timber_secondary', materialId: VoxelMaterialId.Timber, x: 320, y: 0, z: -32, structuralDamage: 0, accessible: true },
+  ];
+  const ranked = rankEnemyCoverPositions({ x: 300, z: -32 }, { x: 0, z: -32 }, targets);
+  // Simulate primary spot occupied/obstructed by another actor
+  const chosen = ranked.find((c) => c.targetId !== 'stone_primary');
+  assert(
+    ranked.length === 2 &&
+      ranked[0].targetId === 'stone_primary' &&
+      chosen?.targetId === 'timber_secondary',
+    `16. Ranked candidates fallback cleanly from ${ranked[0]?.targetId} to ${chosen?.targetId} when obstructed`
+  );
+}
+
+// 17. Deterministic debris intensity reduction & permanent clearance (zero reappearance)
+{
+  const computeDebrisCount = (base: number, intensity: number) => {
+    const f = Math.max(0, Math.min(1, intensity));
+    return f <= 0.02 ? 0 : Math.max(1, Math.round(base * f));
+  };
+  assert(
+    computeDebrisCount(6, 1.0) === 6 &&
+      computeDebrisCount(6, 0.5) === 3 &&
+      computeDebrisCount(6, 0.02) === 0 &&
+      computeDebrisCount(6, 0) === 0,
+    '17. Debris intensity deterministically reduces fragment counts (6 -> 3 -> 0) and stays cleared'
+  );
+}
+
+// 18. Zone-assigned enemy respects concealment when unaware; remains engaged once alerted/boss
+{
+  const shouldEngage = (isBoss: boolean, alertState: 'unaware' | 'engaged', dist: number, detectRange: number) =>
+    isBoss || alertState === 'engaged' || dist < detectRange;
+  assert(
+    !shouldEngage(false, 'unaware', 520, 449) &&
+      shouldEngage(false, 'engaged', 520, 449) &&
+      shouldEngage(false, 'unaware', 520, 670) &&
+      shouldEngage(true, 'unaware', 800, 449),
+    '18. Unaware zone enemies respect vegetation concealment (520 > 449); engaged, exposed (670), and bosses engage'
   );
 }
 

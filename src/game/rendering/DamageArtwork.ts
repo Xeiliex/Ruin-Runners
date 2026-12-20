@@ -82,6 +82,10 @@ export interface DamageArtworkInput {
   localImpactY?: number;
   localImpactDir?: -1 | 1;
   resonanceSeam?: boolean;
+  /** 0..1 remaining light settled debris density from EnvironmentalRecovery. */
+  debrisIntensity?: number;
+  /** 0..1 remaining surface residue/soot intensity from EnvironmentalRecovery. */
+  residueIntensity?: number;
 }
 
 /** Shared GPU resources pool for procedural Battle Scars & settled debris. */
@@ -151,7 +155,7 @@ export class SharedDamageArtworkPool {
 
     // 3. Settled deterministic debris fragments on the ground around base (strictly Timber/Stone only — never metal/crystal!)
     if (isTimber || isStone) {
-      const debrisCount =
+      const baseDebrisCount =
         info.severity === 'minor'
           ? 1
           : info.severity === 'moderate'
@@ -159,6 +163,8 @@ export class SharedDamageArtworkPool {
             : info.severity === 'severe'
               ? 4
               : 6;
+      const debFrac = Math.max(0, Math.min(1, info.debrisIntensity ?? 1));
+      const debrisCount = debFrac <= 0.02 ? 0 : Math.max(1, Math.round(baseDebrisCount * debFrac));
       const debrisGeo = isTimber ? this.splinterGeo : this.rubbleGeo;
       const debrisMat = isTimber ? this.timberChipMat : this.stoneChipMat;
       for (let i = 0; i < debrisCount; i++) {
@@ -174,6 +180,14 @@ export class SharedDamageArtworkPool {
         const sc = 0.72 + rng() * 0.68;
         piece.scale.set(sc, sc * (isTimber ? 1 : 0.68), sc);
         group.add(piece);
+      }
+      // Subtle surface soot/residue patch (fades independently of permanent structural fissures)
+      const resFrac = Math.max(0, Math.min(1, info.residueIntensity ?? 0));
+      if (resFrac > 0.08) {
+        const soot = new THREE.Mesh(this.crackGeo, this.fissureMat);
+        soot.position.set(impactX * 0.6, 0.018, 0.02);
+        soot.scale.set(1.1 + resFrac * 0.65, 0.22, 1.0 + resFrac * 0.5);
+        group.add(soot);
       }
     }
 

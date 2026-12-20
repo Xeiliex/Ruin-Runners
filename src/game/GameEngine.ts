@@ -43,7 +43,7 @@ import { EnvironmentalRecovery } from './EnvironmentalRecovery';
 import {
   evaluateCover,
   evaluateLineOfSight,
-  selectEnemyCoverPosition,
+  rankEnemyCoverPositions,
   type TacticalTargetInput,
 } from './TacticalEnvironment';
 import { VoxelMaterialId } from './rendering/voxel/VoxelTypes';
@@ -5468,7 +5468,12 @@ export class GameEngine {
           e.vz *= 0.85;
           if (e.stateTimer <= 0) e.state = 'chase';
         } else {
-          if (dist < enemyDetectRange || e.zoneIndex >= 0) {
+          // Explicit engagement states: zone membership alone never bypasses vegetation concealment.
+          // Bosses and already-engaged enemies remain aware.
+          const isAwareOrMandatory =
+            e.isBoss || e.alertState === 'engaged' || dist < enemyDetectRange;
+          if (isAwareOrMandatory) {
+            e.alertState = 'engaged';
             e.facing = dx >= 0 ? 1 : -1;
             const isLongRanged =
               e.kind === 'crossbowman' ||
@@ -5488,7 +5493,8 @@ export class GameEngine {
                         ? 148
                         : 96;
 
-            // Volume VI Phase IV-B: Bounded Scavenger Brigand tactical cover-seeking & repositioning
+            // Volume VI Phase IV-B: Bounded Scavenger Brigand defensive behavior
+            // (search ranked candidates -> move -> hold -> abandon on destruction -> fallback)
             if (e.kind === 'brigand' && !e.isBoss && dist > attackDist * 1.15 && dist < 560) {
               e.coverDecisionTimer = Math.max(0, (e.coverDecisionTimer ?? 0) - effDt);
               e.coverCommitTimer = Math.max(0, (e.coverCommitTimer ?? 0) - effDt);
@@ -5496,48 +5502,59 @@ export class GameEngine {
                 const activeTarget = tacticalTargets.find((t) => t.targetId === e.coverTargetId);
                 const activeCov = activeTarget ? evaluateCover(activeTarget) : null;
                 if (!activeCov || !activeCov.usableAsCover) {
-                  // Cover destroyed or no longer usable -> clear & immediately re-evaluate
                   e.coverTargetId = undefined;
                   e.coverX = undefined;
                   e.coverZ = undefined;
+                  e.holdingCover = false;
                   e.coverDecisionTimer = 0;
                   e.coverCommitTimer = 0;
                 }
               }
               if (!e.coverTargetId && (e.coverDecisionTimer ?? 0) <= 0 && tacticalTargets.length > 0) {
                 e.coverDecisionTimer = 0.8;
-                const candidate = selectEnemyCoverPosition(
+                const ranked = rankEnemyCoverPositions(
                   { x: e.x, z: e.z },
                   { x: p.x, z: p.z },
                   tacticalTargets,
                   380,
                   58
                 );
-                if (
-                  candidate &&
-                  this.isPositionNavigableForEnemy(e, candidate.coverX, candidate.coverZ, tacticalTargets)
-                ) {
-                  e.coverTargetId = candidate.targetId;
-                  e.coverX = candidate.coverX;
-                  e.coverZ = candidate.coverZ;
-                  e.coverCommitTimer = 2.2;
+                const chosen = ranked.find((c) =>
+                  this.isPositionNavigableForEnemy(e, c.coverX, c.coverZ, tacticalTargets)
+                );
+                if (chosen) {
+                  e.coverTargetId = chosen.targetId;
+                  e.coverX = chosen.coverX;
+                  e.coverZ = chosen.coverZ;
+                  e.holdingCover = false;
+                  e.coverCommitTimer = 2.6;
                 }
               }
               if (e.coverTargetId && e.coverX !== undefined && e.coverZ !== undefined) {
                 const cdx = e.coverX - e.x;
                 const cdz = e.coverZ - e.z;
                 const cdist = Math.hypot(cdx, cdz);
-                if (cdist > 14 && (e.coverCommitTimer ?? 0) > 0) {
+                if (cdist <= 18 && (e.coverCommitTimer ?? 0) > 0) {
+                  // Hold defensive cover steadily instead of immediately abandoning on arrival
+                  e.holdingCover = true;
+                  e.state = 'idle';
+                  e.vx = 0;
+                  e.vz = 0;
+                  e.facing = dx >= 0 ? 1 : -1;
+                } else if (cdist > 18 && (e.coverCommitTimer ?? 0) > 0) {
+                  e.holdingCover = false;
                   e.state = 'chase';
                   e.vx = (cdx / cdist) * speed * 0.92;
                   e.vz = (cdz / cdist) * speed * 0.72;
                   e.facing = dx >= 0 ? 1 : -1;
-                  // Skip standard chase steering while moving deliberately to cover
-                  e.y += 0;
                 } else {
+                  e.holdingCover = false;
                   e.coverTargetId = undefined;
                 }
               }
+            } else if (e.holdingCover && dist <= attackDist * 1.15) {
+              e.holdingCover = false;
+              e.coverTargetId = undefined;
             }
 
             if (!(e.kind === 'brigand' && e.coverTargetId)) {

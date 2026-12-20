@@ -577,7 +577,9 @@ export interface EnemyEntity {
   aimLockX?: number;
   aimLockY?: number;
   aimLockZ?: number;
-  /** Volume VI Phase IV-B: bounded Scavenger Brigand tactical cover state. */
+  /** Volume VI Phase IV-B: bounded Scavenger Brigand tactical cover & alert state. */
+  alertState?: 'unaware' | 'suspicious' | 'engaged';
+  holdingCover?: boolean;
   coverTargetId?: string;
   coverX?: number;
   coverZ?: number;
