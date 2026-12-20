@@ -383,27 +383,68 @@ export function normalizeSave(
   };
 }
 
+function slotBackupKey(slot: SaveSlotIndex): string {
+  return `${slotStorageKey(slot)}_backup`;
+}
+
+export interface SaveWriteResult {
+  ok: boolean;
+  error?: string;
+}
+
 export function loadSave(slot: SaveSlotIndex = getActiveSlot()): SaveData | null {
   try {
     const raw = localStorage.getItem(slotStorageKey(slot));
-    if (!raw) return null;
-    return normalizeSave(JSON.parse(raw) as Partial<SaveData>, `slot_${slot}`);
+    if (raw) {
+      return normalizeSave(JSON.parse(raw) as Partial<SaveData>, `slot_${slot}`);
+    }
+  } catch {
+    // Primary slot corrupted or unreadable — attempt reversible backup recovery below.
+  }
+  try {
+    const backup = localStorage.getItem(slotBackupKey(slot));
+    if (!backup) return null;
+    return normalizeSave(JSON.parse(backup) as Partial<SaveData>, `slot_${slot}`);
   } catch {
     return null;
   }
 }
 
-export function persistSave(data: SaveData, slot: SaveSlotIndex = getActiveSlot()): void {
+export function persistSaveWithStatus(
+  data: SaveData,
+  slot: SaveSlotIndex = getActiveSlot()
+): SaveWriteResult {
   try {
-    localStorage.setItem(slotStorageKey(slot), JSON.stringify(data));
-  } catch {
-    // Ignore
+    const key = slotStorageKey(slot);
+    const encoded = JSON.stringify(data);
+    // Validate JSON round-trip & keep previous valid payload as a reversible backup.
+    const prev = localStorage.getItem(key);
+    if (prev) {
+      try {
+        JSON.parse(prev);
+        localStorage.setItem(slotBackupKey(slot), prev);
+      } catch {
+        // Do not overwrite good backup with corrupted previous payload.
+      }
+    }
+    localStorage.setItem(key, encoded);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Storage write failed',
+    };
   }
+}
+
+export function persistSave(data: SaveData, slot: SaveSlotIndex = getActiveSlot()): boolean {
+  return persistSaveWithStatus(data, slot).ok;
 }
 
 export function clearSave(slot: SaveSlotIndex = getActiveSlot()): void {
   try {
     localStorage.removeItem(slotStorageKey(slot));
+    localStorage.removeItem(slotBackupKey(slot));
   } catch {
     // Ignore
   }
