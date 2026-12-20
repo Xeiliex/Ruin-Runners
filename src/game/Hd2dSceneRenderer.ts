@@ -7,6 +7,10 @@ import {
   resolveStructuralVariant,
 } from './rendering/FoundryDamageLoader';
 import { FoundryLandmarkLoader } from './rendering/FoundryLandmarkLoader';
+import {
+  FoundryActorLoader,
+  resolveEnemyFoundrySpec,
+} from './rendering/FoundryActorRegistry';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -742,6 +746,8 @@ export class Hd2dSceneRenderer {
       ring: THREE.Mesh;
       ringMat: THREE.MeshBasicMaterial;
       foundryRig?: FoundryEnemy;
+      foundryGlb?: THREE.Group;
+      foundryGlbBaseY?: number;
     }
   >();
   private npcMeshes = new Map<
@@ -790,6 +796,7 @@ export class Hd2dSceneRenderer {
   private damageArtwork = new SharedDamageArtworkPool();
   private foundryDamageLoader = new FoundryDamageLoader();
   private foundryLandmarkLoader = new FoundryLandmarkLoader();
+  private foundryActorLoader = new FoundryActorLoader();
   private activeLandmarkGroup: THREE.Group | null = null;
   private useAuthoredDamage = true;
   public setUseAuthoredDamage(enabled: boolean) {
@@ -5474,6 +5481,27 @@ export class Hd2dSceneRenderer {
         }
         entry = { mesh, mat, shadow, ring, ringMat, foundryRig };
         this.enemyMeshes.set(e.id, entry);
+        // Project Foundry Art Pass IV: lazily swap in authored creature GLB for non-brigand enemies
+        // (brigand already uses FoundryEnemy rig). Sprite fallback remains visible until loaded.
+        if (!foundryRig) {
+          const actorSpec = resolveEnemyFoundrySpec(e.kind, true);
+          if (actorSpec) {
+            const capturedEntry = entry;
+            const capturedId = e.id;
+            const targetHeight = (e.isBoss ? 2.8 : 1.92) * (e.isElite ? 1.14 : 1.0);
+            void this.foundryActorLoader.loadSpec(actorSpec).then((glb) => {
+              if (!glb || this.enemyMeshes.get(capturedId) !== capturedEntry) return;
+              const rawBox = new THREE.Box3().setFromObject(glb);
+              const rawH = Math.max(0.25, rawBox.max.y - rawBox.min.y);
+              const normScale = targetHeight / rawH;
+              glb.scale.setScalar(normScale);
+              const scaledBox = new THREE.Box3().setFromObject(glb);
+              capturedEntry.foundryGlbBaseY = -scaledBox.min.y;
+              capturedEntry.foundryGlb = glb;
+              this.scene.add(glb);
+            });
+          }
+        }
       }
 
       if (entry.mat.map !== eTex) {
@@ -5516,18 +5544,27 @@ export class Hd2dSceneRenderer {
       const eliteMult = e.isElite ? 1.14 : 1.0;
       const sizeH = (e.isBoss ? 3.38 : 2.24) * eliteMult;
       const sizeW = (e.isBoss ? 3.66 : 2.24) * eliteMult;
-      const use3dEnemy = Boolean(entry.foundryRig?.ready);
+      const use3dEnemy = Boolean(entry.foundryRig?.ready || entry.foundryGlb);
       entry.mesh.position.set(ex3, ey3 + sizeH * 0.48, ez3);
       entry.mesh.rotation.y = eFrame.yaw + (e.facing < 0 ? Math.PI : 0);
       entry.mesh.scale.set(sizeW, sizeH, 1);
       entry.mesh.visible = !use3dEnemy;
 
       if (entry.foundryRig) {
-        entry.foundryRig.root.visible = use3dEnemy;
-        if (use3dEnemy) {
+        entry.foundryRig.root.visible = Boolean(entry.foundryRig.ready);
+        if (entry.foundryRig.ready) {
           entry.foundryRig.root.position.set(ex3, ey3, ez3);
           entry.foundryRig.update(e, eFrame.yaw, rawDt, t);
         }
+      } else if (entry.foundryGlb) {
+        const moving = Math.hypot(e.vx || 0, e.vz || 0) > 12;
+        const bob = moving
+          ? Math.abs(Math.sin(e.animTime * 9.5)) * 0.08
+          : Math.sin(t * 2.4 + e.id) * 0.025;
+        const lean = e.state === 'windup' ? -0.14 : e.state === 'attack' ? 0.16 : 0;
+        entry.foundryGlb.visible = true;
+        entry.foundryGlb.position.set(ex3, ey3 + (entry.foundryGlbBaseY ?? 0) + bob, ez3);
+        entry.foundryGlb.rotation.set(0, eFrame.yaw + (e.facing >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5), lean);
       }
 
       // Volume IV-B (P0): Resolve enemy ground/platform elevation identically to player grounding!
@@ -5564,6 +5601,7 @@ export class Hd2dSceneRenderer {
     for (const [id, entry] of this.enemyMeshes.entries()) {
       if (!activeEnemyIds.has(id)) {
         entry.foundryRig?.dispose();
+        if (entry.foundryGlb) this.scene.remove(entry.foundryGlb);
         this.scene.remove(entry.mesh, entry.shadow, entry.ring);
         entry.mat.dispose();
         entry.ringMat.dispose();
@@ -7085,6 +7123,7 @@ export class Hd2dSceneRenderer {
       this.activeLandmarkGroup = null;
     }
     this.foundryLandmarkLoader.dispose();
+    this.foundryActorLoader.dispose();
     this.foundry?.dispose();
     foundryAssetRegistry.disposeUnused();
     this.alinaHybridRig?.dispose();
