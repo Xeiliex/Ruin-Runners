@@ -1,0 +1,629 @@
+import { evaluateCover, evaluateLineOfSight, type TacticalTargetInput } from '../TacticalEnvironment';
+import type { ResonanceSimulation } from '../ResonanceSimulation';
+import type { EnvironmentalRecovery } from '../EnvironmentalRecovery';
+import type { EnvironmentalState } from '../rendering/EnvironmentalState';
+import { VoxelMaterialId } from '../rendering/voxel/VoxelTypes';
+
+/**
+ * Ruin Runners / Tactics Bell — Volume VII: TACTICS (Phase I — One Battlefield)
+ *
+ * Pure, rendering-independent, deterministic shared combat simulation supporting:
+ *  - Real-time action combat (fixed-tick `step(dt)` with catch-up clamp)
+ *  - Real-time with tactical pause (`setPaused(true)`, queue & revalidate on resume)
+ *  - Discrete turn-based scheduling (`advanceDiscrete(durationSec)`)
+ *  - Seeded gameplay RNG (`CombatRandom`), completely isolated from VFX/audio randomness
+ *  - Versioned snapshots & deterministic replay (`serialize()`, `restore()`, `replay()`)
+ *
+ * Zero dependencies on Three.js, React, DOM, or input devices.
+ */
+
+export const COMBAT_FIXED_DT = 1 / 60;
+export const COMBAT_SNAPSHOT_VERSION = 1;
+
+export type CombatTeam = 'player' | 'enemy';
+
+export type CombatCommandKind =
+  | 'move'
+  | 'stop'
+  | 'face'
+  | 'attack'
+  | 'use_ability'
+  | 'use_preparation'
+  | 'interact_target'
+  | 'attack_structure'
+  | 'cancel'
+  | 'wait';
+
+export type ActionLifecyclePhase =
+  | 'idle'
+  | 'windup'
+  | 'resolution'
+  | 'recovery'
+  | 'completed'
+  | 'interrupted';
+
+export interface CombatCommand {
+  commandId: string;
+  kind: CombatCommandKind;
+  actorId: string;
+  targetId?: string;
+  targetX?: number;
+  targetZ?: number;
+  facing?: 1 | -1;
+  abilityId?: string;
+  preparationId?: string;
+  issuedAtSec: number;
+  priority?: number;
+}
+
+export interface CombatCommandResult {
+  commandId: string;
+  status: 'accepted' | 'queued' | 'rejected_invalid' | 'rejected_duplicate' | 'rejected_paused' | 'rejected_resource' | 'rejected_defeated';
+  reason?: string;
+}
+
+export interface CombatActor {
+  actorId: string;
+  team: CombatTeam;
+  label: string;
+  x: number;
+  z: number;
+  facing: 1 | -1;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  moveSpeed: number;
+  attackRange: number;
+  mp: number;
+  maxMp: number;
+  cooldownSec: number;
+  actionPhase: ActionLifecyclePhase;
+  activeCommandId: string | null;
+  activeCommandKind: CombatCommandKind | null;
+  activeTargetId: string | null;
+  actionTimerSec: number;
+  moveTargetX: number | null;
+  moveTargetZ: number | null;
+  hitAppliedForAction: boolean;
+  defeated: boolean;
+}
+
+export interface CombatStructure {
+  targetId: string;
+  materialId: VoxelMaterialId;
+  x: number;
+  z: number;
+  hp: number;
+  maxHp: number;
+  destroyed: boolean;
+  vegetationStage?: 'healthy' | 'disturbed' | 'flattened' | 'desiccated' | 'recovering' | 'restored';
+}
+
+export interface CombatEvent {
+  seq: number;
+  tick: number;
+  logicalTimeSec: number;
+  kind:
+    | 'command_committed'
+    | 'command_rejected'
+    | 'movement_completed'
+    | 'damage_inflicted'
+    | 'projectile_intercepted'
+    | 'cover_destroyed'
+    | 'resonance_applied'
+    | 'action_cancelled'
+    | 'actor_interrupted'
+    | 'actor_defeated'
+    | 'encounter_completed';
+  sourceActorId: string;
+  targetId?: string;
+  amount?: number;
+  detail?: string;
+}
+
+/** Deterministic seeded Mulberry32 stream strictly for authoritative gameplay randomness. */
+export class CombatRandom {
+  private state: number;
+
+  constructor(seed: number) {
+    this.state = seed >>> 0;
+  }
+
+  public getState(): number {
+    return this.state >>> 0;
+  }
+
+  public setState(state: number) {
+    this.state = state >>> 0;
+  }
+
+  public nextFloat(): number {
+    this.state = (this.state + 0x6d2b79f5) | 0;
+    let t = Math.imul(this.state ^ (this.state >>> 15), 1 | this.state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+}
+
+export interface CombatSnapshot {
+  version: typeof COMBAT_SNAPSHOT_VERSION;
+  encounterId: string;
+  logicalTimeSec: number;
+  tickCount: number;
+  paused: boolean;
+  rngState: number;
+  nextEventSeq: number;
+  actors: CombatActor[];
+  structures: CombatStructure[];
+  pendingCommands: CombatCommand[];
+  processedCommandIds: string[];
+}
+
+export interface CombatSimOptions {
+  encounterId?: string;
+  seed?: number;
+  fixedDt?: number;
+  maxCatchUpSteps?: number;
+  resonanceSim?: ResonanceSimulation;
+  envRecovery?: EnvironmentalRecovery;
+  envState?: EnvironmentalState;
+}
+
+const WINDUP_SEC = 0.25;
+const RECOVERY_SEC = 0.2;
+const ATTACK_COOLDOWN_SEC = 0.55;
+
+export class CombatSimulation {
+  public readonly encounterId: string;
+  private readonly fixedDt: number;
+  private readonly maxCatchUpSteps: number;
+  private readonly rng: CombatRandom;
+  private readonly resonanceSim?: ResonanceSimulation;
+  private readonly envRecovery?: EnvironmentalRecovery;
+  private readonly envState?: EnvironmentalState;
+
+  private logicalTimeSec = 0;
+  private accumulatorSec = 0;
+  private tickCount = 0;
+  private paused = false;
+  private nextEventSeq = 1;
+
+  private readonly actors = new Map<string, CombatActor>();
+  private readonly structures = new Map<string, CombatStructure>();
+  private readonly pendingCommands: CombatCommand[] = [];
+  private readonly processedCommandIds = new Set<string>();
+  private readonly events: CombatEvent[] = [];
+
+  constructor(opts: CombatSimOptions = {}) {
+    this.encounterId = opts.encounterId ?? 'tollhouse_courtyard_enc';
+    this.fixedDt = opts.fixedDt ?? COMBAT_FIXED_DT;
+    this.maxCatchUpSteps = opts.maxCatchUpSteps ?? 8;
+    this.rng = new CombatRandom(opts.seed ?? 0x51a7be11);
+    this.resonanceSim = opts.resonanceSim;
+    this.envRecovery = opts.envRecovery;
+    this.envState = opts.envState;
+  }
+
+  public getLogicalTimeSec(): number {
+    return +this.logicalTimeSec.toFixed(6);
+  }
+
+  public getTickCount(): number {
+    return this.tickCount;
+  }
+
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
+  public setPaused(paused: boolean) {
+    this.paused = paused;
+    this.resonanceSim?.setPaused(paused);
+    this.envRecovery?.setPaused(paused);
+  }
+
+  public registerActor(actor: CombatActor) {
+    this.actors.set(actor.actorId, { ...actor });
+  }
+
+  public getActor(actorId: string): CombatActor | undefined {
+    const a = this.actors.get(actorId);
+    return a ? { ...a } : undefined;
+  }
+
+  public getAllActors(): CombatActor[] {
+    return Array.from(this.actors.values()).map((a) => ({ ...a }));
+  }
+
+  public registerStructure(s: CombatStructure) {
+    this.structures.set(s.targetId, { ...s });
+  }
+
+  public getStructure(targetId: string): CombatStructure | undefined {
+    const s = this.structures.get(targetId);
+    return s ? { ...s } : undefined;
+  }
+
+  public getEvents(): readonly CombatEvent[] {
+    return this.events;
+  }
+
+  public getPendingCommandCount(): number {
+    return this.pendingCommands.length;
+  }
+
+  private emit(
+    kind: CombatEvent['kind'],
+    sourceActorId: string,
+    targetId?: string,
+    amount?: number,
+    detail?: string
+  ) {
+    this.events.push({
+      seq: this.nextEventSeq++,
+      tick: this.tickCount,
+      logicalTimeSec: +this.logicalTimeSec.toFixed(4),
+      kind,
+      sourceActorId,
+      targetId,
+      amount,
+      detail,
+    });
+  }
+
+  private getTacticalTargets(): TacticalTargetInput[] {
+    return Array.from(this.structures.values()).map((s) => ({
+      targetId: s.targetId,
+      materialId: s.materialId,
+      x: s.x,
+      y: 0,
+      z: s.z,
+      structuralDamage: s.destroyed ? 1 : Math.max(0, Math.min(1, 1 - s.hp / Math.max(1, s.maxHp))),
+      vegetationStage: s.vegetationStage,
+      accessible: true,
+    }));
+  }
+
+  /** Read-only command validation (safe during tactical pause!). */
+  public validateCommand(cmd: CombatCommand): CombatCommandResult {
+    if (!cmd.commandId || this.processedCommandIds.has(cmd.commandId)) {
+      return { commandId: cmd.commandId, status: 'rejected_duplicate', reason: 'Duplicate command ID' };
+    }
+    const actor = this.actors.get(cmd.actorId);
+    if (!actor) {
+      return { commandId: cmd.commandId, status: 'rejected_invalid', reason: 'Unknown actor' };
+    }
+    if (actor.defeated) {
+      return { commandId: cmd.commandId, status: 'rejected_defeated', reason: 'Actor defeated' };
+    }
+    if (cmd.kind === 'cancel' || cmd.kind === 'wait' || cmd.kind === 'stop' || cmd.kind === 'face') {
+      return { commandId: cmd.commandId, status: 'accepted' };
+    }
+    if (cmd.kind === 'move') {
+      if (typeof cmd.targetX !== 'number' || typeof cmd.targetZ !== 'number') {
+        return { commandId: cmd.commandId, status: 'rejected_invalid', reason: 'Move requires coordinates' };
+      }
+      return { commandId: cmd.commandId, status: 'accepted' };
+    }
+    if (cmd.kind === 'attack' || cmd.kind === 'use_ability') {
+      if (actor.cooldownSec > 1e-6) {
+        return { commandId: cmd.commandId, status: 'rejected_resource', reason: 'Cooldown active' };
+      }
+      if (!cmd.targetId || !this.actors.has(cmd.targetId)) {
+        return { commandId: cmd.commandId, status: 'rejected_invalid', reason: 'Invalid target actor' };
+      }
+      if (cmd.kind === 'use_ability' && actor.mp < 10) {
+        return { commandId: cmd.commandId, status: 'rejected_resource', reason: 'Insufficient MP' };
+      }
+      return { commandId: cmd.commandId, status: 'accepted' };
+    }
+    if (cmd.kind === 'attack_structure' || cmd.kind === 'interact_target') {
+      if (!cmd.targetId || !this.structures.has(cmd.targetId)) {
+        return { commandId: cmd.commandId, status: 'rejected_invalid', reason: 'Invalid structure target' };
+      }
+      return { commandId: cmd.commandId, status: 'accepted' };
+    }
+    return { commandId: cmd.commandId, status: 'accepted' };
+  }
+
+  /**
+   * Queue a command deterministically. Safe while paused (no mutation occurs until unpaused).
+   * Ordering key: (issuedAtSec, priority desc, actorId asc, commandId asc).
+   */
+  public queueCommand(cmd: CombatCommand): CombatCommandResult {
+    const check = this.validateCommand(cmd);
+    if (check.status !== 'accepted') {
+      this.emit('command_rejected', cmd.actorId, cmd.targetId, undefined, check.reason);
+      return check;
+    }
+    if (this.pendingCommands.some((c) => c.commandId === cmd.commandId)) {
+      return { commandId: cmd.commandId, status: 'rejected_duplicate', reason: 'Already queued' };
+    }
+    this.pendingCommands.push({ ...cmd });
+    this.pendingCommands.sort((a, b) => {
+      if (Math.abs(a.issuedAtSec - b.issuedAtSec) > 1e-6) return a.issuedAtSec - b.issuedAtSec;
+      const pa = a.priority ?? 0;
+      const pb = b.priority ?? 0;
+      if (pb !== pa) return pb - pa;
+      if (a.actorId !== b.actorId) return a.actorId < b.actorId ? -1 : 1;
+      return a.commandId < b.commandId ? -1 : a.commandId > b.commandId ? 1 : 0;
+    });
+    return { commandId: cmd.commandId, status: 'queued' };
+  }
+
+  /** Submit and immediately execute if unpaused and due; otherwise rejects mutation when paused. */
+  public submitCommand(cmd: CombatCommand): CombatCommandResult {
+    if (this.paused) {
+      this.emit('command_rejected', cmd.actorId, cmd.targetId, undefined, 'Simulation paused');
+      return { commandId: cmd.commandId, status: 'rejected_paused', reason: 'Simulation paused' };
+    }
+    return this.queueCommand(cmd);
+  }
+
+  private commitDueCommands() {
+    while (
+      this.pendingCommands.length > 0 &&
+      this.pendingCommands[0].issuedAtSec <= this.logicalTimeSec + 1e-6
+    ) {
+      const cmd = this.pendingCommands.shift()!;
+      const valid = this.validateCommand(cmd);
+      if (valid.status !== 'accepted') {
+        this.emit('command_rejected', cmd.actorId, cmd.targetId, undefined, valid.reason);
+        continue;
+      }
+      this.processedCommandIds.add(cmd.commandId);
+      const actor = this.actors.get(cmd.actorId)!;
+
+      if (cmd.kind === 'cancel') {
+        actor.actionPhase = 'idle';
+        actor.activeCommandId = null;
+        actor.activeCommandKind = null;
+        actor.activeTargetId = null;
+        actor.actionTimerSec = 0;
+        actor.moveTargetX = null;
+        actor.moveTargetZ = null;
+        this.emit('action_cancelled', actor.actorId, undefined, undefined, 'Cancelled before resolution');
+        continue;
+      }
+      if (cmd.kind === 'stop') {
+        actor.moveTargetX = null;
+        actor.moveTargetZ = null;
+        this.emit('command_committed', actor.actorId, undefined, undefined, 'stop');
+        continue;
+      }
+      if (cmd.kind === 'face' && cmd.facing) {
+        actor.facing = cmd.facing;
+        this.emit('command_committed', actor.actorId, undefined, undefined, 'face');
+        continue;
+      }
+      if (cmd.kind === 'wait') {
+        this.emit('command_committed', actor.actorId, undefined, undefined, 'wait');
+        continue;
+      }
+      if (cmd.kind === 'move' && cmd.targetX !== undefined && cmd.targetZ !== undefined) {
+        actor.moveTargetX = cmd.targetX;
+        actor.moveTargetZ = cmd.targetZ;
+        actor.facing = cmd.targetX >= actor.x ? 1 : -1;
+        this.emit('command_committed', actor.actorId, undefined, undefined, 'move');
+        continue;
+      }
+      if (cmd.kind === 'use_ability') {
+        actor.mp = Math.max(0, actor.mp - 10);
+      }
+      actor.activeCommandId = cmd.commandId;
+      actor.activeCommandKind = cmd.kind;
+      actor.activeTargetId = cmd.targetId ?? null;
+      actor.actionPhase = 'windup';
+      actor.actionTimerSec = WINDUP_SEC;
+      actor.hitAppliedForAction = false;
+      this.emit('command_committed', actor.actorId, cmd.targetId, undefined, cmd.kind);
+    }
+  }
+
+  private resolveAction(actor: CombatActor) {
+    if (actor.hitAppliedForAction || !actor.activeTargetId || !actor.activeCommandKind) return;
+    actor.hitAppliedForAction = true;
+
+    if (actor.activeCommandKind === 'attack' || actor.activeCommandKind === 'use_ability') {
+      const target = this.actors.get(actor.activeTargetId);
+      if (!target || target.defeated) return;
+      const targets = this.getTacticalTargets();
+      const los = evaluateLineOfSight(
+        { x: actor.x, z: actor.z },
+        { x: target.x, z: target.z },
+        targets,
+        36
+      );
+      if (!los.clear && los.blockedByTargetId && actor.activeCommandKind === 'attack') {
+        this.emit('projectile_intercepted', actor.actorId, los.blockedByTargetId, 0, 'Blocked by solid cover');
+        actor.cooldownSec = ATTACK_COOLDOWN_SEC;
+        return;
+      }
+      const critRoll = this.rng.nextFloat();
+      const isCrit = critRoll < 0.15;
+      const mult = actor.activeCommandKind === 'use_ability' ? 1.4 : 1.0;
+      const dmg = Math.max(1, Math.round(actor.atk * mult * (isCrit ? 1.5 : 1.0)));
+      target.hp = Math.max(0, target.hp - dmg);
+      actor.cooldownSec = ATTACK_COOLDOWN_SEC;
+      this.emit('damage_inflicted', actor.actorId, target.actorId, dmg, isCrit ? 'crit' : 'hit');
+      if (target.hp <= 0) {
+        target.defeated = true;
+        target.actionPhase = 'interrupted';
+        this.emit('actor_defeated', actor.actorId, target.actorId);
+        this.checkEncounterEnd();
+      }
+    } else if (actor.activeCommandKind === 'attack_structure') {
+      const s = this.structures.get(actor.activeTargetId);
+      if (!s || s.destroyed) return;
+      s.hp = Math.max(0, s.hp - 1);
+      actor.cooldownSec = ATTACK_COOLDOWN_SEC;
+      this.emit('damage_inflicted', actor.actorId, s.targetId, 1, 'structure');
+      if (s.hp <= 0) {
+        s.destroyed = true;
+        this.emit('cover_destroyed', actor.actorId, s.targetId);
+      }
+    } else if (actor.activeCommandKind === 'interact_target') {
+      const s = this.structures.get(actor.activeTargetId);
+      if (!s || s.destroyed) return;
+      if (this.resonanceSim && this.envState) {
+        const res = this.resonanceSim.executeCommand(
+          {
+            commandId: actor.activeCommandId ?? `res_${this.tickCount}`,
+            targetId: s.targetId,
+            sourceActor: actor.actorId,
+            issuedAtSimTime: this.logicalTimeSec,
+          },
+          this.envState
+        );
+        this.emit('resonance_applied', actor.actorId, s.targetId, undefined, res.status);
+      } else {
+        this.emit('resonance_applied', actor.actorId, s.targetId, undefined, 'no_resonance_sim');
+      }
+    }
+  }
+
+  private checkEncounterEnd() {
+    const alivePlayers = Array.from(this.actors.values()).some((a) => a.team === 'player' && !a.defeated);
+    const aliveEnemies = Array.from(this.actors.values()).some((a) => a.team === 'enemy' && !a.defeated);
+    if (!alivePlayers || !aliveEnemies) {
+      this.emit('encounter_completed', alivePlayers ? 'player' : 'enemy');
+    }
+  }
+
+  private stepFixed(dt: number) {
+    this.tickCount += 1;
+    this.logicalTimeSec += dt;
+
+    this.commitDueCommands();
+
+    // Advance environmental & resonance simulations on exact same logical clock
+    if (this.envRecovery && this.envState) {
+      this.envRecovery.advance(dt, {
+        moisture: this.envState.getAmbientMoisture(),
+        temperature: 0.3,
+      });
+    }
+    this.resonanceSim?.step(dt);
+
+    // Advance actors deterministically in sorted actorId order
+    const sortedIds = Array.from(this.actors.keys()).sort();
+    for (const id of sortedIds) {
+      const a = this.actors.get(id)!;
+      if (a.defeated) continue;
+      if (a.cooldownSec > 0) a.cooldownSec = Math.max(0, a.cooldownSec - dt);
+
+      if (a.moveTargetX !== null && a.moveTargetZ !== null) {
+        const dx = a.moveTargetX - a.x;
+        const dz = a.moveTargetZ - a.z;
+        const dist = Math.hypot(dx, dz);
+        const stepLen = a.moveSpeed * dt;
+        if (dist <= stepLen) {
+          a.x = a.moveTargetX;
+          a.z = a.moveTargetZ;
+          a.moveTargetX = null;
+          a.moveTargetZ = null;
+          this.emit('movement_completed', a.actorId);
+        } else {
+          a.x += (dx / dist) * stepLen;
+          a.z += (dz / dist) * stepLen;
+        }
+      }
+
+      if (a.actionPhase === 'windup') {
+        a.actionTimerSec -= dt;
+        if (a.actionTimerSec <= 1e-6) {
+          a.actionPhase = 'resolution';
+          this.resolveAction(a);
+          a.actionPhase = 'recovery';
+          a.actionTimerSec = RECOVERY_SEC;
+        }
+      } else if (a.actionPhase === 'recovery') {
+        a.actionTimerSec -= dt;
+        if (a.actionTimerSec <= 1e-6) {
+          a.actionPhase = 'completed';
+          a.activeCommandId = null;
+          a.activeCommandKind = null;
+          a.activeTargetId = null;
+          a.actionTimerSec = 0;
+        }
+      }
+    }
+  }
+
+  /** Real-time frame update (30/60/120 FPS invariant via fixed-step accumulator + catch-up clamp). */
+  public step(frameDt: number) {
+    if (this.paused || !Number.isFinite(frameDt) || frameDt <= 0) return;
+    this.accumulatorSec += frameDt;
+    let steps = 0;
+    while (this.accumulatorSec + 1e-9 >= this.fixedDt && steps < this.maxCatchUpSteps) {
+      this.accumulatorSec = Math.max(0, this.accumulatorSec - this.fixedDt);
+      this.stepFixed(this.fixedDt);
+      steps++;
+    }
+  }
+
+  /** Discrete turn-based advancement using the EXACT SAME command queue, validation & resolver. */
+  public advanceDiscrete(durationSec: number) {
+    if (this.paused || !Number.isFinite(durationSec) || durationSec <= 0) return;
+    const steps = Math.round(durationSec / this.fixedDt);
+    for (let i = 0; i < steps; i++) {
+      this.stepFixed(this.fixedDt);
+    }
+  }
+
+  /** Read-only query helper sharing TacticalEnvironment evaluation. */
+  public evaluateStructureCover(targetId: string) {
+    const s = this.structures.get(targetId);
+    if (!s) return null;
+    return evaluateCover({
+      targetId: s.targetId,
+      materialId: s.materialId,
+      x: s.x,
+      y: 0,
+      z: s.z,
+      structuralDamage: s.destroyed ? 1 : Math.max(0, Math.min(1, 1 - s.hp / Math.max(1, s.maxHp))),
+      vegetationStage: s.vegetationStage,
+    });
+  }
+
+  public serialize(): CombatSnapshot {
+    return {
+      version: COMBAT_SNAPSHOT_VERSION,
+      encounterId: this.encounterId,
+      logicalTimeSec: this.logicalTimeSec,
+      tickCount: this.tickCount,
+      paused: this.paused,
+      rngState: this.rng.getState(),
+      nextEventSeq: this.nextEventSeq,
+      actors: Array.from(this.actors.values())
+        .sort((a, b) => (a.actorId < b.actorId ? -1 : a.actorId > b.actorId ? 1 : 0))
+        .map((a) => ({ ...a })),
+      structures: Array.from(this.structures.values())
+        .sort((a, b) => (a.targetId < b.targetId ? -1 : a.targetId > b.targetId ? 1 : 0))
+        .map((s) => ({ ...s })),
+      pendingCommands: this.pendingCommands.map((c) => ({ ...c })),
+      processedCommandIds: Array.from(this.processedCommandIds).sort(),
+    };
+  }
+
+  public restore(snapshot: CombatSnapshot): { ok: boolean; error?: string } {
+    if (!snapshot || snapshot.version !== COMBAT_SNAPSHOT_VERSION) {
+      return { ok: false, error: 'Unsupported combat snapshot version' };
+    }
+    this.logicalTimeSec = snapshot.logicalTimeSec;
+    this.tickCount = snapshot.tickCount;
+    this.paused = snapshot.paused;
+    this.rng.setState(snapshot.rngState);
+    this.nextEventSeq = snapshot.nextEventSeq;
+    this.actors.clear();
+    for (const a of snapshot.actors) this.actors.set(a.actorId, { ...a });
+    this.structures.clear();
+    for (const s of snapshot.structures) this.structures.set(s.targetId, { ...s });
+    this.pendingCommands.length = 0;
+    for (const c of snapshot.pendingCommands) this.pendingCommands.push({ ...c });
+    this.processedCommandIds.clear();
+    for (const id of snapshot.processedCommandIds) this.processedCommandIds.add(id);
+    this.accumulatorSec = 0;
+    return { ok: true };
+  }
+}

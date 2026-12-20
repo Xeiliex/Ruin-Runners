@@ -40,6 +40,7 @@ import {
   quantizeLocalCoord,
 } from './PersistentWorldState';
 import { EnvironmentalRecovery } from './EnvironmentalRecovery';
+import { CombatSimulation } from './combat/CombatSimulation';
 import {
   evaluateCover,
   evaluateLineOfSight,
@@ -128,6 +129,14 @@ export class GameEngine {
   private alchemyEconomy = new AlchemyEconomy();
   private persistentWorld = new PersistentWorldState(`slot_${getActiveSlot()}`);
   private envRecovery = new EnvironmentalRecovery();
+  /** Volume VII Phase I: Shared deterministic combat simulation (real-time / pause / discrete turn). */
+  private combatSim = new CombatSimulation({
+    encounterId: 'tollhouse_courtyard_enc',
+    seed: 0x51a7be11,
+  });
+  public getCombatSimulation(): CombatSimulation {
+    return this.combatSim;
+  }
   private armedPreparation: PreparationId | null = null;
   private nextAlchemyCraftSeq = 1;
   private nextResonanceCmdSeq = 1;
@@ -453,6 +462,7 @@ export class GameEngine {
     this.paused = p;
     this.resonanceSim.setPaused(p);
     this.envRecovery.setPaused(p);
+    this.combatSim.setPaused(p);
     if (!p && wasPaused) {
       const results = this.resonanceSim.flushQueuedCommands(this.envState);
       if (results.length > 0) this.syncResonanceProps();
@@ -2247,6 +2257,7 @@ export class GameEngine {
       temperature: 0.3,
     });
     this.resonanceSim.step(dt);
+    this.combatSim.step(dt);
     this.syncResonanceProps();
 
     // Training Grounds: keep sparring partners alive, MP/Ult charged, and Hero healthy!
