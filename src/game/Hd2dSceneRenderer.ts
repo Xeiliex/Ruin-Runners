@@ -9,7 +9,9 @@ import {
 import { FoundryLandmarkLoader } from './rendering/FoundryLandmarkLoader';
 import {
   FoundryActorLoader,
+  disposeFoundryActorInstance,
   resolveEnemyFoundrySpec,
+  resolveHeroFoundrySpec,
 } from './rendering/FoundryActorRegistry';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -155,6 +157,7 @@ export interface Hd2dRenderState {
   campNpcs?: CampNpcEntity[];
   envState?: EnvironmentalState;
   heroEquipment?: CharacterEquipmentVisual;
+  simulationFrozen?: boolean;
   indoorBlend?: number;
   indoorFocusX?: number;
   indoorShopIndex?: number;
@@ -751,6 +754,7 @@ export class Hd2dSceneRenderer {
       foundryMixer?: THREE.AnimationMixer;
       foundryActions?: Map<string, THREE.AnimationAction>;
       foundryActiveClip?: string;
+      foundryMats?: THREE.MeshStandardMaterial[];
     }
   >();
   private npcMeshes = new Map<
@@ -800,6 +804,18 @@ export class Hd2dSceneRenderer {
   private foundryDamageLoader = new FoundryDamageLoader();
   private foundryLandmarkLoader = new FoundryLandmarkLoader();
   private foundryActorLoader = new FoundryActorLoader();
+  private heroFoundryInstances = new Map<
+    string,
+    {
+      root: THREE.Group;
+      baseY: number;
+      mixer?: THREE.AnimationMixer;
+      actions?: Map<string, THREE.AnimationAction>;
+      activeClip?: string;
+      materials: THREE.MeshStandardMaterial[];
+    }
+  >();
+  private heroFoundryLoading = new Set<string>();
   private activeLandmarkGroup: THREE.Group | null = null;
   private useAuthoredDamage = true;
   public setUseAuthoredDamage(enabled: boolean) {
@@ -4885,13 +4901,112 @@ export class Hd2dSceneRenderer {
       p.action !== 'bellCast' &&
       p.action !== 'ultCast' &&
       Math.floor(t * 20) % 2 === 0;
+    const armed = this.stage.theme !== 'camp';
+    const wantHeroGlb = p.hero !== 'alina' || !armed;
+    const heroGlbSpec = wantHeroGlb ? resolveHeroFoundrySpec(p.hero, armed) : null;
+    if (heroGlbSpec && !this.heroFoundryInstances.has(heroGlbSpec.id) && !this.heroFoundryLoading.has(heroGlbSpec.id)) {
+      const specId = heroGlbSpec.id;
+      this.heroFoundryLoading.add(specId);
+      void this.foundryActorLoader.loadSpec(heroGlbSpec).then((loaded) => {
+        this.heroFoundryLoading.delete(specId);
+        if (!loaded) return;
+        const glb = loaded.root;
+        const rawBox = new THREE.Box3().setFromObject(glb);
+        const rawH = Math.max(0.25, rawBox.max.y - rawBox.min.y);
+        const normScale = 1.92 / rawH;
+        glb.scale.setScalar(normScale);
+        const scaledBox = new THREE.Box3().setFromObject(glb);
+        let mixer: THREE.AnimationMixer | undefined;
+        let actions: Map<string, THREE.AnimationAction> | undefined;
+        let activeClip: string | undefined;
+        if (loaded.animations.length > 0) {
+          mixer = new THREE.AnimationMixer(glb);
+          actions = new Map<string, THREE.AnimationAction>();
+          for (const clip of loaded.animations) {
+            const key = clip.name.toLowerCase();
+            const act = mixer.clipAction(clip);
+            if (key === 'hurt' || key === 'attack' || key === 'windup' || key === 'dash') {
+              act.setLoop(THREE.LoopOnce, 1);
+              act.clampWhenFinished = true;
+            } else {
+              act.setLoop(THREE.LoopRepeat, Infinity);
+            }
+            actions.set(key, act);
+          }
+          const idleAct = actions.get('idle') ?? actions.values().next().value;
+          if (idleAct) {
+            idleAct.play();
+            activeClip = actions.has('idle') ? 'idle' : loaded.animations[0].name.toLowerCase();
+          }
+        }
+        glb.visible = false;
+        this.scene.add(glb);
+        this.heroFoundryInstances.set(specId, {
+          root: glb,
+          baseY: -scaledBox.min.y,
+          mixer,
+          actions,
+          activeClip,
+          materials: loaded.materials,
+        });
+      });
+    }
+    const activeHeroGlb =
+      heroGlbSpec && this.heroFoundryInstances.has(heroGlbSpec.id)
+        ? this.heroFoundryInstances.get(heroGlbSpec.id)!
+        : null;
+    for (const [hid, inst] of this.heroFoundryInstances.entries()) {
+      inst.root.visible = Boolean(activeHeroGlb && hid === heroGlbSpec?.id) && !blinkHide;
+    }
+    const mixerDt = state.simulationFrozen ? 0 : rawDt;
+    if (activeHeroGlb) {
+      activeHeroGlb.root.position.set(px3, py3 + activeHeroGlb.baseY, pz3);
+      activeHeroGlb.root.rotation.set(0, pFrame.yaw + (p.facing >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5), 0);
+      if (activeHeroGlb.mixer && activeHeroGlb.actions && activeHeroGlb.actions.size > 0) {
+        let desired = 'idle';
+        if (p.action === 'hurt' && activeHeroGlb.actions.has('hurt')) desired = 'hurt';
+        else if (
+          (p.action === 'attack1' ||
+            p.action === 'attack2' ||
+            p.action === 'attack3' ||
+            p.action === 'heavy1' ||
+            p.action === 'heavy2' ||
+            p.action === 'heavyFinisher' ||
+            p.action === 'dashAttack' ||
+            p.action === 'counterStrike' ||
+            p.action === 'launcher' ||
+            p.action === 'airAttack' ||
+            p.action === 'plunge' ||
+            p.action === 'skill' ||
+            p.action === 'aoeCast' ||
+            p.action === 'bellCast' ||
+            p.action === 'ultCast') &&
+          activeHeroGlb.actions.has('attack')
+        ) desired = 'attack';
+        else if (p.action === 'dash' && activeHeroGlb.actions.has('dash')) desired = 'dash';
+        else if (Math.hypot(p.vx || 0, p.vz || 0) > 16) {
+          desired = activeHeroGlb.actions.has('walk') ? 'walk' : activeHeroGlb.actions.has('run') ? 'run' : 'idle';
+        }
+        if (desired !== activeHeroGlb.activeClip) {
+          const prev = activeHeroGlb.activeClip ? activeHeroGlb.actions.get(activeHeroGlb.activeClip) : undefined;
+          const next = activeHeroGlb.actions.get(desired);
+          if (next) {
+            prev?.fadeOut(0.1);
+            next.reset().fadeIn(0.1).play();
+            activeHeroGlb.activeClip = desired;
+          }
+        }
+        activeHeroGlb.mixer.update(mixerDt);
+      }
+    }
+
     const useVoxelAlina =
-      this.alinaMode === 'voxel' && p.hero === 'alina' && Boolean(this.alinaVoxelRig);
+      this.alinaMode === 'voxel' && p.hero === 'alina' && Boolean(this.alinaVoxelRig) && !activeHeroGlb;
     const useHybridAlina =
-      this.alinaMode === 'hybrid' && p.hero === 'alina' && Boolean(this.alinaHybridRig);
-    const useFoundry = this.alinaMode === 'foundry' && p.hero === 'alina' && !!this.foundry?.ready;
+      this.alinaMode === 'hybrid' && p.hero === 'alina' && Boolean(this.alinaHybridRig) && !activeHeroGlb;
+    const useFoundry = this.alinaMode === 'foundry' && p.hero === 'alina' && !!this.foundry?.ready && !activeHeroGlb;
     if (this.foundry) this.foundry.root.visible = useFoundry && !blinkHide;
-    const useAlina3d = useFoundry || useVoxelAlina || useHybridAlina;
+    const useAlina3d = useFoundry || useVoxelAlina || useHybridAlina || Boolean(activeHeroGlb);
     const activeRig = useFoundry ? this.foundry : useHybridAlina
       ? this.alinaHybridRig
       : useVoxelAlina
@@ -5466,7 +5581,7 @@ export class Hd2dSceneRenderer {
         ring.rotation.x = -Math.PI / 2;
         this.scene.add(mesh, shadow, ring);
         const stageBossSpec =
-          e.isBoss ? resolveEnemyFoundrySpec(e.kind, true, this.stage.id) : null;
+          e.isBoss ? resolveEnemyFoundrySpec(e.kind, true, this.stage.id, e.name, e.isBoss) : null;
         let foundryRig: FoundryEnemy | undefined;
         if (!stageBossSpec && (e.kind === 'brigand' || e.kind === 'bossBrigand')) {
           foundryRig = new FoundryEnemy(e.isBoss, Boolean(e.isElite), !this.isSoftwareGl);
@@ -5475,15 +5590,19 @@ export class Hd2dSceneRenderer {
         entry = { mesh, mat, shadow, ring, ringMat, foundryRig };
         this.enemyMeshes.set(e.id, entry);
         // Project Foundry Art Pass IV: lazily swap in authored creature/boss GLB for enemies
-        // without a dedicated FoundryEnemy rig (regular brigands keep FoundryEnemy).
+        // without a dedicated FoundryEnemy rig (regular brigands keep FoundryEnemy fallback).
         if (!foundryRig) {
-          const actorSpec = stageBossSpec ?? resolveEnemyFoundrySpec(e.kind, true, this.stage.id);
+          const actorSpec =
+            stageBossSpec ?? resolveEnemyFoundrySpec(e.kind, true, this.stage.id, e.name, e.isBoss);
           if (actorSpec) {
             const capturedEntry = entry;
             const capturedId = e.id;
             const targetHeight = (e.isBoss ? 2.8 : 1.92) * (e.isElite ? 1.14 : 1.0);
             void this.foundryActorLoader.loadSpec(actorSpec).then((loaded) => {
-              if (!loaded || this.enemyMeshes.get(capturedId) !== capturedEntry) return;
+              if (!loaded || this.enemyMeshes.get(capturedId) !== capturedEntry) {
+                if (loaded) disposeFoundryActorInstance(loaded.root);
+                return;
+              }
               const glb = loaded.root;
               const rawBox = new THREE.Box3().setFromObject(glb);
               const rawH = Math.max(0.25, rawBox.max.y - rawBox.min.y);
@@ -5492,13 +5611,14 @@ export class Hd2dSceneRenderer {
               const scaledBox = new THREE.Box3().setFromObject(glb);
               capturedEntry.foundryGlbBaseY = -scaledBox.min.y;
               capturedEntry.foundryGlb = glb;
+              capturedEntry.foundryMats = loaded.materials;
               if (loaded.animations.length > 0) {
                 const mixer = new THREE.AnimationMixer(glb);
                 const actions = new Map<string, THREE.AnimationAction>();
                 for (const clip of loaded.animations) {
                   const key = clip.name.toLowerCase();
                   const action = mixer.clipAction(clip);
-                  if (key === 'hurt' || key === 'attack' || key === 'volley' || key === 'shockwave') {
+                  if (key === 'hurt' || key === 'attack' || key === 'volley' || key === 'shockwave' || key === 'windup') {
                     action.setLoop(THREE.LoopOnce, 1);
                     action.clampWhenFinished = true;
                   } else {
@@ -5576,6 +5696,29 @@ export class Hd2dSceneRenderer {
         }
       } else if (entry.foundryGlb) {
         const moving = Math.hypot(e.vx || 0, e.vz || 0) > 12;
+        if (entry.foundryMats && entry.foundryMats.length > 0) {
+          for (const gm of entry.foundryMats) {
+            if (e.hitFlash > 0) {
+              gm.emissive.setHex(0xffffff);
+              gm.emissiveIntensity = 1.4;
+            } else if (e.state === 'windup') {
+              gm.emissive.setHex(e.telegraphKind === 'crimson' ? 0xef4444 : 0xfbbf24);
+              gm.emissiveIntensity = 0.65;
+            } else if (e.burnTimer > 0) {
+              gm.emissive.setHex(0xf97316);
+              gm.emissiveIntensity = 0.52;
+            } else if (e.slowTimer > 0) {
+              gm.emissive.setHex(0x38bdf8);
+              gm.emissiveIntensity = 0.48;
+            } else if (e.isElite) {
+              gm.emissive.setHex(0xd97706);
+              gm.emissiveIntensity = 0.16;
+            } else {
+              gm.emissive.setHex(Number(gm.userData.__baseEmissiveHex ?? 0));
+              gm.emissiveIntensity = Number(gm.userData.__baseEmissiveIntensity ?? 0);
+            }
+          }
+        }
         if (entry.foundryMixer && entry.foundryActions && entry.foundryActions.size > 0) {
           let desiredClip = 'idle';
           if (e.hitFlash > 0 || e.state === 'hurt') {
@@ -5583,10 +5726,9 @@ export class Hd2dSceneRenderer {
           } else if (e.state === 'windup') {
             desiredClip = entry.foundryActions.has('windup') ? 'windup' : 'idle';
           } else if (e.state === 'attack') {
-            if (e.isBoss && entry.foundryActions.has('shockwave') && e.attackPattern >= 2) {
-              desiredClip = 'shockwave';
-            } else if (e.isBoss && entry.foundryActions.has('volley') && (e.attackPattern === 1 || Math.abs(p.x - e.x) > 170)) {
-              desiredClip = 'volley';
+            const eventClip = e.lastAttackAnim;
+            if (eventClip && entry.foundryActions.has(eventClip)) {
+              desiredClip = eventClip;
             } else {
               desiredClip = entry.foundryActions.has('attack') ? 'attack' : 'idle';
             }
@@ -5604,7 +5746,7 @@ export class Hd2dSceneRenderer {
               entry.foundryActiveClip = desiredClip;
             }
           }
-          entry.foundryMixer.update(rawDt);
+          entry.foundryMixer.update(mixerDt);
           entry.foundryGlb.visible = true;
           entry.foundryGlb.position.set(ex3, ey3 + (entry.foundryGlbBaseY ?? 0), ez3);
           entry.foundryGlb.rotation.set(0, eFrame.yaw + (e.facing >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5), 0);
@@ -5657,7 +5799,10 @@ export class Hd2dSceneRenderer {
           entry.foundryMixer.stopAllAction();
           if (entry.foundryGlb) entry.foundryMixer.uncacheRoot(entry.foundryGlb);
         }
-        if (entry.foundryGlb) this.scene.remove(entry.foundryGlb);
+        if (entry.foundryGlb) {
+          disposeFoundryActorInstance(entry.foundryGlb);
+          this.scene.remove(entry.foundryGlb);
+        }
         this.scene.remove(entry.mesh, entry.shadow, entry.ring);
         entry.mat.dispose();
         entry.ringMat.dispose();
@@ -7201,7 +7346,18 @@ export class Hd2dSceneRenderer {
         entry.foundryMixer.stopAllAction();
         if (entry.foundryGlb) entry.foundryMixer.uncacheRoot(entry.foundryGlb);
       }
+      if (entry.foundryGlb) disposeFoundryActorInstance(entry.foundryGlb);
     }
+    for (const inst of this.heroFoundryInstances.values()) {
+      if (inst.mixer) {
+        inst.mixer.stopAllAction();
+        inst.mixer.uncacheRoot(inst.root);
+      }
+      disposeFoundryActorInstance(inst.root);
+      this.scene.remove(inst.root);
+    }
+    this.heroFoundryInstances.clear();
+    this.heroFoundryLoading.clear();
     this.foundryActorLoader.dispose();
     this.foundry?.dispose();
     foundryAssetRegistry.disposeUnused();

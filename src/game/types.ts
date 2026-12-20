@@ -562,6 +562,7 @@ export interface EnemyEntity {
   state: 'idle' | 'patrol' | 'chase' | 'windup' | 'attack' | 'recover' | 'hurt' | 'dead';
   stateTimer: number;
   attackPattern: number;
+  lastAttackAnim?: 'attack' | 'volley' | 'shockwave';
   hitFlash: number;
   slowTimer: number;
   burnTimer: number;

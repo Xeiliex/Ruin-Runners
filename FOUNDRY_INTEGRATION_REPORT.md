@@ -59,4 +59,26 @@ Staged **14 new GLBs** read-only from `/Users/wintercoker/Desktop/Project-Foundr
 - **Heroes (`public/assets/foundry/characters/`):** `alina_runner`, `alina_runner_armed`, `garren_knight`, `garren_knight_armed`, `sareth_ranger`, `sareth_ranger_armed`, `vespera_firebinder`, `vespera_firebinder_armed`
 - **Creatures (`public/assets/foundry/creatures/`):** `scavenger_brigand_ivb`, `valen_crossbowman`, `iron_choir_shieldbearer`, `iron_choir_bell_cultist`, `rogue_collegium_pyromancer`, `fen_wisp`
 - **Registry & Verification:** Added [FoundryActorRegistry.ts](file:///Users/wintercoker/Desktop/Ruin-Runners-main/src/game/rendering/FoundryActorRegistry.ts) (lazy caching, full geometry/material/texture `dispose()`, `generation` stale-async guard) and [verifyFoundryActors.ts](file:///Users/wintercoker/Desktop/Ruin-Runners-main/src/game/verifyFoundryActors.ts) (**5/5 PASS**, all **15/15** hero & creature GLBs valid glTF v2).
-- **Combined Foundry Runtime Inventory:** **41/41 verified GLBs (`21.22 MB` total)** — `14` Battle Scars + `6` Material Identity + `6` Campaign Landmarks + `15` Heroes & Creatures.
+- **Combined Foundry Runtime Inventory:** **59/59 verified GLBs** (`14` Battle Scars + `6` Material Identity + `6` Campaign Landmarks + `33` registered Hero, Creature & Boss actors, `14.99 MB` actor pool).
+
+## 7. Art Pass IV Acceptance — Full 12/12 Boss Roster, Hero Wiring & Animation Sync (`4af34be` + corrections checkpoint)
+- **Final 3 Campaign Bosses Staged (SHA-256 verified against `Finale-IVC-QA.json`):**
+  - `archive_sentinel_vex_echo.glb` (`bellmarch-archives`, `Archive Sentinel Vex-Echo`, `bossInquisitor`, `5364` tris, `7` clips incl. `Shockwave`)
+  - `prelate_marshal_cael.glb` (`iron-choir-bastion`, `Prelate-Marshal Cael`, `bossInquisitor`, `3532` tris, `7` clips incl. `Shockwave`)
+  - `hollow_ridge_stalker.glb` (`alderbrook-ridge`, `Hollow Ridge-Stalker`, `bossStalker`, `1908` tris, `6` clips, custom quadruped rig with `WeaponGrip` jaw socket)
+- **Strict Named Boss Eligibility (`FoundryActorRegistry.ts`):** `resolveEnemyFoundrySpec()` now requires `isBoss !== false`, matching `stageId`, AND matching `bossName` for all 12 named campaign bosses — preventing leakage into ordinary enemies, under-crypt guardians, dev substitutes, or Boss Rush (`Choir Gauntlet Triad`).
+- **Hero Integration (`Hd2dSceneRenderer.ts`):** Armed/unarmed Foundry heroes (`garren`, `sareth`, `vespera`, plus unarmed camp `alina_runner`) lazily load via `resolveHeroFoundrySpec(p.hero, armed)` with `THREE.AnimationMixer` while preserving `AlinaCombatV2` as the default armed combat hero for Alina. `GameEngine.ts` now passes `this.player.hero` (not hardcoded `'alina'`) to `resolveEquipmentVisualFromSave()`.
+- **Request Deduplication & Per-Instance Materials (`FoundryActorRegistry.ts`):** Added in-flight `Promise` deduplication map (`inFlight`), `SkeletonUtils.clone()` per-instance skeletons, cloned `MeshStandardMaterial[]` per actor with base emissive/color saved in `userData`, and `disposeFoundryActorInstance()` for leak-free cleanup.
+- **Animation & Status Feedback (`types.ts`, `GameEngine.ts`, `Hd2dSceneRenderer.ts`):**
+  - Added `EnemyEntity.lastAttackAnim?: 'attack' | 'volley' | 'shockwave'` captured inside `executeEnemyAttack()` **before** `e.attackPattern += 1`, preserving the Inquisitor's repeating dash → volley → shockwave sequence.
+  - `windup` clips clamp (`LoopOnce`, `clampWhenFinished = true`) to hold windup poses until execution.
+  - Added `simulationFrozen?: boolean` to `renderFrame()` so hero and enemy `AnimationMixer.update()` freeze strictly during pause, tactical pause, and paused turn-based planning.
+  - Restored per-instance hit flash, crimson/gold windup telegraph, burn, slow, and elite emissive tinting on cloned GLB materials.
+- **Automated Verification Results:**
+  - `npm run lint` (`tsc --noEmit`): **PASS** (0 errors)
+  - `verifyFoundryActors.ts`: **7/7 PASS** (`33/33` valid glTF v2, `12/12` enemies, `12/12` strictly gated bosses, `24/24` rigged animation clip checks + `Shockwave` on Mael/Vex-Echo/Cael + `WeaponGrip` on Ridge-Stalker)
+  - `verifyFoundryLandmarks.ts`: **6/6 PASS** (`6/6` landmarks, `6.06 MB`)
+  - `verifyFoundryDamageLoader.ts`: **8/8 PASS** (`20/20` damage GLBs, `7.90 MB`)
+  - `npm run build`: **PASS** (`vite build` in `522ms`)
+- **Open Manual Acceptance Items:**
+  - Interactive 10-minute browser performance capture (comparing against historical `119.8` avg FPS, `81.9` 1% low, `9/10 ms` P95/P99 baseline) and live gameplay screenshots of all 4 heroes, mixed encounters, and final 3 bosses remain pending direct browser capture. No synthetic metrics have been substituted.

@@ -6190,9 +6190,11 @@ export class GameEngine {
     } else if (e.kind === 'bossInquisitor') {
       const pat = e.attackPattern % 3;
       if (pat === 0) {
+        e.lastAttackAnim = 'attack';
         e.vx = e.facing * 490;
         e.vz = vzAim * 260;
       } else if (pat === 1) {
+        e.lastAttackAnim = 'volley';
         const spreads = e.phase >= 2 ? [-0.28, -0.14, 0, 0.14, 0.28] : [-0.18, 0, 0.18];
         for (const s of spreads) {
           const ang = (e.facing === 1 ? 0 : Math.PI) + s;
@@ -6216,6 +6218,7 @@ export class GameEngine {
           });
         }
       } else {
+        e.lastAttackAnim = 'shockwave';
         this.particles.push({
           x: e.x,
           y: e.y - 54,
@@ -6236,6 +6239,7 @@ export class GameEngine {
         }
       }
     } else if (e.isBoss && e.attackPattern % 2 === 1) {
+      e.lastAttackAnim = 'volley';
       const count = e.phase >= 2 ? 3 : 2;
       for (let k = 0; k < count; k++) {
         this.spawnProjectile({
@@ -6258,6 +6262,7 @@ export class GameEngine {
         });
       }
     } else {
+      e.lastAttackAnim = 'attack';
       e.vx = e.facing * (e.isBoss ? 475 : 320);
       e.vz = vzAim * 210;
     }
@@ -7177,7 +7182,8 @@ export class GameEngine {
       cameraFocusX: this.camPunchFocusX,
       cameraFocusZ: this.camPunchFocusZ,
       envState: this.envState,
-      heroEquipment: resolveEquipmentVisualFromSave(this.save, 'alina', auraColor),
+      heroEquipment: resolveEquipmentVisualFromSave(this.save, this.player.hero, auraColor),
+      simulationFrozen: this.paused || this.tacticalPaused || this.combatSim.isPaused(),
     });
   }
 }

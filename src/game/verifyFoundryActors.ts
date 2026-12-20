@@ -10,8 +10,8 @@ import {
 
 /**
  * Automated Verification Suite — Project Foundry Hero, Creature & Boss GLBs.
- * Validates all 8 hero GLBs (armed/unarmed) + 13 creature GLBs + 9 boss GLBs (30 registered total)
- * as real glTF v2 binaries with non-empty meshes, materials, and embedded animation clips.
+ * Validates all 8 hero GLBs (armed/unarmed) + 13 creature GLBs + 12 boss GLBs (33 registered total)
+ * as real glTF v2 binaries with non-empty meshes, materials, strict boss eligibility, and embedded animation clips.
  * Run with: npx tsx src/game/verifyFoundryActors.ts
  */
 
@@ -37,6 +37,7 @@ function inspectGlb(buf: Buffer) {
     meshes?: unknown[];
     materials?: unknown[];
     animations?: { name?: string }[];
+    nodes?: { name?: string }[];
   };
 }
 
@@ -85,39 +86,55 @@ assert(
 );
 
 assert(
-  resolveEnemyFoundrySpec('bossBrigand', true, 'mossbound-tollhouse')?.id === 'cutthroat_vey' &&
-    resolveEnemyFoundrySpec('bossBrigand', true, 'ironback-watchtower')?.id === 'sergeant_harsk' &&
-    resolveEnemyFoundrySpec('bossHound', true, 'sunken-granary')?.id === 'mire_hound_garm' &&
-    resolveEnemyFoundrySpec('bossBrigand', true, 'vaelor-highlands')?.id === 'envoy_captain_dorel' &&
-    resolveEnemyFoundrySpec('bossWarden', true, 'salt-causeway')?.id === 'fen_reaver_skald' &&
-    resolveEnemyFoundrySpec('bossBrute', true, 'scar-outer-rim')?.id === 'foundry_colossus_orin' &&
-    resolveEnemyFoundrySpec('bossWarden', true, 'drowned-abbey')?.id === 'abbey_warden_vael' &&
-    resolveEnemyFoundrySpec('bossBrute', true, 'ashen-kiln')?.id === 'kiln_keeper_brakk' &&
-    resolveEnemyFoundrySpec('bossInquisitor', true, 'oakhaven-cellars')?.id === 'auditor_inquisitor_mael' &&
-    resolveEnemyFoundrySpec('bossBrigand', true, 'unknown-stage') === null,
-  '4. All 9/9 stage-specific bosses resolve cleanly'
+  resolveEnemyFoundrySpec('bossBrigand', true, 'mossbound-tollhouse', 'Cutthroat Vey', true)?.id === 'cutthroat_vey' &&
+    resolveEnemyFoundrySpec('bossBrigand', true, 'ironback-watchtower', 'Sergeant Harsk', true)?.id === 'sergeant_harsk' &&
+    resolveEnemyFoundrySpec('bossHound', true, 'sunken-granary', 'Mire-Hound Garm', true)?.id === 'mire_hound_garm' &&
+    resolveEnemyFoundrySpec('bossBrigand', true, 'vaelor-highlands', 'Envoy-Captain Dorel', true)?.id === 'envoy_captain_dorel' &&
+    resolveEnemyFoundrySpec('bossWarden', true, 'salt-causeway', 'Fen-Reaver Skald', true)?.id === 'fen_reaver_skald' &&
+    resolveEnemyFoundrySpec('bossBrute', true, 'scar-outer-rim', 'Foundry-Colossus Orin', true)?.id === 'foundry_colossus_orin' &&
+    resolveEnemyFoundrySpec('bossWarden', true, 'drowned-abbey', 'Abbey Warden Vael', true)?.id === 'abbey_warden_vael' &&
+    resolveEnemyFoundrySpec('bossBrute', true, 'ashen-kiln', 'Kiln-Keeper Brakk', true)?.id === 'kiln_keeper_brakk' &&
+    resolveEnemyFoundrySpec('bossInquisitor', true, 'oakhaven-cellars', 'Auditor-Inquisitor Mael', true)?.id === 'auditor_inquisitor_mael' &&
+    resolveEnemyFoundrySpec('bossInquisitor', true, 'bellmarch-archives', 'Archive Sentinel Vex-Echo', true)?.id === 'archive_sentinel_vex_echo' &&
+    resolveEnemyFoundrySpec('bossInquisitor', true, 'iron-choir-bastion', 'Prelate-Marshal Cael', true)?.id === 'prelate_marshal_cael' &&
+    resolveEnemyFoundrySpec('bossStalker', true, 'alderbrook-ridge', 'Hollow Ridge-Stalker', true)?.id === 'hollow_ridge_stalker' &&
+    // Negative eligibility checks: wrong boss name, Boss Rush, non-boss, wrong stage
+    resolveEnemyFoundrySpec('bossInquisitor', true, 'bellmarch-archives', 'Choir Gauntlet Triad', true) === null &&
+    resolveEnemyFoundrySpec('bossBrigand', true, 'mossbound-tollhouse', 'Cutthroat Vey', false) === null &&
+    resolveEnemyFoundrySpec('bossStalker', true, 'ironback-watchtower', 'Hollow Ridge-Stalker', true) === null &&
+    resolveEnemyFoundrySpec('bossBrigand', true, 'unknown-stage', 'Unknown', true) === null,
+  '4. All 12/12 named campaign bosses resolve strictly by stageId + bossName + isBoss'
 );
 
 let animatedCount = 0;
-let maelHasShockwave = false;
+const shockwaveIds = new Set<string>();
+let stalkerHasWeaponGrip = false;
 for (const spec of FOUNDRY_ENEMY_SPECS) {
   if (spec.id === 'scavenger_brigand') continue;
   const fp = path.resolve(process.cwd(), 'public', spec.url.replace(/^\//, ''));
   const gltf = inspectGlb(fs.readFileSync(fp));
   const clipNames = (gltf?.animations ?? []).map((a) => (a.name ?? '').toLowerCase());
   if (clipNames.includes('idle') && clipNames.includes('attack')) animatedCount++;
-  if (spec.id === 'auditor_inquisitor_mael' && clipNames.includes('shockwave')) {
-    maelHasShockwave = true;
+  if (clipNames.includes('shockwave')) shockwaveIds.add(spec.id);
+  if (
+    spec.id === 'hollow_ridge_stalker' &&
+    (gltf?.nodes ?? []).some((n) => n.name === 'WeaponGrip')
+  ) {
+    stalkerHasWeaponGrip = true;
   }
 }
 assert(
-  animatedCount === FOUNDRY_ENEMY_SPECS.length - 1 && maelHasShockwave,
-  `5. All ${animatedCount}/${FOUNDRY_ENEMY_SPECS.length - 1} rigged creature & boss GLBs embed Idle/Attack clips (+ Shockwave on Mael)`
+  animatedCount === FOUNDRY_ENEMY_SPECS.length - 1 &&
+    shockwaveIds.has('auditor_inquisitor_mael') &&
+    shockwaveIds.has('archive_sentinel_vex_echo') &&
+    shockwaveIds.has('prelate_marshal_cael') &&
+    stalkerHasWeaponGrip,
+  `5. All ${animatedCount}/${FOUNDRY_ENEMY_SPECS.length - 1} rigged creature & boss GLBs embed Idle/Attack clips (Shockwave on Mael/Vex-Echo/Cael, WeaponGrip on Ridge-Stalker)`
 );
 
 const loader = new FoundryActorLoader();
-assert(loader.getCacheSize() === 0, '6. FoundryActorLoader starts empty (lazy load)');
+assert(loader.getCacheSize() === 0 && loader.getInFlightCount() === 0, '6. FoundryActorLoader starts empty (0 cached, 0 in-flight)');
 loader.dispose();
-assert(loader.getCacheSize() === 0, '7. dispose() clears cache cleanly');
+assert(loader.getCacheSize() === 0 && loader.getInFlightCount() === 0, '7. dispose() clears cache and in-flight map cleanly');
 
 console.log(`\nALL ${passed} FOUNDRY ACTOR CHECKS PASSED!`);

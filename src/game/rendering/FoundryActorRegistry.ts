@@ -18,6 +18,7 @@ export interface FoundryActorSpec {
   armed?: boolean;
   enemyKind?: EnemyKind;
   stageId?: string;
+  bossName?: string;
   url: string;
   note: string;
 }
@@ -49,18 +50,22 @@ export const FOUNDRY_ENEMY_SPECS: readonly FoundryActorSpec[] = [
   { id: 'cellar_ghoul', role: 'enemy', enemyKind: 'ghoul', url: '/assets/foundry/creatures/cellar_ghoul.glb', note: 'Cellar ghoul (Ruins IV-B)' },
   { id: 'abbey_husk', role: 'enemy', enemyKind: 'husk', url: '/assets/foundry/creatures/abbey_husk.glb', note: 'Abbey husk (Ruins IV-B)' },
   { id: 'valen_deserter', role: 'enemy', enemyKind: 'deserter', url: '/assets/foundry/creatures/valen_deserter.glb', note: 'Valen deserter (Ruins IV-B)' },
-  // Bosses IV-C (stage-specific)
-  { id: 'cutthroat_vey', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'mossbound-tollhouse', url: '/assets/foundry/creatures/cutthroat_vey.glb', note: 'Boss: Cutthroat Vey (Mossbound Tollhouse)' },
-  { id: 'mire_hound_garm', role: 'enemy', enemyKind: 'bossHound', stageId: 'sunken-granary', url: '/assets/foundry/creatures/mire_hound_garm.glb', note: 'Boss: Mire-Hound Garm (Sunken Granary)' },
-  { id: 'sergeant_harsk', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'ironback-watchtower', url: '/assets/foundry/creatures/sergeant_harsk.glb', note: 'Boss: Sergeant Harsk (Ironback Watchtower)' },
+  // Bosses IV-C (stage-specific + named campaign boss eligibility)
+  { id: 'cutthroat_vey', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'mossbound-tollhouse', bossName: 'Cutthroat Vey', url: '/assets/foundry/creatures/cutthroat_vey.glb', note: 'Boss: Cutthroat Vey (Mossbound Tollhouse)' },
+  { id: 'mire_hound_garm', role: 'enemy', enemyKind: 'bossHound', stageId: 'sunken-granary', bossName: 'Mire-Hound Garm', url: '/assets/foundry/creatures/mire_hound_garm.glb', note: 'Boss: Mire-Hound Garm (Sunken Granary)' },
+  { id: 'sergeant_harsk', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'ironback-watchtower', bossName: 'Sergeant Harsk', url: '/assets/foundry/creatures/sergeant_harsk.glb', note: 'Boss: Sergeant Harsk (Ironback Watchtower)' },
   // Rim IV-C (stage-specific bosses)
-  { id: 'envoy_captain_dorel', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'vaelor-highlands', url: '/assets/foundry/creatures/envoy_captain_dorel.glb', note: 'Boss: Envoy-Captain Dorel (Vaelor Highlands)' },
-  { id: 'fen_reaver_skald', role: 'enemy', enemyKind: 'bossWarden', stageId: 'salt-causeway', url: '/assets/foundry/creatures/fen_reaver_skald.glb', note: 'Boss: Fen-Reaver Skald (Salt Causeway)' },
-  { id: 'foundry_colossus_orin', role: 'enemy', enemyKind: 'bossBrute', stageId: 'scar-outer-rim', url: '/assets/foundry/creatures/foundry_colossus_orin.glb', note: 'Boss: Foundry-Colossus Orin (Scar Outer Rim)' },
+  { id: 'envoy_captain_dorel', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'vaelor-highlands', bossName: 'Envoy-Captain Dorel', url: '/assets/foundry/creatures/envoy_captain_dorel.glb', note: 'Boss: Envoy-Captain Dorel (Vaelor Highlands)' },
+  { id: 'fen_reaver_skald', role: 'enemy', enemyKind: 'bossWarden', stageId: 'salt-causeway', bossName: 'Fen-Reaver Skald', url: '/assets/foundry/creatures/fen_reaver_skald.glb', note: 'Boss: Fen-Reaver Skald (Salt Causeway)' },
+  { id: 'foundry_colossus_orin', role: 'enemy', enemyKind: 'bossBrute', stageId: 'scar-outer-rim', bossName: 'Foundry-Colossus Orin', url: '/assets/foundry/creatures/foundry_colossus_orin.glb', note: 'Boss: Foundry-Colossus Orin (Scar Outer Rim)' },
   // Wardens IV-C (stage-specific bosses)
-  { id: 'abbey_warden_vael', role: 'enemy', enemyKind: 'bossWarden', stageId: 'drowned-abbey', url: '/assets/foundry/creatures/abbey_warden_vael.glb', note: 'Boss: Abbey Warden Vael (Drowned Abbey)' },
-  { id: 'kiln_keeper_brakk', role: 'enemy', enemyKind: 'bossBrute', stageId: 'ashen-kiln', url: '/assets/foundry/creatures/kiln_keeper_brakk.glb', note: 'Boss: Kiln-Keeper Brakk (Ashen Kiln)' },
-  { id: 'auditor_inquisitor_mael', role: 'enemy', enemyKind: 'bossInquisitor', stageId: 'oakhaven-cellars', url: '/assets/foundry/creatures/auditor_inquisitor_mael.glb', note: 'Boss: Auditor-Inquisitor Mael (Oakhaven Cellars)' },
+  { id: 'abbey_warden_vael', role: 'enemy', enemyKind: 'bossWarden', stageId: 'drowned-abbey', bossName: 'Abbey Warden Vael', url: '/assets/foundry/creatures/abbey_warden_vael.glb', note: 'Boss: Abbey Warden Vael (Drowned Abbey)' },
+  { id: 'kiln_keeper_brakk', role: 'enemy', enemyKind: 'bossBrute', stageId: 'ashen-kiln', bossName: 'Kiln-Keeper Brakk', url: '/assets/foundry/creatures/kiln_keeper_brakk.glb', note: 'Boss: Kiln-Keeper Brakk (Ashen Kiln)' },
+  { id: 'auditor_inquisitor_mael', role: 'enemy', enemyKind: 'bossInquisitor', stageId: 'oakhaven-cellars', bossName: 'Auditor-Inquisitor Mael', url: '/assets/foundry/creatures/auditor_inquisitor_mael.glb', note: 'Boss: Auditor-Inquisitor Mael (Oakhaven Cellars)' },
+  // Finale IV-C (final 3 campaign bosses — 12/12 complete)
+  { id: 'archive_sentinel_vex_echo', role: 'enemy', enemyKind: 'bossInquisitor', stageId: 'bellmarch-archives', bossName: 'Archive Sentinel Vex-Echo', url: '/assets/foundry/creatures/archive_sentinel_vex_echo.glb', note: 'Boss: Archive Sentinel Vex-Echo (Bellmarch Archives)' },
+  { id: 'prelate_marshal_cael', role: 'enemy', enemyKind: 'bossInquisitor', stageId: 'iron-choir-bastion', bossName: 'Prelate-Marshal Cael', url: '/assets/foundry/creatures/prelate_marshal_cael.glb', note: 'Boss: Prelate-Marshal Cael (Iron Choir Bastion)' },
+  { id: 'hollow_ridge_stalker', role: 'enemy', enemyKind: 'bossStalker', stageId: 'alderbrook-ridge', bossName: 'Hollow Ridge-Stalker', url: '/assets/foundry/creatures/hollow_ridge_stalker.glb', note: 'Boss: Hollow Ridge-Stalker (Alderbrook Ridge)' },
 ];
 
 export function resolveHeroFoundrySpec(heroId: HeroId, armed = true): FoundryActorSpec | null {
@@ -74,15 +79,22 @@ export function resolveHeroFoundrySpec(heroId: HeroId, armed = true): FoundryAct
 export function resolveEnemyFoundrySpec(
   kind: EnemyKind,
   preferLatest = true,
-  stageId?: string
+  stageId?: string,
+  bossName?: string,
+  isBoss?: boolean
 ): FoundryActorSpec | null {
-  if (stageId) {
-    const stageMatch = FOUNDRY_ENEMY_SPECS.find(
-      (s) => s.enemyKind === kind && s.stageId === stageId
+  if (isBoss !== false && stageId && bossName) {
+    const namedBossMatch = FOUNDRY_ENEMY_SPECS.find(
+      (s) =>
+        s.enemyKind === kind &&
+        s.stageId === stageId &&
+        s.bossName === bossName
     );
-    if (stageMatch) return stageMatch;
+    if (namedBossMatch) return namedBossMatch;
   }
-  const matches = FOUNDRY_ENEMY_SPECS.filter((s) => s.enemyKind === kind && !s.stageId);
+  const matches = FOUNDRY_ENEMY_SPECS.filter(
+    (s) => s.enemyKind === kind && !s.stageId && !s.bossName
+  );
   if (matches.length === 0) return null;
   return preferLatest ? matches[matches.length - 1] : matches[0];
 }
@@ -90,10 +102,27 @@ export function resolveEnemyFoundrySpec(
 export interface LoadedFoundryActor {
   root: THREE.Group;
   animations: THREE.AnimationClip[];
+  materials: THREE.MeshStandardMaterial[];
+}
+
+export function disposeFoundryActorInstance(root: THREE.Object3D): void {
+  const seen = new Set<THREE.Material>();
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (m && !seen.has(m)) {
+          seen.add(m);
+          m.dispose();
+        }
+      }
+    }
+  });
 }
 
 export class FoundryActorLoader {
-  private readonly parsedCache = new Map<string, LoadedFoundryActor>();
+  private readonly parsedCache = new Map<string, Omit<LoadedFoundryActor, 'materials'>>();
+  private readonly inFlight = new Map<string, Promise<Omit<LoadedFoundryActor, 'materials'> | null>>();
   private readonly gltfLoader = new GLTFLoader();
   private generation = 0;
 
@@ -101,70 +130,114 @@ export class FoundryActorLoader {
     return this.parsedCache.size;
   }
 
-  private instantiate(template: LoadedFoundryActor): LoadedFoundryActor {
+  public getInFlightCount(): number {
+    return this.inFlight.size;
+  }
+
+  private instantiate(template: Omit<LoadedFoundryActor, 'materials'>): LoadedFoundryActor {
     const cloned = cloneSkinned(template.root) as THREE.Group;
-    return { root: cloned, animations: template.animations };
+    const matMap = new Map<THREE.Material, THREE.Material>();
+    const instanceMats: THREE.MeshStandardMaterial[] = [];
+    cloned.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material) {
+        const cloneMat = (m: THREE.Material): THREE.Material => {
+          const existing = matMap.get(m);
+          if (existing) return existing;
+          const c = m.clone();
+          matMap.set(m, c);
+          if (c instanceof THREE.MeshStandardMaterial) {
+            c.userData.__baseEmissiveHex = c.emissive.getHex();
+            c.userData.__baseEmissiveIntensity = c.emissiveIntensity;
+            c.userData.__baseColorHex = c.color.getHex();
+            instanceMats.push(c);
+          }
+          return c;
+        };
+        if (Array.isArray(obj.material)) {
+          obj.material = obj.material.map(cloneMat);
+        } else {
+          obj.material = cloneMat(obj.material);
+        }
+      }
+    });
+    return { root: cloned, animations: template.animations, materials: instanceMats };
   }
 
   public async loadSpec(spec: FoundryActorSpec): Promise<LoadedFoundryActor | null> {
     const cached = this.parsedCache.get(spec.id);
     if (cached) return this.instantiate(cached);
 
-    const gen = this.generation;
-    try {
-      const res = await fetch(spec.url);
-      if (!res.ok || gen !== this.generation) {
-        if (!res.ok) console.warn(`[FoundryActor] HTTP ${res.status} loading ${spec.url}`);
-        return null;
-      }
-      const buf = await res.arrayBuffer();
-      if (gen !== this.generation) return null;
-      const loaded = await new Promise<LoadedFoundryActor | null>((resolve) => {
-        this.gltfLoader.parse(
-          buf,
-          '',
-          (gltf) => {
-            if (gen !== this.generation) {
-              resolve(null);
-              return;
-            }
-            const g = gltf.scene;
-            let meshes = 0;
-            g.traverse((obj) => {
-              if (obj instanceof THREE.Mesh && obj.geometry && obj.material) {
-                meshes++;
-                obj.castShadow = true;
-                obj.receiveShadow = true;
-                obj.frustumCulled = true;
-              }
-            });
-            const box = new THREE.Box3().setFromObject(g);
-            if (meshes === 0 || box.isEmpty() || !Number.isFinite(box.min.y)) {
-              console.warn(`[FoundryActor] Invalid geometry bounds in ${spec.id} (meshes=${meshes})`);
-              resolve(null);
-              return;
-            }
-            const animations = gltf.animations ?? [];
-            console.info(`[FoundryActor] loaded ${spec.id} (${meshes} meshes, ${animations.length} clips)`);
-            const entry: LoadedFoundryActor = { root: g, animations };
-            this.parsedCache.set(spec.id, entry);
-            resolve(entry);
-          },
-          (err) => {
-            console.warn(`[FoundryActor] parse failed for ${spec.id}:`, err);
-            resolve(null);
-          }
-        );
-      });
-      return loaded ? this.instantiate(loaded) : null;
-    } catch (err) {
-      console.warn(`[FoundryActor] fetch error for ${spec.id}:`, err);
-      return null;
+    const existingPromise = this.inFlight.get(spec.id);
+    if (existingPromise) {
+      const resolved = await existingPromise;
+      return resolved ? this.instantiate(resolved) : null;
     }
+
+    const gen = this.generation;
+    const promise = (async (): Promise<Omit<LoadedFoundryActor, 'materials'> | null> => {
+      try {
+        const res = await fetch(spec.url);
+        if (!res.ok || gen !== this.generation) {
+          if (!res.ok) console.warn(`[FoundryActor] HTTP ${res.status} loading ${spec.url}`);
+          return null;
+        }
+        const buf = await res.arrayBuffer();
+        if (gen !== this.generation) return null;
+        return await new Promise<Omit<LoadedFoundryActor, 'materials'> | null>((resolve) => {
+          this.gltfLoader.parse(
+            buf,
+            '',
+            (gltf) => {
+              if (gen !== this.generation) {
+                resolve(null);
+                return;
+              }
+              const g = gltf.scene;
+              let meshes = 0;
+              g.traverse((obj) => {
+                if (obj instanceof THREE.Mesh && obj.geometry && obj.material) {
+                  meshes++;
+                  obj.castShadow = true;
+                  obj.receiveShadow = true;
+                  obj.frustumCulled = true;
+                }
+              });
+              const box = new THREE.Box3().setFromObject(g);
+              if (meshes === 0 || box.isEmpty() || !Number.isFinite(box.min.y)) {
+                console.warn(`[FoundryActor] Invalid geometry bounds in ${spec.id} (meshes=${meshes})`);
+                resolve(null);
+                return;
+              }
+              const animations = gltf.animations ?? [];
+              console.info(`[FoundryActor] loaded ${spec.id} (${meshes} meshes, ${animations.length} clips)`);
+              const entry = { root: g, animations };
+              this.parsedCache.set(spec.id, entry);
+              resolve(entry);
+            },
+            (err) => {
+              console.warn(`[FoundryActor] parse failed for ${spec.id}:`, err);
+              resolve(null);
+            }
+          );
+        });
+      } catch (err) {
+        console.warn(`[FoundryActor] fetch error for ${spec.id}:`, err);
+        return null;
+      } finally {
+        if (gen === this.generation) {
+          this.inFlight.delete(spec.id);
+        }
+      }
+    })();
+
+    this.inFlight.set(spec.id, promise);
+    const loaded = await promise;
+    return loaded ? this.instantiate(loaded) : null;
   }
 
   public dispose() {
     this.generation += 1;
+    this.inFlight.clear();
     const disposedGeo = new Set<THREE.BufferGeometry>();
     const disposedMat = new Set<THREE.Material>();
     const disposedTex = new Set<THREE.Texture>();
