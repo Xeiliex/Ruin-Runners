@@ -62,13 +62,13 @@ assert(
 );
 
 assert(
-  resolveHeroFoundrySpec('alina', true)?.id === 'alina_runner_va' &&
+  resolveHeroFoundrySpec('alina', true)?.id === 'alina_runner_va2' &&
     resolveHeroFoundrySpec('alina', true, false)?.id === 'alina_runner_armed' &&
     resolveHeroFoundrySpec('garren', false)?.id === 'garren_knight' &&
-    resolveHeroFoundrySpec('garren', true)?.id === 'garren_knight_va' &&
-    resolveHeroFoundrySpec('sareth', true)?.id === 'sareth_ranger_va' &&
-    resolveHeroFoundrySpec('vespera', true)?.id === 'vespera_firebinder_va',
-  '2. All 4 canonical heroes resolve latest V-A (armed) with Art Pass IV & unarmed fallbacks intact'
+    resolveHeroFoundrySpec('garren', true)?.id === 'garren_knight_va2' &&
+    resolveHeroFoundrySpec('sareth', true)?.id === 'sareth_ranger_va2' &&
+    resolveHeroFoundrySpec('vespera', true)?.id === 'vespera_firebinder_va2',
+  '2. All 4 canonical heroes resolve latest V-A2 (armed) with V-A, Art Pass IV & unarmed fallbacks intact'
 );
 
 assert(
@@ -148,6 +148,10 @@ const vaSignatures: Record<string, string> = {
   garren_knight_va: 'shieldbreakerslam',
   sareth_ranger_va: 'volleyofredgap',
   vespera_firebinder_va: 'emberbarrage',
+  alina_runner_va2: 'cinderlunge',
+  garren_knight_va2: 'shieldbreakerslam',
+  sareth_ranger_va2: 'volleyofredgap',
+  vespera_firebinder_va2: 'emberbarrage',
 };
 for (const spec of FOUNDRY_HERO_SPECS) {
   const fp = path.resolve(process.cwd(), 'public', spec.url.replace(/^\//, ''));
@@ -162,8 +166,8 @@ for (const spec of FOUNDRY_HERO_SPECS) {
   }
 }
 assert(
-  heroClipValid === FOUNDRY_HERO_SPECS.length && vaHeroValid === 4,
-  `8. All ${heroClipValid}/${FOUNDRY_HERO_SPECS.length} hero GLBs embed Idle/Run/Slash & ${vaHeroValid}/4 V-A heroes embed signature skills + Combo/Guard/Hurt`
+  heroClipValid === FOUNDRY_HERO_SPECS.length && vaHeroValid === 8,
+  `8. All ${heroClipValid}/${FOUNDRY_HERO_SPECS.length} hero GLBs embed Idle/Run/Slash & ${vaHeroValid}/8 V-A/V-A2 heroes embed signature skills + Combo/Guard/Hurt`
 );
 
 // Check 9: Default standard Brigand uses scavenger_brigand_ivb.glb with fallback preserved

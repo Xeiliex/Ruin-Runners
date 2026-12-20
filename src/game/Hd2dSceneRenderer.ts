@@ -670,6 +670,7 @@ export class Hd2dSceneRenderer {
   private skyBackdropGroup: THREE.Group | null = null;
   private classicBenchmarkGroup: THREE.Group | null = null;
   private volumetricBenchmarkRenderer: VoxelRenderer | null = null;
+  private platformVoxelRenderer: VoxelRenderer | null = null;
   private voxelDestruction: VoxelDestructionSystem | null = null;
   private foundryEnvGroup: THREE.Group | null = null;
   private foundryEnvInstances: FoundryAssetInstance[] = [];
@@ -2166,6 +2167,76 @@ export class Hd2dSceneRenderer {
       feMesh.rotation.x = -Math.PI / 2;
       feMesh.position.set(fePos.x, 0.018, fePos.z);
       this.scene.add(fpMesh, feMesh);
+    }
+
+    // 5b. Project Volumetric — Integrate elevated platforms into real voxel architecture & story dressing
+    if (platforms.length > 0) {
+      const arch = getTollhouseArchitectureKit();
+      const story = getTollhouseStoryProps();
+      const pvr = new VoxelRenderer('PlatformVoxelStructure');
+      const platPlacements: VoxelPlacement[] = [];
+      const castP = !this.isSoftwareGl;
+      const recvP = !this.isSoftwareGl;
+      platforms.forEach((plat, idx) => {
+        const pw = plat.w * WORLD_SCALE;
+        const px = (plat.x + plat.w * 0.5) * WORLD_SCALE;
+        const topY = this.to3dY(plat.y);
+        const pf = this.stagePath.sample(px);
+        const placeLocal = (
+          asset: (typeof arch.pillars)[number],
+          sOff: number,
+          y: number,
+          lat: number,
+          rotOff = 0,
+          scale = 1
+        ) => {
+          const s = px + sOff;
+          const wp = this.pathPos(s, y, lat);
+          platPlacements.push({
+            asset,
+            position: [wp.x, wp.y, wp.z],
+            rotationY: pf.yaw + rotOff,
+            scale,
+            castShadow: castP,
+            receiveShadow: recvP,
+          });
+        };
+
+        // Grounded voxel piers framing left & right ends of the platform arcade
+        const pierOffset = Math.max(1.2, pw * 0.45);
+        placeLocal(arch.pillars[idx % arch.pillars.length], -pierOffset, 0, -2.25, 0, 1.0);
+        placeLocal(arch.pillars[(idx + 2) % arch.pillars.length], pierOffset, 0, -2.25, Math.PI, 1.0);
+
+        // Background ruin masonry anchored directly behind the elevated gallery ledge
+        if (theme !== 'camp') {
+          const wallAsset =
+            idx % 2 === 0
+              ? arch.walls[idx % arch.walls.length]
+              : arch.damagedWalls[idx % arch.damagedWalls.length];
+          placeLocal(wallAsset, 0, 0, -2.95, 0, 1.0);
+          if (pw >= 5.2) {
+            placeLocal(arch.walls[(idx + 1) % arch.walls.length], -pw * 0.3, 0, -3.02, 0, 0.96);
+          }
+        }
+
+        // Non-obstructing interactive-feel voxel story dressing along the rear lip of each platform deck
+        const propChoices = [
+          story.barrelSackCluster,
+          story.discardedGear,
+          story.wildflowerFern,
+          story.damagedSignpost,
+        ];
+        const chosen = propChoices[idx % propChoices.length];
+        placeLocal(chosen, -pw * 0.28, topY, -2.08, idx * 0.65, 0.9);
+        if (pw >= 4.2 && theme !== 'camp') {
+          placeLocal(story.tollBarrier, pw * 0.3, topY, -2.14, 0, 0.85);
+        }
+      });
+      if (platPlacements.length > 0) {
+        pvr.populate(platPlacements);
+        this.scene.add(pvr.root);
+        this.platformVoxelRenderer = pvr;
+      }
     }
 
     // 6. Composite 3D Ruin Archways, Pillars & Flickering Torch Braziers along the Courtyard Edge
@@ -7394,6 +7465,8 @@ export class Hd2dSceneRenderer {
     this.wildlife.dispose();
     this.volumetricBenchmarkRenderer?.dispose();
     this.volumetricBenchmarkRenderer = null;
+    this.platformVoxelRenderer?.dispose();
+    this.platformVoxelRenderer = null;
     for (const inst of this.foundryEnvInstances) inst.release();
     this.foundryEnvInstances = [];
     this.foundryEnvGroup?.removeFromParent();

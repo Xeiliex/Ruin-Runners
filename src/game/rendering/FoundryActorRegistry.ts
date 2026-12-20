@@ -37,6 +37,11 @@ export const FOUNDRY_HERO_SPECS: readonly FoundryActorSpec[] = [
   { id: 'garren_knight_va', role: 'hero', heroId: 'garren', armed: true, url: '/assets/foundry/characters/garren_knight_va.glb', note: 'V-A animated (8 clips incl. ShieldBreakerSlam, Combo, Guard)' },
   { id: 'sareth_ranger_va', role: 'hero', heroId: 'sareth', armed: true, url: '/assets/foundry/characters/sareth_ranger_va.glb', note: 'V-A animated (8 clips incl. VolleyOfRedgap, Combo, Guard)' },
   { id: 'vespera_firebinder_va', role: 'hero', heroId: 'vespera', armed: true, url: '/assets/foundry/characters/vespera_firebinder_va.glb', note: 'V-A animated (8 clips incl. EmberBarrage, Combo, Guard)' },
+  // Art Pass V-A2 (refined 8-clip animated heroes)
+  { id: 'alina_runner_va2', role: 'hero', heroId: 'alina', armed: true, url: '/assets/foundry/characters/alina_runner_va2.glb', note: 'V-A2 refined animated (8 clips)' },
+  { id: 'garren_knight_va2', role: 'hero', heroId: 'garren', armed: true, url: '/assets/foundry/characters/garren_knight_va2.glb', note: 'V-A2 refined animated (8 clips)' },
+  { id: 'sareth_ranger_va2', role: 'hero', heroId: 'sareth', armed: true, url: '/assets/foundry/characters/sareth_ranger_va2.glb', note: 'V-A2 refined animated (8 clips)' },
+  { id: 'vespera_firebinder_va2', role: 'hero', heroId: 'vespera', armed: true, url: '/assets/foundry/characters/vespera_firebinder_va2.glb', note: 'V-A2 refined animated (8 clips)' },
 ];
 
 export const FOUNDRY_ENEMY_SPECS: readonly FoundryActorSpec[] = [
