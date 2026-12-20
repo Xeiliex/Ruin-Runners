@@ -5623,8 +5623,12 @@ export class Hd2dSceneRenderer {
             dg = new THREE.Group();
             dg.name = `DamageArt_${prop.targetId ?? prop.id}`;
             this.damageGroupByPropId.set(prop.id, dg);
-            vis.group.add(dg);
+            // Attach to world scene (NOT scaled `vis.group`) so settled splinters,
+            // rubble piles, and broken posts are never flattened on destruction!
+            this.scene.add(dg);
           }
+          dg.position.copy(vis.group.position);
+          dg.rotation.y = vis.group.rotation.y;
           this.damageArtwork.populate(dg, {
             materialId: prop.materialId ?? 4,
             severity: sev,
@@ -5634,6 +5638,12 @@ export class Hd2dSceneRenderer {
             localImpactDir: prop.localImpactDir,
             resonanceSeam: prop.resonanceSeam,
           });
+        } else {
+          const dg = this.damageGroupByPropId.get(prop.id);
+          if (dg) {
+            dg.position.copy(vis.group.position);
+            dg.rotation.y = vis.group.rotation.y;
+          }
         }
         const rMat = vis.glowMesh.material as THREE.MeshStandardMaterial;
         const isTimber = prop.materialId === 4;
@@ -6968,6 +6978,9 @@ export class Hd2dSceneRenderer {
     this.voxelDestruction = null;
     this.alinaVoxelRig?.dispose();
     this.alinaVoxelRig = null;
+    for (const dg of this.damageGroupByPropId.values()) {
+      dg.removeFromParent();
+    }
     this.damageArtwork.dispose();
     this.damageSigByPropId.clear();
     this.damageGroupByPropId.clear();

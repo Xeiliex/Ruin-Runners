@@ -149,30 +149,32 @@ export class SharedDamageArtworkPool {
       group.add(branch);
     }
 
-    // 3. Settled deterministic debris fragments on the ground around base (bounded <= 6 pieces!)
-    const debrisCount =
-      info.severity === 'minor'
-        ? 1
-        : info.severity === 'moderate'
-          ? 2
-          : info.severity === 'severe'
-            ? 4
-            : 6;
-    const debrisGeo = isTimber ? this.splinterGeo : this.rubbleGeo;
-    const debrisMat = isTimber ? this.timberChipMat : this.stoneChipMat;
-    for (let i = 0; i < debrisCount; i++) {
-      const piece = new THREE.Mesh(debrisGeo, debrisMat);
-      const angle = rng() * Math.PI * 2;
-      const dist = 0.42 + rng() * 0.48;
-      piece.position.set(
-        Math.cos(angle) * dist + dir * 0.12,
-        isTimber ? 0.04 : 0.08,
-        Math.sin(angle) * dist * 0.55
-      );
-      piece.rotation.set(rng() * 0.25, rng() * Math.PI, rng() * 0.25);
-      const sc = 0.72 + rng() * 0.68;
-      piece.scale.set(sc, sc * (isTimber ? 1 : 0.68), sc);
-      group.add(piece);
+    // 3. Settled deterministic debris fragments on the ground around base (strictly Timber/Stone only — never metal/crystal!)
+    if (isTimber || isStone) {
+      const debrisCount =
+        info.severity === 'minor'
+          ? 1
+          : info.severity === 'moderate'
+            ? 2
+            : info.severity === 'severe'
+              ? 4
+              : 6;
+      const debrisGeo = isTimber ? this.splinterGeo : this.rubbleGeo;
+      const debrisMat = isTimber ? this.timberChipMat : this.stoneChipMat;
+      for (let i = 0; i < debrisCount; i++) {
+        const piece = new THREE.Mesh(debrisGeo, debrisMat);
+        const angle = rng() * Math.PI * 2;
+        const dist = 0.42 + rng() * 0.48;
+        piece.position.set(
+          Math.cos(angle) * dist + dir * 0.12,
+          isTimber ? 0.04 : 0.08,
+          Math.sin(angle) * dist * 0.55
+        );
+        piece.rotation.set(rng() * 0.25, rng() * Math.PI, rng() * 0.25);
+        const sc = 0.72 + rng() * 0.68;
+        piece.scale.set(sc, sc * (isTimber ? 1 : 0.68), sc);
+        group.add(piece);
+      }
     }
 
     // 4. Jagged broken support post when timber is destroyed (stays low so traversal path is open!)
