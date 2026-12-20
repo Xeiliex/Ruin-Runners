@@ -71,7 +71,10 @@ export class FoundryActorLoader {
     const gen = this.generation;
     try {
       const res = await fetch(spec.url);
-      if (!res.ok || gen !== this.generation) return null;
+      if (!res.ok || gen !== this.generation) {
+        if (!res.ok) console.warn(`[FoundryActor] HTTP ${res.status} loading ${spec.url}`);
+        return null;
+      }
       const buf = await res.arrayBuffer();
       if (gen !== this.generation) return null;
       const root = await new Promise<THREE.Group | null>((resolve) => {
@@ -95,17 +98,23 @@ export class FoundryActorLoader {
             });
             const box = new THREE.Box3().setFromObject(g);
             if (meshes === 0 || box.isEmpty() || !Number.isFinite(box.min.y)) {
+              console.warn(`[FoundryActor] Invalid geometry bounds in ${spec.id} (meshes=${meshes})`);
               resolve(null);
               return;
             }
+            console.info(`[FoundryActor] loaded ${spec.id} (${meshes} meshes)`);
             this.parsedCache.set(spec.id, g);
             resolve(g);
           },
-          () => resolve(null)
+          (err) => {
+            console.warn(`[FoundryActor] parse failed for ${spec.id}:`, err);
+            resolve(null);
+          }
         );
       });
       return root ? root.clone(true) : null;
-    } catch {
+    } catch (err) {
+      console.warn(`[FoundryActor] fetch error for ${spec.id}:`, err);
       return null;
     }
   }

@@ -27,7 +27,7 @@ export const CAMPAIGN_LANDMARKS: readonly CampaignLandmarkSpec[] = [
     assetId: 'mossbound_toll_gatehouse',
     url: '/assets/foundry/architecture/mossbound_toll_gatehouse.glb',
     worldXFraction: 0.22,
-    worldZ: -6.5,
+    worldZ: -4.6,
     scale: 1.0,
     rotationY: 0,
     note: 'Broken toll arm & belfry visible behind courtyard combat lane; preserves waystone arch.',
@@ -103,7 +103,10 @@ export class FoundryLandmarkLoader {
     const gen = this.generation;
     try {
       const res = await fetch(spec.url);
-      if (!res.ok || gen !== this.generation) return null;
+      if (!res.ok || gen !== this.generation) {
+        if (!res.ok) console.warn(`[FoundryLandmark] HTTP ${res.status} loading ${spec.url}`);
+        return null;
+      }
       const buf = await res.arrayBuffer();
       if (gen !== this.generation) return null;
       const root = await new Promise<THREE.Group | null>((resolve) => {
@@ -127,17 +130,23 @@ export class FoundryLandmarkLoader {
             });
             const box = new THREE.Box3().setFromObject(g);
             if (meshes === 0 || box.isEmpty() || !Number.isFinite(box.min.y)) {
+              console.warn(`[FoundryLandmark] Invalid geometry bounds in ${spec.assetId} (meshes=${meshes})`);
               resolve(null);
               return;
             }
+            console.info(`[FoundryLandmark] loaded ${spec.assetId} (${meshes} meshes)`);
             this.parsedCache.set(spec.assetId, g);
             resolve(g);
           },
-          () => resolve(null)
+          (err) => {
+            console.warn(`[FoundryLandmark] parse failed for ${spec.assetId}:`, err);
+            resolve(null);
+          }
         );
       });
       return root ? { spec, scene: root.clone(true) } : null;
-    } catch {
+    } catch (err) {
+      console.warn(`[FoundryLandmark] fetch error for ${spec.assetId}:`, err);
       return null;
     }
   }

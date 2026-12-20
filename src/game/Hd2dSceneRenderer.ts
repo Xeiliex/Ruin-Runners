@@ -835,18 +835,6 @@ export class Hd2dSceneRenderer {
     this.platforms = platforms;
     this.worldLength = worldLength;
     this.worldLen3d = worldLength * WORLD_SCALE;
-    // Project Foundry Art Pass III: lazy stage-specific static landmark (never preloads all 6, never adds collision).
-    void this.foundryLandmarkLoader.loadForStage(stage.id).then((loaded) => {
-      if (!loaded || this.stage.id !== stage.id) return;
-      if (this.activeLandmarkGroup) this.scene.remove(this.activeLandmarkGroup);
-      const { spec, scene: g } = loaded;
-      g.name = `Landmark_${spec.assetId}`;
-      g.position.set(this.worldLen3d * spec.worldXFraction, 0, spec.worldZ);
-      g.rotation.y = spec.rotationY;
-      g.scale.setScalar(spec.scale);
-      this.activeLandmarkGroup = g;
-      this.scene.add(g);
-    });
     this.atm = THEME_ATMOSPHERES[stage.theme];
     this.weather = this.atm.defaultWeather;
     const profT0 = performance.now();
@@ -6360,6 +6348,23 @@ export class Hd2dSceneRenderer {
 
     // Project Foundry (Phase 6): Coexisting Blender Architecture & Vegetation Benchmarks
     this.loadTollhouseFoundryBenchmarks(len, cast, recv);
+    // Project Foundry Art Pass III: lazy stage-specific static landmark placed ON the bending stagePath!
+    void this.foundryLandmarkLoader.loadForStage(this.stage.id).then((loaded) => {
+      if (!loaded || this.disposed) return;
+      if (this.activeLandmarkGroup) this.scene.remove(this.activeLandmarkGroup);
+      const { spec, scene: g } = loaded;
+      const s = len * spec.worldXFraction;
+      const f = this.stagePath.sample(s);
+      const wp = this.pathPos(s, 0, spec.worldZ);
+      const rawBox = new THREE.Box3().setFromObject(g);
+      const baseY = Number.isFinite(rawBox.min.y) ? -rawBox.min.y * spec.scale : 0;
+      g.name = `Landmark_${spec.assetId}`;
+      g.position.set(wp.x, baseY, wp.z);
+      g.rotation.y = f.yaw + spec.rotationY;
+      g.scale.setScalar(spec.scale);
+      this.activeLandmarkGroup = g;
+      this.scene.add(g);
+    });
 
     this.volumetricBenchmarkAvailable = true;
     this.setVolumetricBenchmark(resolveInitialVolumetricEnabled(), false);
