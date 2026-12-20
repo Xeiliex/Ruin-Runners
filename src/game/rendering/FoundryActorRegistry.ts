@@ -1,0 +1,146 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import type { HeroId, EnemyKind } from '../types';
+
+/**
+ * Project Foundry — Art Pass IV: Optional Hero & Creature GLB Registry.
+ *
+ * Strictly presentation-only — authoritative combat, hitboxes, stats, and AI stay in
+ * `GameEngine` / `CombatSimulation`. Lazy-loads & caches templates on demand with full
+ * geometry/material/texture disposal and stale-async `generation` guard.
+ */
+
+export interface FoundryActorSpec {
+  id: string;
+  role: 'hero' | 'enemy';
+  heroId?: HeroId;
+  armed?: boolean;
+  enemyKind?: EnemyKind;
+  url: string;
+  note: string;
+}
+
+export const FOUNDRY_HERO_SPECS: readonly FoundryActorSpec[] = [
+  { id: 'alina_runner', role: 'hero', heroId: 'alina', armed: false, url: '/assets/foundry/characters/alina_runner.glb', note: 'Unarmed camp/exploration variant' },
+  { id: 'alina_runner_armed', role: 'hero', heroId: 'alina', armed: true, url: '/assets/foundry/characters/alina_runner_armed.glb', note: 'Armed combat variant' },
+  { id: 'garren_knight', role: 'hero', heroId: 'garren', armed: false, url: '/assets/foundry/characters/garren_knight.glb', note: 'Unarmed camp/exploration variant' },
+  { id: 'garren_knight_armed', role: 'hero', heroId: 'garren', armed: true, url: '/assets/foundry/characters/garren_knight_armed.glb', note: 'Armed combat variant' },
+  { id: 'sareth_ranger', role: 'hero', heroId: 'sareth', armed: false, url: '/assets/foundry/characters/sareth_ranger.glb', note: 'Unarmed camp/exploration variant' },
+  { id: 'sareth_ranger_armed', role: 'hero', heroId: 'sareth', armed: true, url: '/assets/foundry/characters/sareth_ranger_armed.glb', note: 'Armed combat variant' },
+  { id: 'vespera_firebinder', role: 'hero', heroId: 'vespera', armed: false, url: '/assets/foundry/characters/vespera_firebinder.glb', note: 'Unarmed camp/exploration variant' },
+  { id: 'vespera_firebinder_armed', role: 'hero', heroId: 'vespera', armed: true, url: '/assets/foundry/characters/vespera_firebinder_armed.glb', note: 'Armed combat variant' },
+];
+
+export const FOUNDRY_ENEMY_SPECS: readonly FoundryActorSpec[] = [
+  { id: 'scavenger_brigand', role: 'enemy', enemyKind: 'brigand', url: '/assets/foundry/creatures/scavenger_brigand.glb', note: 'Baseline brigand GLB' },
+  { id: 'scavenger_brigand_ivb', role: 'enemy', enemyKind: 'brigand', url: '/assets/foundry/creatures/scavenger_brigand_ivb.glb', note: 'Updated IV-B brigand GLB' },
+  { id: 'valen_crossbowman', role: 'enemy', enemyKind: 'crossbowman', url: '/assets/foundry/creatures/valen_crossbowman.glb', note: 'Valen ranged crossbowman' },
+  { id: 'iron_choir_shieldbearer', role: 'enemy', enemyKind: 'shieldbearer', url: '/assets/foundry/creatures/iron_choir_shieldbearer.glb', note: 'Iron Choir heavy shieldbearer' },
+  { id: 'iron_choir_bell_cultist', role: 'enemy', enemyKind: 'bellCultist', url: '/assets/foundry/creatures/iron_choir_bell_cultist.glb', note: 'Iron Choir bell cultist' },
+  { id: 'rogue_collegium_pyromancer', role: 'enemy', enemyKind: 'collegiumAcolyte', url: '/assets/foundry/creatures/rogue_collegium_pyromancer.glb', note: 'Rogue Collegium pyromancer' },
+  { id: 'fen_wisp', role: 'enemy', enemyKind: 'wisp', url: '/assets/foundry/creatures/fen_wisp.glb', note: 'Misty fen wisp' },
+];
+
+export function resolveHeroFoundrySpec(heroId: HeroId, armed = true): FoundryActorSpec | null {
+  return (
+    FOUNDRY_HERO_SPECS.find((s) => s.heroId === heroId && Boolean(s.armed) === armed) ??
+    FOUNDRY_HERO_SPECS.find((s) => s.heroId === heroId) ??
+    null
+  );
+}
+
+export function resolveEnemyFoundrySpec(kind: EnemyKind, preferLatest = true): FoundryActorSpec | null {
+  const matches = FOUNDRY_ENEMY_SPECS.filter((s) => s.enemyKind === kind);
+  if (matches.length === 0) return null;
+  return preferLatest ? matches[matches.length - 1] : matches[0];
+}
+
+export class FoundryActorLoader {
+  private readonly parsedCache = new Map<string, THREE.Group>();
+  private readonly gltfLoader = new GLTFLoader();
+  private generation = 0;
+
+  public getCacheSize(): number {
+    return this.parsedCache.size;
+  }
+
+  public async loadSpec(spec: FoundryActorSpec): Promise<THREE.Group | null> {
+    const cached = this.parsedCache.get(spec.id);
+    if (cached) return cached.clone(true);
+
+    const gen = this.generation;
+    try {
+      const res = await fetch(spec.url);
+      if (!res.ok || gen !== this.generation) return null;
+      const buf = await res.arrayBuffer();
+      if (gen !== this.generation) return null;
+      const root = await new Promise<THREE.Group | null>((resolve) => {
+        this.gltfLoader.parse(
+          buf,
+          '',
+          (gltf) => {
+            if (gen !== this.generation) {
+              resolve(null);
+              return;
+            }
+            const g = gltf.scene;
+            let meshes = 0;
+            g.traverse((obj) => {
+              if (obj instanceof THREE.Mesh && obj.geometry && obj.material) {
+                meshes++;
+                obj.castShadow = true;
+                obj.receiveShadow = true;
+                obj.frustumCulled = true;
+              }
+            });
+            const box = new THREE.Box3().setFromObject(g);
+            if (meshes === 0 || box.isEmpty() || !Number.isFinite(box.min.y)) {
+              resolve(null);
+              return;
+            }
+            this.parsedCache.set(spec.id, g);
+            resolve(g);
+          },
+          () => resolve(null)
+        );
+      });
+      return root ? root.clone(true) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public dispose() {
+    this.generation += 1;
+    const disposedGeo = new Set<THREE.BufferGeometry>();
+    const disposedMat = new Set<THREE.Material>();
+    const disposedTex = new Set<THREE.Texture>();
+    const texSlots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const;
+    for (const root of this.parsedCache.values()) {
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          if (obj.geometry && !disposedGeo.has(obj.geometry)) {
+            disposedGeo.add(obj.geometry);
+            obj.geometry.dispose();
+          }
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m && !disposedMat.has(m)) {
+              disposedMat.add(m);
+              const std = m as unknown as Record<string, unknown>;
+              for (const slot of texSlots) {
+                const tex = std[slot];
+                if (tex instanceof THREE.Texture && !disposedTex.has(tex)) {
+                  disposedTex.add(tex);
+                  tex.dispose();
+                }
+              }
+              m.dispose();
+            }
+          }
+        }
+      });
+    }
+    this.parsedCache.clear();
+  }
+}

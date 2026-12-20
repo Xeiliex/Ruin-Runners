@@ -53,3 +53,10 @@ All **6 approved Art Pass II GLBs** (`2.45 MB` total) staged read-only from `/Us
 
 - **Renderer Integration (`Hd2dSceneRenderer.ts`):** Vegetation (`11`) resolves directly from authoritative `vegStage` (`desiccated` vs. `flattened`/`disturbed`); Iron (`5`) and Bronze (`6`) remain strictly separate materials; Crystal (`13`) resolves `chipped` vs. `fractured`.
 - **Full Encounter Rollback (`GameEngine.ts`):** `devSavedSnapshot` now also snapshots & restores `relicRecovered`, `maxCombo`, `damageTaken`, `secretsFound`, `loreFoundThisRun`, `bellsUsedThisRun`, `bellFoundThisRun`, and `lootDrops`.
+
+## 6. Art Pass IV — Heroes & Creatures (`f23bdaf`)
+Staged **14 new GLBs** read-only from `/Users/wintercoker/Desktop/Project-Foundry/exports/` (**15 registered hero & creature GLBs, `7.26 MB` total**):
+- **Heroes (`public/assets/foundry/characters/`):** `alina_runner`, `alina_runner_armed`, `garren_knight`, `garren_knight_armed`, `sareth_ranger`, `sareth_ranger_armed`, `vespera_firebinder`, `vespera_firebinder_armed`
+- **Creatures (`public/assets/foundry/creatures/`):** `scavenger_brigand_ivb`, `valen_crossbowman`, `iron_choir_shieldbearer`, `iron_choir_bell_cultist`, `rogue_collegium_pyromancer`, `fen_wisp`
+- **Registry & Verification:** Added [FoundryActorRegistry.ts](file:///Users/wintercoker/Desktop/Ruin-Runners-main/src/game/rendering/FoundryActorRegistry.ts) (lazy caching, full geometry/material/texture `dispose()`, `generation` stale-async guard) and [verifyFoundryActors.ts](file:///Users/wintercoker/Desktop/Ruin-Runners-main/src/game/verifyFoundryActors.ts) (**5/5 PASS**, all **15/15** hero & creature GLBs valid glTF v2).
+- **Combined Foundry Runtime Inventory:** **41/41 verified GLBs (`21.22 MB` total)** — `14` Battle Scars + `6` Material Identity + `6` Campaign Landmarks + `15` Heroes & Creatures.
