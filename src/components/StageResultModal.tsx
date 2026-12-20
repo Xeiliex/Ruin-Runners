@@ -154,8 +154,8 @@ export function StageResultModal({
       aria-modal="true"
       className="fixed inset-0 z-30 flex items-center justify-center bg-[#0c0907]/85 backdrop-blur-sm p-4 overflow-y-auto"
     >
-      <div className="w-full max-w-2xl bg-[#1a1511] border border-[#524336] rounded-lg p-6 sm:p-8 space-y-6 shadow-2xl my-auto">
-        <div className="flex items-start justify-between gap-4 border-b border-[#342a21] pb-5">
+      <div className="w-full max-w-2xl bg-[#14171c] border border-[#7c6334] rounded-lg p-6 sm:p-8 space-y-6 shadow-2xl my-auto">
+        <div className="flex items-start justify-between gap-4 border-b border-[#3a3327] pb-5">
           <div>
             <div
               className={`text-xs font-medium ${
@@ -234,21 +234,21 @@ export function StageResultModal({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs font-mono tabular-nums">
-          <div className="bg-[#14100d] border border-[#312820] rounded-md p-3">
+          <div className="bg-[#111418] border border-[#3a3327] rounded-md p-3">
             <div className="text-[#9c8e7c]">Clear Time</div>
             <div className="text-base text-[#faf4ea] font-semibold mt-1">{formattedTime}</div>
           </div>
-          <div className="bg-[#14100d] border border-[#312820] rounded-md p-3">
+          <div className="bg-[#111418] border border-[#3a3327] rounded-md p-3">
             <div className="text-[#9c8e7c]">Max Combo</div>
             <div className="text-base text-[#fbbf24] font-semibold mt-1">{summary.maxCombo}</div>
           </div>
-          <div className="bg-[#14100d] border border-[#312820] rounded-md p-3">
+          <div className="bg-[#111418] border border-[#3a3327] rounded-md p-3">
             <div className="text-[#9c8e7c]">XP / Salvage</div>
             <div className="text-base text-[#5eead4] font-semibold mt-1">
               +{summary.xpEarned} / {summary.echoesAbsorbed}
             </div>
           </div>
-          <div className="bg-[#14100d] border border-[#312820] rounded-md p-3">
+          <div className="bg-[#111418] border border-[#3a3327] rounded-md p-3">
             <div className="text-[#9c8e7c]">Silver / Chests</div>
             <div className="text-base text-[#6ee7b7] font-semibold mt-1">
               +{summary.goldEarned}S · {summary.chestsOpened}/{summary.totalChests}
@@ -306,7 +306,7 @@ export function StageResultModal({
           <button
             type="button"
             onClick={onReplay}
-            className="px-5 py-2.5 text-sm font-medium bg-[#241e19] text-[#f5efe6] border border-[#45382c] hover:border-[#d9a441] rounded-md transition-colors whitespace-nowrap"
+            className="px-5 py-2.5 text-sm font-medium bg-[#1a1e24] text-[#ebe3d0] border border-[#3a3327] hover:border-[#a8874a] rounded-md transition-colors whitespace-nowrap"
           >
             {summary.victory ? 'Raid Again' : 'Retry Ruin'}
           </button>
@@ -314,7 +314,7 @@ export function StageResultModal({
             type="button"
             data-gamepad-autofocus="true"
             onClick={onReturnToTown}
-            className="px-6 py-2.5 text-sm font-semibold bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659] rounded-md transition-colors whitespace-nowrap"
+            className="px-6 py-2.5 text-sm font-semibold bg-[#a8874a] text-[#111418] hover:bg-[#c4a15e] rounded-md transition-colors whitespace-nowrap"
           >
             Return to Salvage Camp
           </button>
@@ -357,7 +357,7 @@ export function PrologueFinaleModal({
       aria-modal="true"
       className="fixed inset-0 z-30 flex items-center justify-center bg-[#08090d]/92 backdrop-blur-sm p-4 overflow-y-auto"
     >
-      <div className="w-full max-w-2xl bg-[#13141a] border border-[#6e5732] rounded-lg p-6 sm:p-8 space-y-6 shadow-2xl my-auto">
+      <div className="w-full max-w-2xl bg-[#14171c] border border-[#7c6334] rounded-lg p-6 sm:p-8 space-y-6 shadow-2xl my-auto">
         <div className="space-y-2 border-b border-[#2b2e3a] pb-5">
           <div className="text-xs font-mono tracking-wider text-[#d9a441]">
             PROLOGUE&apos;S PROLOGUE COMPLETE · ALDERBROOK RIDGE
