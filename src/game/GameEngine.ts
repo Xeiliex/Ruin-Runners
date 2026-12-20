@@ -129,13 +129,99 @@ export class GameEngine {
   private alchemyEconomy = new AlchemyEconomy();
   private persistentWorld = new PersistentWorldState(`slot_${getActiveSlot()}`);
   private envRecovery = new EnvironmentalRecovery();
-  /** Volume VII Phase I: Shared deterministic combat simulation (real-time / pause / discrete turn). */
+  /** Volume VII Phase I: Shared deterministic combat simulation (real-time / tactical pause / discrete turn). */
+  private tacticalPaused = false;
   private combatSim = new CombatSimulation({
     encounterId: 'tollhouse_courtyard_enc',
     seed: 0x51a7be11,
+    ownsEnvClock: false,
   });
   public getCombatSimulation(): CombatSimulation {
     return this.combatSim;
+  }
+  public isTacticalPaused(): boolean {
+    return this.tacticalPaused;
+  }
+  public setTacticalPaused(paused: boolean) {
+    if (this.tacticalPaused === paused) return;
+    this.tacticalPaused = paused;
+    this.envRecovery.setPaused(paused || this.paused);
+    this.combatSim.setPaused(paused || this.paused);
+    if (paused) {
+      this.syncActorsIntoCombatSim();
+      this.keys.clear();
+    }
+    this.emitHud();
+  }
+  /** Mirrors live player, active brigand/enemies, and resonance structures into shared CombatSimulation. */
+  public syncActorsIntoCombatSim() {
+    const p = this.player;
+    this.combatSim.registerActor({
+      actorId: 'alina',
+      team: 'player',
+      label: 'Alina',
+      x: p.x,
+      z: p.z,
+      facing: p.facing,
+      hp: this.heroHp[p.hero],
+      maxHp: this.heroStats[p.hero].maxHp,
+      atk: this.heroStats[p.hero].atk,
+      moveSpeed: 240,
+      attackRange: 96,
+      mp: this.heroMp[p.hero],
+      maxMp: this.heroStats[p.hero].maxMp,
+      cooldownSec: 0,
+      actionPhase: 'idle',
+      activeCommandId: null,
+      activeCommandKind: null,
+      activeTargetId: null,
+      actionTimerSec: 0,
+      moveTargetX: null,
+      moveTargetZ: null,
+      hitAppliedForAction: false,
+      defeated: this.heroHp[p.hero] <= 0,
+    });
+    for (const e of this.enemies) {
+      if (e.state === 'dead') continue;
+      this.combatSim.registerActor({
+        actorId: `${e.kind}_${e.id}`,
+        team: 'enemy',
+        label: e.name,
+        x: e.x,
+        z: e.z,
+        facing: e.facing,
+        hp: e.hp,
+        maxHp: e.maxHp,
+        atk: e.atk,
+        moveSpeed: 132,
+        attackRange: 96,
+        mp: 0,
+        maxMp: 0,
+        cooldownSec: 0,
+        actionPhase: e.state === 'windup' ? 'windup' : 'idle',
+        activeCommandId: null,
+        activeCommandKind: null,
+        activeTargetId: null,
+        actionTimerSec: e.state === 'windup' ? Math.max(0, e.stateTimer) : 0,
+        moveTargetX: null,
+        moveTargetZ: null,
+        hitAppliedForAction: false,
+        defeated: false,
+      });
+    }
+    for (const prop of this.props) {
+      if (prop.kind !== 'resonanceTarget' || !prop.targetId) continue;
+      this.combatSim.registerStructure({
+        targetId: prop.targetId,
+        materialId: (prop.materialId ?? VoxelMaterialId.Timber) as VoxelMaterialId,
+        x: prop.x,
+        z: prop.z ?? -32,
+        hp: prop.hp,
+        maxHp: prop.maxHp,
+        destroyed: prop.opened || prop.materialState === 'fractured',
+        vegetationStage: prop.vegetationStage,
+      });
+    }
   }
   private armedPreparation: PreparationId | null = null;
   private nextAlchemyCraftSeq = 1;
@@ -461,8 +547,8 @@ export class GameEngine {
     const wasPaused = this.paused;
     this.paused = p;
     this.resonanceSim.setPaused(p);
-    this.envRecovery.setPaused(p);
-    this.combatSim.setPaused(p);
+    this.envRecovery.setPaused(p || this.tacticalPaused);
+    this.combatSim.setPaused(p || this.tacticalPaused);
     if (!p && wasPaused) {
       const results = this.resonanceSim.flushQueuedCommands(this.envState);
       if (results.length > 0) this.syncResonanceProps();
@@ -492,7 +578,7 @@ export class GameEngine {
       | 'bell'
       | 'cycleBell'
   ) {
-    if (this.paused || this.ended) return;
+    if (this.paused || this.tacticalPaused || this.ended) return;
     if (action === 'attack') this.attackBuffer = 0.18;
     else if (action === 'heavy') this.heavyBuffer = 0.2;
     else if (action === 'skill') this.trySkill();
@@ -507,7 +593,7 @@ export class GameEngine {
   }
 
   public swapToHero(targetHero: HeroId) {
-    if (this.paused || this.ended) return;
+    if (this.paused || this.tacticalPaused || this.ended) return;
     this.tryLinkSwap(targetHero);
   }
 
@@ -541,7 +627,7 @@ export class GameEngine {
   };
 
   private handleMouseDown = (e: MouseEvent) => {
-    if (this.paused || this.ended) return;
+    if (this.paused || this.tacticalPaused || this.ended) return;
     this.handleMouseMove(e);
     if (e.button === 0) {
       if (
@@ -622,7 +708,7 @@ export class GameEngine {
       return;
     }
 
-    if (this.paused || this.ended) return;
+    if (this.paused || this.tacticalPaused || this.ended) return;
     this.usingGamepad = false;
 
     const bind = loadBindings();

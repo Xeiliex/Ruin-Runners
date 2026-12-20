@@ -58,7 +58,7 @@ export interface CombatCommand {
 
 export interface CombatCommandResult {
   commandId: string;
-  status: 'accepted' | 'queued' | 'rejected_invalid' | 'rejected_duplicate' | 'rejected_paused' | 'rejected_resource' | 'rejected_defeated';
+  status: 'accepted' | 'queued' | 'rejected_invalid' | 'rejected_duplicate' | 'rejected_paused' | 'rejected_resource' | 'rejected_defeated' | 'rejected_queue_full';
   reason?: string;
 }
 
@@ -149,10 +149,12 @@ export interface CombatSnapshot {
   version: typeof COMBAT_SNAPSHOT_VERSION;
   encounterId: string;
   logicalTimeSec: number;
+  accumulatorSec?: number;
   tickCount: number;
   paused: boolean;
   rngState: number;
   nextEventSeq: number;
+  lastPresentedSeq?: number;
   actors: CombatActor[];
   structures: CombatStructure[];
   pendingCommands: CombatCommand[];
@@ -164,6 +166,9 @@ export interface CombatSimOptions {
   seed?: number;
   fixedDt?: number;
   maxCatchUpSteps?: number;
+  maxQueuePerActor?: number;
+  /** False when hosted inside GameEngine so environmental clocks are NEVER double-advanced. */
+  ownsEnvClock?: boolean;
   resonanceSim?: ResonanceSimulation;
   envRecovery?: EnvironmentalRecovery;
   envState?: EnvironmentalState;
@@ -177,6 +182,8 @@ export class CombatSimulation {
   public readonly encounterId: string;
   private readonly fixedDt: number;
   private readonly maxCatchUpSteps: number;
+  private readonly maxQueuePerActor: number;
+  private readonly ownsEnvClock: boolean;
   private readonly rng: CombatRandom;
   private readonly resonanceSim?: ResonanceSimulation;
   private readonly envRecovery?: EnvironmentalRecovery;
@@ -187,6 +194,7 @@ export class CombatSimulation {
   private tickCount = 0;
   private paused = false;
   private nextEventSeq = 1;
+  private lastPresentedSeq = 0;
 
   private readonly actors = new Map<string, CombatActor>();
   private readonly structures = new Map<string, CombatStructure>();
@@ -198,6 +206,8 @@ export class CombatSimulation {
     this.encounterId = opts.encounterId ?? 'tollhouse_courtyard_enc';
     this.fixedDt = opts.fixedDt ?? COMBAT_FIXED_DT;
     this.maxCatchUpSteps = opts.maxCatchUpSteps ?? 8;
+    this.maxQueuePerActor = opts.maxQueuePerActor ?? 3;
+    this.ownsEnvClock = opts.ownsEnvClock ?? true;
     this.rng = new CombatRandom(opts.seed ?? 0x51a7be11);
     this.resonanceSim = opts.resonanceSim;
     this.envRecovery = opts.envRecovery;
@@ -250,6 +260,57 @@ export class CombatSimulation {
 
   public getPendingCommandCount(): number {
     return this.pendingCommands.length;
+  }
+
+  public getPendingCommands(actorId?: string): CombatCommand[] {
+    const src = actorId
+      ? this.pendingCommands.filter((c) => c.actorId === actorId)
+      : this.pendingCommands;
+    return src.map((c) => ({ ...c }));
+  }
+
+  public getReservedMpForActor(actorId: string): number {
+    return this.pendingCommands
+      .filter((c) => c.actorId === actorId && c.kind === 'use_ability')
+      .length * 10;
+  }
+
+  public removeQueuedCommand(commandId: string): boolean {
+    const idx = this.pendingCommands.findIndex((c) => c.commandId === commandId);
+    if (idx === -1) return false;
+    this.pendingCommands.splice(idx, 1);
+    return true;
+  }
+
+  public replaceQueuedCommand(oldCommandId: string, next: CombatCommand): CombatCommandResult {
+    const idx = this.pendingCommands.findIndex((c) => c.commandId === oldCommandId);
+    if (idx === -1) {
+      return { commandId: next.commandId, status: 'rejected_invalid', reason: 'Original command not found' };
+    }
+    const removed = this.pendingCommands.splice(idx, 1)[0];
+    const res = this.queueCommand(next);
+    if (res.status !== 'queued') {
+      // Restore original command on invalid replacement
+      this.pendingCommands.splice(idx, 0, removed);
+    }
+    return res;
+  }
+
+  public clearPendingCommands(actorId?: string) {
+    if (!actorId) {
+      this.pendingCommands.length = 0;
+      return;
+    }
+    for (let i = this.pendingCommands.length - 1; i >= 0; i--) {
+      if (this.pendingCommands[i].actorId === actorId) this.pendingCommands.splice(i, 1);
+    }
+  }
+
+  /** Returns events emitted strictly after the last presented sequence number (prevents duplicate SFX/VFX on restore). */
+  public consumeUnpresentedEvents(): CombatEvent[] {
+    const fresh = this.events.filter((e) => e.seq > this.lastPresentedSeq);
+    if (fresh.length > 0) this.lastPresentedSeq = fresh[fresh.length - 1].seq;
+    return fresh;
   }
 
   private emit(
@@ -312,8 +373,8 @@ export class CombatSimulation {
       if (!cmd.targetId || !this.actors.has(cmd.targetId)) {
         return { commandId: cmd.commandId, status: 'rejected_invalid', reason: 'Invalid target actor' };
       }
-      if (cmd.kind === 'use_ability' && actor.mp < 10) {
-        return { commandId: cmd.commandId, status: 'rejected_resource', reason: 'Insufficient MP' };
+      if (cmd.kind === 'use_ability' && actor.mp - this.getReservedMpForActor(actor.actorId) < 10) {
+        return { commandId: cmd.commandId, status: 'rejected_resource', reason: 'Insufficient MP (reserved by queued commands)' };
       }
       return { commandId: cmd.commandId, status: 'accepted' };
     }
@@ -338,6 +399,14 @@ export class CombatSimulation {
     }
     if (this.pendingCommands.some((c) => c.commandId === cmd.commandId)) {
       return { commandId: cmd.commandId, status: 'rejected_duplicate', reason: 'Already queued' };
+    }
+    const actorQueued = this.pendingCommands.filter((c) => c.actorId === cmd.actorId).length;
+    if (actorQueued >= this.maxQueuePerActor && cmd.kind !== 'cancel') {
+      return {
+        commandId: cmd.commandId,
+        status: 'rejected_queue_full',
+        reason: `Queue limit reached (${this.maxQueuePerActor})`,
+      };
     }
     this.pendingCommands.push({ ...cmd });
     this.pendingCommands.sort((a, b) => {
@@ -496,14 +565,16 @@ export class CombatSimulation {
 
     this.commitDueCommands();
 
-    // Advance environmental & resonance simulations on exact same logical clock
-    if (this.envRecovery && this.envState) {
-      this.envRecovery.advance(dt, {
-        moisture: this.envState.getAmbientMoisture(),
-        temperature: 0.3,
-      });
+    // Advance environmental & resonance simulations on exact same logical clock ONLY when owned.
+    if (this.ownsEnvClock) {
+      if (this.envRecovery && this.envState) {
+        this.envRecovery.advance(dt, {
+          moisture: this.envState.getAmbientMoisture(),
+          temperature: 0.3,
+        });
+      }
+      this.resonanceSim?.step(dt);
     }
-    this.resonanceSim?.step(dt);
 
     // Advance actors deterministically in sorted actorId order
     const sortedIds = Array.from(this.actors.keys()).sort();
@@ -591,10 +662,12 @@ export class CombatSimulation {
       version: COMBAT_SNAPSHOT_VERSION,
       encounterId: this.encounterId,
       logicalTimeSec: this.logicalTimeSec,
+      accumulatorSec: this.accumulatorSec,
       tickCount: this.tickCount,
       paused: this.paused,
       rngState: this.rng.getState(),
       nextEventSeq: this.nextEventSeq,
+      lastPresentedSeq: this.lastPresentedSeq,
       actors: Array.from(this.actors.values())
         .sort((a, b) => (a.actorId < b.actorId ? -1 : a.actorId > b.actorId ? 1 : 0))
         .map((a) => ({ ...a })),
@@ -610,11 +683,16 @@ export class CombatSimulation {
     if (!snapshot || snapshot.version !== COMBAT_SNAPSHOT_VERSION) {
       return { ok: false, error: 'Unsupported combat snapshot version' };
     }
+    if (snapshot.encounterId !== this.encounterId) {
+      return { ok: false, error: `Encounter ID mismatch (${snapshot.encounterId} !== ${this.encounterId})` };
+    }
     this.logicalTimeSec = snapshot.logicalTimeSec;
+    this.accumulatorSec = snapshot.accumulatorSec ?? 0;
     this.tickCount = snapshot.tickCount;
     this.paused = snapshot.paused;
     this.rng.setState(snapshot.rngState);
     this.nextEventSeq = snapshot.nextEventSeq;
+    this.lastPresentedSeq = snapshot.lastPresentedSeq ?? Math.max(0, snapshot.nextEventSeq - 1);
     this.actors.clear();
     for (const a of snapshot.actors) this.actors.set(a.actorId, { ...a });
     this.structures.clear();
@@ -623,7 +701,6 @@ export class CombatSimulation {
     for (const c of snapshot.pendingCommands) this.pendingCommands.push({ ...c });
     this.processedCommandIds.clear();
     for (const id of snapshot.processedCommandIds) this.processedCommandIds.add(id);
-    this.accumulatorSec = 0;
     return { ok: true };
   }
 }

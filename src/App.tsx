@@ -17,7 +17,7 @@ import { FORGE_TIERS, playableHeroes, STAGES, TRAINING_STAGE } from './game/data
 import { GameEngine } from './game/GameEngine';
 import { prewarmHeroSpriteTextures } from './game/Hd2dTextures';
 import { WORLD_LORE_TABLETS, type WorldLoreTablet } from './game/lore';
-import { clearSave, createInitialSave, grantXp, loadSave, persistSave } from './game/save';
+import { clearSave, createInitialSave, grantXp, loadSave, persistSaveWithStatus } from './game/save';
 import { sound } from './game/sound';
 import type {
   ArtificialBellId,
@@ -64,11 +64,19 @@ export default function App() {
   const saveRef = useRef<SaveData>(save);
   saveRef.current = save;
 
+  const [saveError, setSaveError] = useState<string | null>(null);
+
   const commitSave = useCallback((next: SaveData, syncToEngine = true) => {
     saveRef.current = next;
     setSave(next);
-    setSavedRecord(next);
-    persistSave(next);
+    const res = persistSaveWithStatus(next);
+    if (res.ok) {
+      setSavedRecord(next);
+      setSaveError(null);
+    } else {
+      // Preserve last confirmed savedRecord distinctly from unsaved in-memory state!
+      setSaveError(res.error ?? 'Save failed — progress kept in memory until retry');
+    }
     if (syncToEngine && engineRef.current) {
       engineRef.current.syncSave(next);
     }
@@ -154,8 +162,13 @@ export default function App() {
 
   const handleStartOrContinue = useCallback(() => {
     if (!savedRecord) {
-      persistSave(save);
-      setSavedRecord(save);
+      const res = persistSaveWithStatus(save);
+      if (res.ok) {
+        setSavedRecord(save);
+        setSaveError(null);
+      } else {
+        setSaveError(res.error ?? 'Save failed — progress kept in memory until retry');
+      }
     }
     transitionWithLoading('Wayside Salvage Camp', 'Borderland Outpost · Base', () => {
       setScreen('TOWN');
@@ -165,8 +178,13 @@ export default function App() {
   const handleStartStage = useCallback(
     (stage: StageConfig, diff?: RunDifficulty) => {
       if (!savedRecord) {
-        persistSave(save);
-        setSavedRecord(save);
+        const res = persistSaveWithStatus(save);
+        if (res.ok) {
+          setSavedRecord(save);
+          setSaveError(null);
+        } else {
+          setSaveError(res.error ?? 'Save failed — progress kept in memory until retry');
+        }
       }
       if (diff) setDifficulty(diff);
       transitionWithLoading(stage.name, `${stage.chapterLabel} · ${stage.region}`, () => {
