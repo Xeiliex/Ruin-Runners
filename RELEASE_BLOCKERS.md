@@ -2,7 +2,7 @@
 
 ## P0 — Release Blocking
 - **None in automated regression suites** (`13/13` suites PASS, `0` TS errors, clean `351 ms` Vite build).
-- **Foundry Art Pass I Integrated:** All 14 approved GLBs staged in `public/assets/foundry/damage/` (`5.45 MB`), verified valid glTF v2 (`verifyFoundryDamageLoader.ts` **6/6 PASS**), parsed via `GLTFLoader` in `Hd2dSceneRenderer`, and excluded from `dist/src/assets/Battle-Scars-All`.
+- **Foundry Art Pass I & II Integrated:** All **20/20 approved GLBs** (`7.90 MB` total) staged in `public/assets/foundry/damage/`, verified valid glTF v2 (`verifyFoundryDamageLoader.ts` **8/8 PASS**), wired into `Hd2dSceneRenderer`, and excluded from `dist/src/assets/Battle-Scars-All`.
 - **DEV Isolation Closed:** All campaign-mutating callbacks (`handleLiveXpGained`, `handleLootCollected`, `handleLoreDiscovered`, `handleBellConsumed`, `handleBellFoundInStage`, `handleBellEquippedChange`, `handleStageEnd`) skip `commitSave` when `isDevEncounterActive()` is true.
 
 ## P1 — Required Production Polish / Pending Interactive Checks

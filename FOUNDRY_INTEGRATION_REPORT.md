@@ -38,3 +38,18 @@ All 14 approved GLBs copied from `src/assets/Battle-Scars-All/exports/architectu
 ## 4. Verification & Pending Visual Evidence
 - **All 13 automated suites PASS** (`verifyFoundryDamageLoader.ts` **8/8 PASS** including Art Pass II IDs & malformed/truncated GLB rejection).
 - **Pending interactive browser capture:** Live authored-vs-procedural screenshots and rendered FPS comparison remain open because Chrome remote debugging is unavailable in this environment. Historical FPS and headless simulation throughput have **not** been substituted.
+
+## 5. Art Pass II — Material Identity Production Integration (`ce0e412`, `9ba3a38`)
+All **6 approved Art Pass II GLBs** (`2.45 MB` total) staged read-only from `/Users/wintercoker/Desktop/Project-Foundry/exports/` into `public/assets/foundry/damage/` (**20/20 total manifest**, `7.90 MB` combined):
+
+| Asset | Game Material ID | SHA-256 |
+|---|---|---|
+| `crystal_prism_chipped.glb` | `13` (Crystal) | `7d74e4a9dd8a7d1a54c14f23df2b04e7081da0612838c84a2ee452912fae366f` |
+| `crystal_prism_fractured.glb` | `13` (Crystal) | `9ddbbdc2dbe26e6de8b1bc38adb6c1aa08259be3c83a9ab51bc4fd37de84ef6d` |
+| `metal_conduit_dented.glb` | `5` (Iron) | `72083a2020e9c45db0223b6bb72e0e4deb1d7dd1114983c711190d0961298893` |
+| `metal_bronze_tarnished.glb` | `6` (Bronze) | `6b803bc0991578496ca9d1fcfe910f1260ff28bc3e11796525addcee44892653` |
+| `bramble_crushed.glb` | `11` (Vegetation) | `525f6175ee84c14b4c0018baa207815b71b7a780bec5b41c15f6ab4d52677c33` |
+| `bramble_desiccated.glb` | `11` (Vegetation) | `36bb4928f50d999d1c3edcd8d618109d8307502e57d424e29a2d51eb1fabb06c` |
+
+- **Renderer Integration (`Hd2dSceneRenderer.ts`):** Vegetation (`11`) resolves directly from authoritative `vegStage` (`desiccated` vs. `flattened`/`disturbed`); Iron (`5`) and Bronze (`6`) remain strictly separate materials; Crystal (`13`) resolves `chipped` vs. `fractured`.
+- **Full Encounter Rollback (`GameEngine.ts`):** `devSavedSnapshot` now also snapshots & restores `relicRecovered`, `maxCombo`, `damageTaken`, `secretsFound`, `loreFoundThisRun`, `bellsUsedThisRun`, `bellFoundThisRun`, and `lootDrops`.
