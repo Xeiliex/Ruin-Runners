@@ -19,6 +19,9 @@ export type SemanticAnimState =
   | 'windup'
   | 'attack'
   | 'heavyAttack'
+  | 'combo'
+  | 'guard'
+  | 'signatureSkill'
   | 'volley'
   | 'shockwave'
   | 'dash'
@@ -75,7 +78,10 @@ const DEFAULT_FALLBACKS: Record<SemanticAnimState, readonly string[]> = {
   run: ['run', 'walk', 'idle'],
   windup: ['windup', 'idle'],
   attack: ['attack', 'slash', 'idle'],
-  heavyAttack: ['heavyattack', 'heavy', 'attack', 'slash', 'idle'],
+  heavyAttack: ['combo', 'heavyattack', 'heavy', 'attack', 'slash', 'idle'],
+  combo: ['combo', 'attack', 'slash', 'idle'],
+  guard: ['guard', 'idle'],
+  signatureSkill: ['cinderlunge', 'shieldbreakerslam', 'volleyofredgap', 'emberbarrage', 'attack', 'slash', 'idle'],
   volley: ['volley', 'attack', 'slash', 'idle'],
   shockwave: ['shockwave', 'volley', 'attack', 'idle'],
   dash: ['dash', 'bellstep', 'run', 'walk', 'idle'],
@@ -157,6 +163,52 @@ const DEFAULT_POLICY: Record<string, ClipPlaybackPolicy> = {
   hurt: { loop: false, clampWhenFinished: true, fadeInSec: 0.04, fadeOutSec: 0.12 },
   stagger: { loop: false, clampWhenFinished: true, fadeInSec: 0.06, fadeOutSec: 0.14 },
   dead: { loop: false, clampWhenFinished: true, fadeInSec: 0.08, fadeOutSec: 0.0 },
+  combo: {
+    loop: false,
+    clampWhenFinished: true,
+    fadeInSec: 0.05,
+    fadeOutSec: 0.12,
+    markers: [
+      { at: 0.2, kind: 'swingWhoosh' },
+      { at: 0.5, kind: 'impactHint' },
+      { at: 0.78, kind: 'impactHint' },
+    ],
+  },
+  guard: { loop: true, clampWhenFinished: false, fadeInSec: 0.08, fadeOutSec: 0.1 },
+  cinderlunge: {
+    loop: false,
+    clampWhenFinished: true,
+    fadeInSec: 0.05,
+    fadeOutSec: 0.12,
+    markers: [
+      { at: 0.25, kind: 'swingWhoosh' },
+      { at: 0.55, kind: 'impactHint' },
+    ],
+  },
+  shieldbreakerslam: {
+    loop: false,
+    clampWhenFinished: true,
+    fadeInSec: 0.05,
+    fadeOutSec: 0.14,
+    markers: [
+      { at: 0.35, kind: 'telegraphPeak' },
+      { at: 0.6, kind: 'impactHint' },
+    ],
+  },
+  volleyofredgap: {
+    loop: false,
+    clampWhenFinished: true,
+    fadeInSec: 0.05,
+    fadeOutSec: 0.12,
+    markers: [{ at: 0.5, kind: 'castRelease' }],
+  },
+  emberbarrage: {
+    loop: false,
+    clampWhenFinished: true,
+    fadeInSec: 0.05,
+    fadeOutSec: 0.12,
+    markers: [{ at: 0.45, kind: 'castRelease' }],
+  },
 };
 
 /** Default profile for Art Pass IV equipped Foundry heroes (`Idle`, `Run`, `Slash`). */

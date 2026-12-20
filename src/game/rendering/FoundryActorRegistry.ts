@@ -31,7 +31,12 @@ export const FOUNDRY_HERO_SPECS: readonly FoundryActorSpec[] = [
   { id: 'sareth_ranger', role: 'hero', heroId: 'sareth', armed: false, url: '/assets/foundry/characters/sareth_ranger.glb', note: 'Unarmed camp/exploration variant' },
   { id: 'sareth_ranger_armed', role: 'hero', heroId: 'sareth', armed: true, url: '/assets/foundry/characters/sareth_ranger_armed.glb', note: 'Armed combat variant' },
   { id: 'vespera_firebinder', role: 'hero', heroId: 'vespera', armed: false, url: '/assets/foundry/characters/vespera_firebinder.glb', note: 'Unarmed camp/exploration variant' },
-  { id: 'vespera_firebinder_armed', role: 'hero', heroId: 'vespera', armed: true, url: '/assets/foundry/characters/vespera_firebinder_armed.glb', note: 'Armed combat variant' },
+  { id: 'vespera_firebinder_armed', role: 'hero', heroId: 'vespera', armed: true, url: '/assets/foundry/characters/vespera_firebinder_armed.glb', note: 'Armed combat variant (Art Pass IV)' },
+  // Art Pass V-A (8-clip animated heroes with signature skills)
+  { id: 'alina_runner_va', role: 'hero', heroId: 'alina', armed: true, url: '/assets/foundry/characters/alina_runner_va.glb', note: 'V-A animated (8 clips incl. CinderLunge, Combo, Guard)' },
+  { id: 'garren_knight_va', role: 'hero', heroId: 'garren', armed: true, url: '/assets/foundry/characters/garren_knight_va.glb', note: 'V-A animated (8 clips incl. ShieldBreakerSlam, Combo, Guard)' },
+  { id: 'sareth_ranger_va', role: 'hero', heroId: 'sareth', armed: true, url: '/assets/foundry/characters/sareth_ranger_va.glb', note: 'V-A animated (8 clips incl. VolleyOfRedgap, Combo, Guard)' },
+  { id: 'vespera_firebinder_va', role: 'hero', heroId: 'vespera', armed: true, url: '/assets/foundry/characters/vespera_firebinder_va.glb', note: 'V-A animated (8 clips incl. EmberBarrage, Combo, Guard)' },
 ];
 
 export const FOUNDRY_ENEMY_SPECS: readonly FoundryActorSpec[] = [
@@ -68,12 +73,14 @@ export const FOUNDRY_ENEMY_SPECS: readonly FoundryActorSpec[] = [
   { id: 'hollow_ridge_stalker', role: 'enemy', enemyKind: 'bossStalker', stageId: 'alderbrook-ridge', bossName: 'Hollow Ridge-Stalker', url: '/assets/foundry/creatures/hollow_ridge_stalker.glb', note: 'Boss: Hollow Ridge-Stalker (Alderbrook Ridge)' },
 ];
 
-export function resolveHeroFoundrySpec(heroId: HeroId, armed = true): FoundryActorSpec | null {
-  return (
-    FOUNDRY_HERO_SPECS.find((s) => s.heroId === heroId && Boolean(s.armed) === armed) ??
-    FOUNDRY_HERO_SPECS.find((s) => s.heroId === heroId) ??
-    null
+export function resolveHeroFoundrySpec(heroId: HeroId, armed = true, preferLatest = true): FoundryActorSpec | null {
+  const matches = FOUNDRY_HERO_SPECS.filter(
+    (s) => s.heroId === heroId && Boolean(s.armed) === armed
   );
+  if (matches.length > 0) {
+    return preferLatest ? matches[matches.length - 1] : matches[0];
+  }
+  return FOUNDRY_HERO_SPECS.find((s) => s.heroId === heroId) ?? null;
 }
 
 export function resolveEnemyFoundrySpec(

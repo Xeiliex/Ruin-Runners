@@ -8,6 +8,11 @@ import {
 } from './rendering/FoundryDamageLoader';
 import { FoundryLandmarkLoader } from './rendering/FoundryLandmarkLoader';
 import {
+  FOUNDRY_HERO_ANIM_PROFILE,
+  resolveFoundryAnimationClip,
+  type SemanticAnimState,
+} from './rendering/FoundryAnimationResolver';
+import {
   FoundryActorLoader,
   disposeFoundryActorInstance,
   resolveEnemyFoundrySpec,
@@ -2333,8 +2338,8 @@ export class Hd2dSceneRenderer {
 
       if (theme === 'tollhouse') {
         this.buildTollhouseVolumetricBenchmark();
-      } else if (theme === 'watchtower') {
-        this.buildWatchtowerVolumetricRollout();
+      } else {
+        this.buildStageVolumetricRollout(theme);
       }
     }
 
@@ -4925,7 +4930,18 @@ export class Hd2dSceneRenderer {
           for (const clip of loaded.animations) {
             const key = clip.name.toLowerCase();
             const act = mixer.clipAction(clip);
-            if (key === 'hurt' || key === 'attack' || key === 'slash' || key === 'windup' || key === 'dash') {
+            if (
+              key === 'hurt' ||
+              key === 'attack' ||
+              key === 'slash' ||
+              key === 'combo' ||
+              key === 'cinderlunge' ||
+              key === 'shieldbreakerslam' ||
+              key === 'volleyofredgap' ||
+              key === 'emberbarrage' ||
+              key === 'windup' ||
+              key === 'dash'
+            ) {
               act.setLoop(THREE.LoopOnce, 1);
               act.clampWhenFinished = true;
             } else {
@@ -4963,38 +4979,36 @@ export class Hd2dSceneRenderer {
       activeHeroGlb.root.position.set(px3, py3 + activeHeroGlb.baseY, pz3);
       activeHeroGlb.root.rotation.set(0, pFrame.yaw + (p.facing >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5), 0);
       if (activeHeroGlb.mixer && activeHeroGlb.actions && activeHeroGlb.actions.size > 0) {
-        let desired = 'idle';
-        if (p.action === 'hurt' && activeHeroGlb.actions.has('hurt')) desired = 'hurt';
-        else if (
-          (p.action === 'attack1' ||
-            p.action === 'attack2' ||
-            p.action === 'attack3' ||
-            p.action === 'heavy1' ||
-            p.action === 'heavy2' ||
-            p.action === 'heavyFinisher' ||
-            p.action === 'dashAttack' ||
-            p.action === 'counterStrike' ||
-            p.action === 'launcher' ||
-            p.action === 'airAttack' ||
-            p.action === 'plunge' ||
-            p.action === 'skill' ||
-            p.action === 'aoeCast' ||
-            p.action === 'bellCast' ||
-            p.action === 'ultCast') &&
-          (activeHeroGlb.actions.has('attack') || activeHeroGlb.actions.has('slash'))
+        let semState: SemanticAnimState = 'idle';
+        if (p.action === 'hurt') {
+          semState = 'hurt';
+        } else if (p.action === 'skill' || p.action === 'aoeCast' || p.action === 'ultCast' || p.action === 'bellCast') {
+          semState = 'signatureSkill';
+        } else if (p.action === 'heavy1' || p.action === 'heavy2' || p.action === 'heavyFinisher' || p.action === 'plunge' || p.action === 'launcher') {
+          semState = 'combo';
+        } else if (
+          p.action === 'attack1' ||
+          p.action === 'attack2' ||
+          p.action === 'attack3' ||
+          p.action === 'dashAttack' ||
+          p.action === 'counterStrike' ||
+          p.action === 'airAttack'
         ) {
-          desired = activeHeroGlb.actions.has('attack') ? 'attack' : 'slash';
+          semState = 'attack';
+        } else if (p.action === 'dash') {
+          semState = 'dash';
+        } else if (Math.hypot(p.vx || 0, p.vz || 0) > 16) {
+          semState = 'run';
         }
-        else if (p.action === 'dash' && activeHeroGlb.actions.has('dash')) desired = 'dash';
-        else if (Math.hypot(p.vx || 0, p.vz || 0) > 16) {
-          desired = activeHeroGlb.actions.has('walk') ? 'walk' : activeHeroGlb.actions.has('run') ? 'run' : 'idle';
-        }
+        const availableClips = Array.from(activeHeroGlb.actions.keys());
+        const resolved = resolveFoundryAnimationClip(semState, availableClips, FOUNDRY_HERO_ANIM_PROFILE);
+        const desired = resolved?.clipName ?? 'idle';
         if (desired !== activeHeroGlb.activeClip) {
           const prev = activeHeroGlb.activeClip ? activeHeroGlb.actions.get(activeHeroGlb.activeClip) : undefined;
           const next = activeHeroGlb.actions.get(desired);
           if (next) {
-            prev?.fadeOut(0.1);
-            next.reset().fadeIn(0.1).play();
+            prev?.fadeOut(resolved?.fadeOutSec ?? 0.1);
+            next.reset().fadeIn(resolved?.fadeInSec ?? 0.1).play();
             activeHeroGlb.activeClip = desired;
           }
         }
@@ -6618,10 +6632,11 @@ export class Hd2dSceneRenderer {
    * Uses Watchtower-appropriate iron-braced pillars, arrow-slit rampart walls & fractured cover pillars
    * along Watchtower's distinct cliffside bend without copying Tollhouse's mossy forest palette.
    */
-  private buildWatchtowerVolumetricRollout() {
+  private buildStageVolumetricRollout(theme: StageConfig['theme']) {
     const lib = getTollhouseVoxelLibrary();
     const arch = getTollhouseArchitectureKit();
-    const vr = new VoxelRenderer('WatchtowerVolumetricRollout');
+    const story = getTollhouseStoryProps();
+    const vr = new VoxelRenderer(`${theme}VolumetricRollout`);
     const cast = !this.isSoftwareGl;
     const recv = !this.isSoftwareGl;
     const len = this.worldLen3d;
@@ -6631,7 +6646,8 @@ export class Hd2dSceneRenderer {
       s: number,
       y: number,
       lat: number,
-      localRotY = 0
+      localRotY = 0,
+      scale = 1
     ): VoxelPlacement => {
       const f = this.stagePath.sample(s);
       const wp = this.pathPos(s, y, lat);
@@ -6639,34 +6655,89 @@ export class Hd2dSceneRenderer {
         asset,
         position: [wp.x, wp.y, wp.z],
         rotationY: f.yaw + localRotY,
+        scale,
         castShadow: cast,
         receiveShadow: recv,
       };
     };
 
+    const stride =
+      theme === 'abbey'
+        ? 13.0
+        : theme === 'kiln'
+          ? 14.0
+          : theme === 'granary'
+            ? 15.0
+            : theme === 'caveApproach'
+              ? 16.5
+              : 14.5;
+    const rearLat = theme === 'caveApproach' ? -4.95 : -4.45;
     const placements: VoxelPlacement[] = [];
-    for (let s = 6.5, idx = 0; s < len - 10; s += 14.5, idx++) {
-      const wall = idx % 3 === 0 ? arch.walls[2] : idx % 3 === 1 ? arch.damagedWalls[0] : arch.walls[5];
-      placements.push(placeOnPath(wall, s, 0, -4.45, 0));
-      placements.push(placeOnPath(arch.pillars[3], s + 4.8, 0, -3.35, idx * 0.6));
-      if (idx % 2 === 0) {
-        placements.push(placeOnPath(arch.drainageCulvert, s + 2.5, -0.05, -2.4, 0));
+
+    // Deterministic theme-specific voxel rhythm along the curvilinear stagePath
+    for (let s = 6.5, idx = 0; s < len - 10; s += stride, idx++) {
+      // Leave organic vista breaks every 5th bay (stronger on caveApproach for Alderbrook silhouette)
+      if (theme === 'caveApproach' && idx % 4 === 2) continue;
+
+      if (theme === 'granary') {
+        const wall = idx % 3 === 0 ? arch.walls[1] : idx % 3 === 1 ? arch.damagedWalls[1] : arch.walls[4];
+        placements.push(placeOnPath(wall, s, 0, rearLat, 0));
+        placements.push(placeOnPath(arch.pillars[idx % arch.pillars.length], s + 4.4, 0, -3.4, idx * 0.45));
+        if (idx % 2 === 0) {
+          placements.push(placeOnPath(story.barrelSackCluster, s + 2.1, 0, -2.55, idx * 0.7));
+        }
+      } else if (theme === 'abbey') {
+        const wall = idx % 2 === 0 ? arch.walls[0] : arch.damagedWalls[0];
+        placements.push(placeOnPath(wall, s, 0, rearLat, 0, 1.08));
+        placements.push(placeOnPath(arch.pillars[2], s + 4.2, 0, -3.25, idx * 0.35, 1.12));
+        if (idx % 2 === 1) {
+          placements.push(placeOnPath(arch.drainageCulvert, s + 2.4, -0.05, -2.45, 0));
+        }
+      } else if (theme === 'kiln') {
+        const wall = idx % 3 === 0 ? arch.walls[3] : idx % 3 === 1 ? arch.damagedWalls[2 % arch.damagedWalls.length] : arch.walls[5];
+        placements.push(placeOnPath(wall, s, 0, rearLat, 0, 1.05));
+        placements.push(placeOnPath(arch.pillars[3], s + 5.0, 0, -3.3, idx * 0.5, 1.08));
+        if (idx % 3 === 0) {
+          placements.push(placeOnPath(story.discardedGear, s + 1.8, 0, -2.6, idx * 0.4));
+        }
+      } else if (theme === 'caveApproach') {
+        const wall = idx % 2 === 0 ? arch.damagedWalls[0] : arch.walls[4];
+        placements.push(placeOnPath(wall, s, 0, rearLat, 0, 1.06));
+        placements.push(placeOnPath(arch.pillars[1], s + 5.4, 0, -3.85, idx * 0.6));
+        if (idx % 2 === 0) {
+          placements.push(placeOnPath(story.fallenBranch, s + 2.6, 0, -2.9, idx * 0.9));
+        }
+        if (idx % 3 === 1) {
+          placements.push(placeOnPath(story.wildflowerFern, s + 3.2, 0, -2.4, idx * 0.5));
+        }
+      } else {
+        // watchtower default cadence
+        const wall = idx % 3 === 0 ? arch.walls[2] : idx % 3 === 1 ? arch.damagedWalls[0] : arch.walls[5];
+        placements.push(placeOnPath(wall, s, 0, rearLat, 0));
+        placements.push(placeOnPath(arch.pillars[3], s + 4.8, 0, -3.35, idx * 0.6));
+        if (idx % 2 === 0) {
+          placements.push(placeOnPath(arch.drainageCulvert, s + 2.5, -0.05, -2.4, 0));
+        }
       }
     }
-    vr.populate(placements);
-    this.scene.add(vr.root);
-    this.volumetricBenchmarkRenderer = vr;
+
+    if (placements.length > 0) {
+      vr.populate(placements);
+      this.scene.add(vr.root);
+      this.volumetricBenchmarkRenderer = vr;
+    }
 
     if (!this.voxelDestruction) {
       this.voxelDestruction = new VoxelDestructionSystem(cast);
       this.scene.add(this.voxelDestruction.root);
     }
-    for (const s of [11.5, 28.0, 52.0]) {
+    const pillarStops = theme === 'abbey' ? [12.0, 30.0, 50.0, 68.0] : [11.5, 28.0, 52.0];
+    for (const s of pillarStops) {
       if (s > len - 10) continue;
       const f = this.stagePath.sample(s);
       const wp = this.pathPos(s, 0, -2.25);
       this.voxelDestruction.addDestructible({
-        id: `watchtower_dpillar_${s}`,
+        id: `${theme}_dpillar_${s}`,
         template: lib.destructiblePillar,
         position: [wp.x, wp.y, wp.z],
         rotationY: f.yaw,

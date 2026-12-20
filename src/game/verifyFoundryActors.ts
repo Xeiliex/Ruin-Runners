@@ -62,11 +62,13 @@ assert(
 );
 
 assert(
-  resolveHeroFoundrySpec('alina', true)?.id === 'alina_runner_armed' &&
+  resolveHeroFoundrySpec('alina', true)?.id === 'alina_runner_va' &&
+    resolveHeroFoundrySpec('alina', true, false)?.id === 'alina_runner_armed' &&
     resolveHeroFoundrySpec('garren', false)?.id === 'garren_knight' &&
-    resolveHeroFoundrySpec('sareth', true)?.id === 'sareth_ranger_armed' &&
-    resolveHeroFoundrySpec('vespera', true)?.id === 'vespera_firebinder_armed',
-  '2. All 4 canonical heroes resolve both armed and unarmed Foundry specs cleanly'
+    resolveHeroFoundrySpec('garren', true)?.id === 'garren_knight_va' &&
+    resolveHeroFoundrySpec('sareth', true)?.id === 'sareth_ranger_va' &&
+    resolveHeroFoundrySpec('vespera', true)?.id === 'vespera_firebinder_va',
+  '2. All 4 canonical heroes resolve latest V-A (armed) with Art Pass IV & unarmed fallbacks intact'
 );
 
 assert(
@@ -138,8 +140,15 @@ assert(loader.getCacheSize() === 0 && loader.getInFlightCount() === 0, '6. Found
 loader.dispose();
 assert(loader.getCacheSize() === 0 && loader.getInFlightCount() === 0, '7. dispose() clears cache and in-flight map cleanly');
 
-// Check 8: All 8 hero GLBs embed Idle, Run, and Slash clips (verifies non-looping Slash attack fallback)
+// Check 8: All 12 hero GLBs embed Idle, Run, and Slash clips (+ 4 V-A heroes embed 8 clips incl. signature skills)
 let heroClipValid = 0;
+let vaHeroValid = 0;
+const vaSignatures: Record<string, string> = {
+  alina_runner_va: 'cinderlunge',
+  garren_knight_va: 'shieldbreakerslam',
+  sareth_ranger_va: 'volleyofredgap',
+  vespera_firebinder_va: 'emberbarrage',
+};
 for (const spec of FOUNDRY_HERO_SPECS) {
   const fp = path.resolve(process.cwd(), 'public', spec.url.replace(/^\//, ''));
   const gltf = inspectGlb(fs.readFileSync(fp));
@@ -147,10 +156,14 @@ for (const spec of FOUNDRY_HERO_SPECS) {
   if (clips.includes('idle') && clips.includes('run') && clips.includes('slash')) {
     heroClipValid++;
   }
+  const sig = vaSignatures[spec.id];
+  if (sig && clips.includes(sig) && clips.includes('combo') && clips.includes('guard') && clips.includes('hurt')) {
+    vaHeroValid++;
+  }
 }
 assert(
-  heroClipValid === FOUNDRY_HERO_SPECS.length,
-  `8. All ${heroClipValid}/${FOUNDRY_HERO_SPECS.length} hero GLBs embed Idle, Run & Slash clips`
+  heroClipValid === FOUNDRY_HERO_SPECS.length && vaHeroValid === 4,
+  `8. All ${heroClipValid}/${FOUNDRY_HERO_SPECS.length} hero GLBs embed Idle/Run/Slash & ${vaHeroValid}/4 V-A heroes embed signature skills + Combo/Guard/Hurt`
 );
 
 // Check 9: Default standard Brigand uses scavenger_brigand_ivb.glb with fallback preserved
