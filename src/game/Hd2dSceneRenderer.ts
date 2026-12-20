@@ -6,6 +6,7 @@ import {
   resolveDebrisVariant,
   resolveStructuralVariant,
 } from './rendering/FoundryDamageLoader';
+import { FoundryLandmarkLoader } from './rendering/FoundryLandmarkLoader';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -788,10 +789,15 @@ export class Hd2dSceneRenderer {
   private ultSwordGeo: THREE.BoxGeometry;
   private damageArtwork = new SharedDamageArtworkPool();
   private foundryDamageLoader = new FoundryDamageLoader();
+  private foundryLandmarkLoader = new FoundryLandmarkLoader();
+  private activeLandmarkGroup: THREE.Group | null = null;
   private useAuthoredDamage = true;
   public setUseAuthoredDamage(enabled: boolean) {
     this.useAuthoredDamage = enabled;
     this.damageSigByPropId.clear();
+  }
+  public setShowLandmarks(visible: boolean) {
+    if (this.activeLandmarkGroup) this.activeLandmarkGroup.visible = visible;
   }
   private damageSigByPropId = new Map<number, string>();
   private damageGroupByPropId = new Map<number, THREE.Group>();
@@ -822,6 +828,18 @@ export class Hd2dSceneRenderer {
     this.platforms = platforms;
     this.worldLength = worldLength;
     this.worldLen3d = worldLength * WORLD_SCALE;
+    // Project Foundry Art Pass III: lazy stage-specific static landmark (never preloads all 6, never adds collision).
+    void this.foundryLandmarkLoader.loadForStage(stage.id).then((loaded) => {
+      if (!loaded || this.stage.id !== stage.id) return;
+      if (this.activeLandmarkGroup) this.scene.remove(this.activeLandmarkGroup);
+      const { spec, scene: g } = loaded;
+      g.name = `Landmark_${spec.assetId}`;
+      g.position.set(this.worldLen3d * spec.worldXFraction, 0, spec.worldZ);
+      g.rotation.y = spec.rotationY;
+      g.scale.setScalar(spec.scale);
+      this.activeLandmarkGroup = g;
+      this.scene.add(g);
+    });
     this.atm = THEME_ATMOSPHERES[stage.theme];
     this.weather = this.atm.defaultWeather;
     const profT0 = performance.now();
@@ -7062,6 +7080,11 @@ export class Hd2dSceneRenderer {
     this.damageSigByPropId.clear();
     this.damageGroupByPropId.clear();
     this.foundryDamageLoader.dispose();
+    if (this.activeLandmarkGroup) {
+      this.scene.remove(this.activeLandmarkGroup);
+      this.activeLandmarkGroup = null;
+    }
+    this.foundryLandmarkLoader.dispose();
     this.foundry?.dispose();
     foundryAssetRegistry.disposeUnused();
     this.alinaHybridRig?.dispose();
