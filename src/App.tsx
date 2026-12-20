@@ -213,7 +213,11 @@ export default function App() {
       setTacticalPauseOpen(false);
       engineRef.current?.setTacticalPaused(false);
     }
-  }, [screen, tacticalPauseOpen]);
+    if ((screen !== 'PLAYING' || activeStage.id !== 'mossbound-tollhouse') && devTwoHero) {
+      setDevTwoHero(false);
+      engineRef.current?.setDevPartyOverride(null);
+    }
+  }, [screen, tacticalPauseOpen, activeStage.id, devTwoHero]);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = sound.toggleMute();

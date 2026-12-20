@@ -160,8 +160,38 @@ export class GameEngine {
    */
   /** Development-only party override for isolated Mossbound Tollhouse testing (NEVER mutates SaveData). */
   private devPartyOverride: HeroId[] | null = null;
+  private devSavedSnapshot: {
+    persistentWorld: ReturnType<PersistentWorldState['serialize']>;
+    envRecovery: ReturnType<EnvironmentalRecovery['serialize']>;
+    saveJson: string;
+  } | null = null;
+  public isDevEncounterActive(): boolean {
+    return this.devPartyOverride !== null;
+  }
   public setDevPartyOverride(heroes: HeroId[] | null) {
-    this.devPartyOverride = heroes ? [...heroes] : null;
+    if (heroes && !this.devPartyOverride) {
+      // Capture isolated rollback snapshot before entering dev encounter
+      this.devSavedSnapshot = {
+        persistentWorld: this.persistentWorld.serialize(),
+        envRecovery: this.envRecovery.serialize(),
+        saveJson: JSON.stringify(this.save),
+      };
+      this.devPartyOverride = [...heroes];
+    } else if (!heroes && this.devPartyOverride) {
+      // Restore original campaign state cleanly on exit — zero dev contamination!
+      if (this.devSavedSnapshot) {
+        this.persistentWorld.restore(this.devSavedSnapshot.persistentWorld, {
+          expectedSlotId: `slot_${getActiveSlot()}`,
+        });
+        this.envRecovery.restore(this.devSavedSnapshot.envRecovery);
+        const restoredSave = JSON.parse(this.devSavedSnapshot.saveJson) as SaveData;
+        this.save = restoredSave;
+        this.devSavedSnapshot = null;
+      }
+      this.devPartyOverride = null;
+    } else {
+      this.devPartyOverride = heroes ? [...heroes] : null;
+    }
     this.syncActorsIntoCombatSim();
   }
 
@@ -6739,8 +6769,10 @@ export class GameEngine {
   private finishStage(victory: boolean) {
     if (this.ended) return;
     this.ended = true;
-    this.save.persistentWorld = this.persistentWorld.serialize();
-    this.save.environmentalRecovery = this.envRecovery.serialize();
+    if (!this.isDevEncounterActive()) {
+      this.save.persistentWorld = this.persistentWorld.serialize();
+      this.save.environmentalRecovery = this.envRecovery.serialize();
+    }
 
     let rank: StageRank = 'C';
     if (victory) {
