@@ -174,3 +174,23 @@ A reusable **In-Game Benchmark Recorder** (`src/game/rendering/BenchmarkRecorder
 - **Chamber transitions mean:** `352.3 ms` → **`266.0 ms`** (**-86.3 ms**, with `82 ms` warm transition)
 - **Textures (start → end):** `76 → 40` (**-36**, zero leak)
 - **Unavailable metric:** `heapStartMb` / `heapEndMb` remain `null` (Firefox does not expose `performance.memory`).
+
+## 11. Volume VII Phase II-B Capture (Build `a1c6bae` — Firefox 161, Metal)
+- **Exported:** `2026-12-20T02:26:45.493Z`
+- **Duration / Ring Buffer:** **`442.5 s` (7 min 23 s) / `52,420` of `52,420` frames retained (`0` dropped samples)**
+- **Browser / Backend:** Firefox `161.0` (`macOS`, `12` cores), `ANGLE (Apple, ANGLE Metal Renderer: Apple M1), or similar`, `1381×624`, `DPR 2`, `volumetricEnabled: true`, `alinaMode: "foundry"`.
+- **Initial Load Time:** **`76 ms`** (down from `400 ms`)
+- **Chamber Transitions (10×):** **`428, 279, 275, 80, 396, 280, 276, 65, 263, 267 ms`** (mean **`260.9 ms`**, min **`65 ms`**, max `428 ms`)
+
+| Scenario | Duration | Samples (Observed/Dropped) | Avg FPS | Median FPS | 1% Low FPS | Median ms | P95 / P99 ms | Max ms | Draw Calls (Avg/Max) | Triangles (Avg/Max) | Geo Start→End | Tex Start→End |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended capture (labeled `Outdoor idle`) | `442.5s` | 52,420 / **0** | **119.8** | 125 | **81.9** | **8.0** | **9 / 10** | **62** | **897 / 1,134** | **281,953 / 361,729** | 334 → 346 | 73 → 43 |
+
+### Delta vs. Phase I (`a25f19d`)
+- **Avg FPS / 1% Low:** `119.9 / 84.5` → **`119.8 / 81.9`** (negligible `<0.1%` avg delta; well above `60 FPS` target)
+- **P95 / P99 frame time:** `9 / 10 ms` → **`9 / 10 ms`** (steady!)
+- **Initial load:** `400 ms` → **`76 ms`** (**-324 ms**)
+- **Chamber transitions (10× mean):** `266.0 ms` → **`260.9 ms`** (**-5.1 ms**, min **`65 ms`**)
+- **Draw calls (avg / max):** `962 / 1,165` → **`897 / 1,134`** (**-65 avg**)
+- **Resource stability (across 10 transitions):** geometries `334 → 346` (+12), textures `73 → 43` (**-30**, zero leak).
+- **Unavailable metric:** `heapStartMb` / `heapEndMb` remain `null` (Firefox does not expose `performance.memory`).
