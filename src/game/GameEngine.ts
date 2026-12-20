@@ -35,9 +35,11 @@ import { AlchemyEconomy, type PreparationId, type ReagentId } from './AlchemyEco
 import {
   computeDamageSeverity,
   deriveScarSeed,
+  makePersistentKey,
   PersistentWorldState,
   quantizeLocalCoord,
 } from './PersistentWorldState';
+import { EnvironmentalRecovery } from './EnvironmentalRecovery';
 import { resolveEquipmentVisualFromSave } from './rendering/character/ModularCharacter';
 import {
   COURTYARD_Z_MAX,
@@ -118,6 +120,7 @@ export class GameEngine {
   private resonanceSim = new ResonanceSimulation();
   private alchemyEconomy = new AlchemyEconomy();
   private persistentWorld = new PersistentWorldState(`slot_${getActiveSlot()}`);
+  private envRecovery = new EnvironmentalRecovery();
   private armedPreparation: PreparationId | null = null;
   private nextAlchemyCraftSeq = 1;
   private nextResonanceCmdSeq = 1;
@@ -364,6 +367,9 @@ export class GameEngine {
       });
       this.applyPersistentRecordsToWorld();
     }
+    if (this.save.environmentalRecovery) {
+      this.envRecovery.restore(this.save.environmentalRecovery);
+    }
     this.renderer.attachBenchmarkRecorder(this.benchmarkRecorder);
     this.benchmarkRecorder.recordInitialLoadMs(performance.now() - initT0);
     this.showBanner(`${stage.chapterLabel} · ${stage.name}`, 2.6);
@@ -439,6 +445,7 @@ export class GameEngine {
     const wasPaused = this.paused;
     this.paused = p;
     this.resonanceSim.setPaused(p);
+    this.envRecovery.setPaused(p);
     if (!p && wasPaused) {
       const results = this.resonanceSim.flushQueuedCommands(this.envState);
       if (results.length > 0) this.syncResonanceProps();
@@ -2228,6 +2235,10 @@ export class GameEngine {
     this.updateShake(dt);
     // Pass III & Volume V: Step authoritative world-owned environmental & resonance simulations ONLY while unpaused!
     this.envState.step(dt);
+    this.envRecovery.advance(dt, {
+      moisture: this.envState.getAmbientMoisture(),
+      temperature: 0.3,
+    });
     this.resonanceSim.step(dt);
     this.syncResonanceProps();
 
@@ -4769,6 +4780,18 @@ export class GameEngine {
               recoveryPolicy: 'never',
             });
             this.save.persistentWorld = this.persistentWorld.serialize();
+            this.envRecovery.registerOrUpdate({
+              targetId: makePersistentKey('aressia', this.stage.id, 'courtyard', prop.targetId),
+              materialId: prop.materialId,
+              policy: 'gradual',
+              delaySec: 0,
+              decayRatePerSec: 0.008,
+              residueIntensity: 1,
+              debrisIntensity: 1,
+              seamIntensity: hasSeam ? 1 : 0,
+              structuralDamage: +fracDmg.toFixed(2),
+            });
+            this.save.environmentalRecovery = this.envRecovery.serialize();
           }
           if (ev.kind === 'target_fractured') {
             prop.opened = true;

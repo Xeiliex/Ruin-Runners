@@ -209,6 +209,55 @@ function approx(a: number, b: number, eps = 1e-3): boolean {
   );
 }
 
+// 9. Phase III-B: Active index excludes permanent/manual/encounter_reset; clearEncounterScoped isolated
+{
+  const er = new EnvironmentalRecovery();
+  er.registerOrUpdate({
+    targetId: 'aressia:tollhouse:courtyard:perm_wall',
+    materialId: VoxelMaterialId.Stone,
+    policy: 'permanent',
+    delaySec: 0,
+    decayRatePerSec: 0,
+    residueIntensity: 1,
+    debrisIntensity: 1,
+    seamIntensity: 0,
+    structuralDamage: 1,
+  });
+  er.registerOrUpdate({
+    targetId: 'aressia:tollhouse:courtyard:enc_buff',
+    materialId: VoxelMaterialId.Iron,
+    policy: 'encounter_reset',
+    delaySec: 0,
+    decayRatePerSec: 0.5,
+    residueIntensity: 1,
+    debrisIntensity: 0,
+    seamIntensity: 0,
+    structuralDamage: 0,
+  });
+  er.registerOrUpdate({
+    targetId: 'aressia:tollhouse:courtyard:active_soot',
+    materialId: VoxelMaterialId.Stone,
+    policy: 'gradual',
+    delaySec: 0,
+    decayRatePerSec: 0.01,
+    residueIntensity: 1,
+    debrisIntensity: 0,
+    seamIntensity: 0,
+    structuralDamage: 0,
+  });
+  const activeBefore = er.getActiveCount();
+  er.advance(10);
+  const encAfterAdvance = er.getRecord('aressia:tollhouse:courtyard:enc_buff')!.residueIntensity;
+  er.clearEncounterScoped();
+  assert(
+    activeBefore === 1 &&
+      encAfterAdvance === 1 &&
+      er.getRecord('aressia:tollhouse:courtyard:enc_buff') === undefined &&
+      er.getRecord('aressia:tollhouse:courtyard:perm_wall') !== undefined,
+    '9. Active index excludes permanent/encounter_reset; encounter_reset unchanged by logical time until cleared'
+  );
+}
+
 // 9. Synthetic Recovery Scaling Benchmark (0, 10, 100, 1,000 records)
 console.log('\n=== Synthetic EnvironmentalRecovery Scaling Benchmark ===');
 for (const count of [0, 10, 100, 1000]) {

@@ -323,6 +323,8 @@ export interface SaveData {
   metCompanions?: HeroId[];
   /** Volume VI — Echoes: optional sparse persistent environmental state (versioned, safe default if absent). */
   persistentWorld?: import('./PersistentWorldState').SerializedPersistentWorld;
+  /** Volume VI Phase III-B: optional analytical environmental recovery state (safe default if absent). */
+  environmentalRecovery?: import('./EnvironmentalRecovery').SerializedRecoveryState;
 }
 
 export interface StageRunSummary {

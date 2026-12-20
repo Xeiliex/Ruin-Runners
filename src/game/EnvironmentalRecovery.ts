@@ -94,8 +94,22 @@ const VALID_POLICIES = new Set<RecoveryPolicyKind>([
 
 export class EnvironmentalRecovery {
   private readonly records = new Map<string, RecoveryRecord>();
+  /** Sparse active index — excludes `permanent`, `manual`, and `encounter_reset` from tick scans! */
+  private readonly activeIds = new Set<string>();
   private logicalTimeSec = 0;
   private paused = false;
+
+  public getActiveCount(): number {
+    return this.activeIds.size;
+  }
+
+  private isActivelyRecovering(policy: RecoveryPolicyKind): boolean {
+    return (
+      policy === 'gradual' ||
+      policy === 'environmental' ||
+      policy === 'delayed'
+    );
+  }
 
   public getLogicalTimeSec(): number {
     return this.logicalTimeSec;
@@ -124,11 +138,17 @@ export class EnvironmentalRecovery {
     const existing = this.records.get(input.targetId);
     this.records.set(input.targetId, {
       ...input,
-      createdAtSec: existing ? existing.createdAtSec : this.logicalTimeSec,
+      // Reset start window on repeated disturbance for consistent delayed/environmental timing
+      createdAtSec: this.logicalTimeSec,
       lastEvaluatedSec: this.logicalTimeSec,
       // Repeated disturbance preserves any higher permanent structural damage!
       structuralDamage: Math.max(existing?.structuralDamage ?? 0, input.structuralDamage),
     });
+    if (this.isActivelyRecovering(input.policy)) {
+      this.activeIds.add(input.targetId);
+    } else {
+      this.activeIds.delete(input.targetId);
+    }
   }
 
   /** Advances logical environmental time and evaluates all active records analytically. */
@@ -142,16 +162,21 @@ export class EnvironmentalRecovery {
     return { pruned: this.evaluateAll(env) };
   }
 
-  /** Evaluates elapsed logical time since each record's `lastEvaluatedSec` (idempotent!). */
+  /** Evaluates elapsed logical time strictly across active recovering records (idempotent!). */
   public evaluateAll(env: RecoveryEnvInput = { moisture: 0.3, temperature: 0.3 }): number {
     let pruned = 0;
     const toDelete: string[] = [];
 
-    for (const [id, rec] of this.records.entries()) {
+    for (const id of this.activeIds) {
+      const rec = this.records.get(id);
+      if (!rec) {
+        toDelete.push(id);
+        continue;
+      }
       const elapsed = Math.max(0, this.logicalTimeSec - rec.lastEvaluatedSec);
       if (elapsed <= 0) continue;
 
-      if (rec.policy === 'permanent' || rec.policy === 'manual') {
+      if (!this.isActivelyRecovering(rec.policy)) {
         rec.lastEvaluatedSec = this.logicalTimeSec;
         continue;
       }
@@ -170,10 +195,11 @@ export class EnvironmentalRecovery {
           ? 0.35 + env.moisture * 1.45
           : 1.0 + env.moisture * 0.45;
 
+      // Preserve full floating-point precision internally (zero cumulative rounding drift!)
       const decay = Math.exp(-rec.decayRatePerSec * envMult * effectiveDt);
-      rec.residueIntensity = +(rec.residueIntensity * decay).toFixed(6);
-      rec.debrisIntensity = +(rec.debrisIntensity * decay).toFixed(6);
-      rec.seamIntensity = +(rec.seamIntensity * decay).toFixed(6);
+      rec.residueIntensity *= decay;
+      rec.debrisIntensity *= decay;
+      rec.seamIntensity *= decay;
 
       if (rec.vegetationStage) {
         rec.vegetationStage = deriveVegetationStage(
@@ -187,13 +213,19 @@ export class EnvironmentalRecovery {
         rec.residueIntensity <= 0.02 &&
         rec.debrisIntensity <= 0.02 &&
         rec.seamIntensity <= 0.02;
-      if (fullyRecovered && rec.structuralDamage <= 0) {
-        toDelete.push(id);
+      if (fullyRecovered) {
+        if (rec.structuralDamage <= 0) {
+          toDelete.push(id);
+        } else {
+          // Stop ticking once surface residue finishes fading while keeping permanent structuralDamage!
+          this.activeIds.delete(id);
+        }
       }
     }
 
     for (const id of toDelete) {
       this.records.delete(id);
+      this.activeIds.delete(id);
       pruned++;
     }
     return pruned;
@@ -203,6 +235,7 @@ export class EnvironmentalRecovery {
     for (const [id, rec] of this.records.entries()) {
       if (rec.policy === 'encounter_reset') {
         this.records.delete(id);
+        this.activeIds.delete(id);
       }
     }
   }
@@ -225,6 +258,7 @@ export class EnvironmentalRecovery {
   } {
     if (data === null || data === undefined) {
       this.records.clear();
+      this.activeIds.clear();
       this.logicalTimeSec = 0;
       return { status: 'empty_legacy', loaded: 0, skipped: 0 };
     }
@@ -258,7 +292,13 @@ export class EnvironmentalRecovery {
       loaded++;
     }
     this.records.clear();
-    for (const [k, v] of next.entries()) this.records.set(k, v);
+    this.activeIds.clear();
+    for (const [k, v] of next.entries()) {
+      this.records.set(k, v);
+      if (this.isActivelyRecovering(v.policy)) {
+        this.activeIds.add(k);
+      }
+    }
     this.logicalTimeSec = data.logicalTimeSec;
     return { status: 'ok', loaded, skipped };
   }

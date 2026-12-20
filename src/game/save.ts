@@ -1,3 +1,4 @@
+import { EnvironmentalRecovery } from './EnvironmentalRecovery';
 import { PersistentWorldState } from './PersistentWorldState';
 import { FORGE_TIERS, HERO_PROFILES, RESONANCE_SOCKETS, STAGES, getOutpostLevel } from './data';
 import type {
@@ -368,6 +369,12 @@ export function normalizeSave(
       const pw = new PersistentWorldState(targetSlot);
       const res = pw.restore(parsed.persistentWorld, { expectedSlotId: expectedSlotId });
       return res.status === 'ok' ? pw.serialize() : undefined;
+    })(),
+    environmentalRecovery: (() => {
+      if (!parsed.environmentalRecovery) return undefined;
+      const er = new EnvironmentalRecovery();
+      const res = er.restore(parsed.environmentalRecovery);
+      return res.status === 'ok' ? er.serialize() : undefined;
     })(),
     weaponSockets: {
       ...base.weaponSockets,
