@@ -5,7 +5,18 @@
 
 The game already has multiple useful character pipelines: voxel/hybrid procedural animation, specialized armed Alina authored animation, general Foundry actor GLBs, and sprite fallbacks. The correct next step is to unify the **presentation contract**, not create a third animation engine. Retain the existing working visual modes and do not bind future assets to the wrong Alina loader.
 
-Most urgent: the specialized Alina authored clip sampler appears to run action phase backward. Before spending hours authoring clips or simulating cloth, verify and correct time, action identity, interruptions and freeze behavior end to end.
+Most urgent: the specialized Alina authored clip sampler uses the inverse of the observed elapsed action clock. Before spending hours authoring clips or simulating cloth, verify and correct time, action identity, interruptions and freeze behavior end to end.
+
+## Immediate execution contract (A only)
+
+**Baseline proof:** the existing shared helper, given elapsed 0/.1/.2/.3/.4 seconds, duration .4 and a 1-second clip, returns .999/.750/.500/.250/.000 seconds. This is an observed pure-function result, not proof of a live rig playback defect.
+
+1. Pin current main. Inspect the elapsed clock at its producer and each consumer; explicitly distinguish the CombatSimulation phase clock if it has different semantics.
+2. Write a failing start/end regression first. Expected monotonic samples for the elapsed example: 0/.25/.50/.75/1 (or a documented end clamp). Prove pause, invalid duration, repeated actions sharing a clip, and interruption behavior.
+3. Fix only the presentation contract and the consumers proven wrong. Do not blindly change all timers, balance, hit windows, or animation assets. Separate identity/marker work into a follow-up checkpoint if the narrow timing fix is ready first.
+4. Run the named checks in section 4. Capture the loaded asset, actual clip/time, action ID and pose at each checkpoint; flag missing live/camera evidence. Stop before integrating new GLBs or choosing a cloth solver.
+
+**Definition of done:** code/test diff is reviewable, authoritative traces are unchanged, sampled clip time agrees with the observed clock, and unverified visual claims are clearly labeled. Push a small commit and report the next blocker.
 
 ## 1. Source map and precise findings
 
@@ -99,4 +110,4 @@ Use existing CharacterEquipmentVisual + socket naming; versioned independent mes
 What is most important in the reference: fabric profile, movement cadence, character proportions, broader airborne forms, or all four? Choose original silhouettes and the first garment before rolling out. Does he want weighty cloth or dramatic athletic flourish? Which camera poses are most compelling? What should characters wear outside combat compared with an armored expedition? Confirm hardware and acceptable frame budget. Use the six questions already in the Foundry job; write decisions into Foundry's DECISIONS.md, then revise the approved asset contract. No final solver/garment or new lore decided here.
 
 ## Status
-Static audit only. No live proof of the timing, pause, visual foot or clipping issues in this document; these are concrete source observations and proposed regression tests. No source changes or new art generated for this deep-dive checkpoint.
+Source audit and pure helper sampling only; live WebGL animation, pause, foot contact and clipping remain unverified. Choreography A is a work order, not an implemented fix; no new art was generated.

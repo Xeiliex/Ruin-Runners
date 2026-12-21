@@ -630,6 +630,7 @@ export default function App() {
         {loadingState && <LoadingScreen {...loadingState} />}
         <TitleScreen
           existingSave={savedRecord}
+          menuBlocked={Boolean(controlsOpen || loadingState)}
           muted={muted}
           onToggleMute={handleToggleMute}
           onOpenControls={(tab = 'controls') => setControlsOpen(tab)}

@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Settings2, Volume2, VolumeX } from 'lucide-react';
 import { STAGES } from '../game/data';
 import { sound } from '../game/sound';
+import { createTitleSalute, TITLE_SALUTE_EVENT } from '../game/titleSalute';
 import type { SaveData } from '../game/types';
 
 interface TitleScreenProps {
   existingSave: SaveData | null;
   muted: boolean;
+  menuBlocked?: boolean;
   onToggleMute: () => void;
   onOpenControls: (tab?: 'controls' | 'saves') => void;
   onStartOrContinue: () => void;
@@ -24,6 +26,7 @@ interface MenuItem {
 export function TitleScreen({
   existingSave,
   muted,
+  menuBlocked = false,
   onToggleMute,
   onOpenControls,
   onStartOrContinue,
@@ -34,6 +37,39 @@ export function TitleScreen({
   const [confirmReset, setConfirmReset] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
   const [audioActive, setAudioActive] = useState(() => sound.isAudioActive());
+  const [saluteVisible, setSaluteVisible] = useState(false);
+  const saluteRef = useRef(createTitleSalute());
+  const saluteTimer = useRef<number | undefined>(undefined);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const saluteEnabled = !menuBlocked && !confirmReset;
+
+  useEffect(() => {
+    const rhythm = saluteRef.current;
+    rhythm.reset();
+    if (!saluteEnabled) {
+      setSaluteVisible(false);
+      return;
+    }
+    const el = menuRef.current;
+    const show = () => {
+      window.clearTimeout(saluteTimer.current);
+      setSaluteVisible(true);
+      saluteTimer.current = window.setTimeout(() => setSaluteVisible(false), 6500);
+    };
+    el?.addEventListener(TITLE_SALUTE_EVENT, show);
+    window.addEventListener('blur', rhythm.reset);
+    window.addEventListener('pointerdown', rhythm.reset);
+    document.addEventListener('visibilitychange', rhythm.reset);
+    return () => {
+      rhythm.reset();
+      window.clearTimeout(saluteTimer.current);
+      el?.removeEventListener(TITLE_SALUTE_EVENT, show);
+      window.removeEventListener('blur', rhythm.reset);
+      window.removeEventListener('pointerdown', rhythm.reset);
+      document.removeEventListener('visibilitychange', rhythm.reset);
+    };
+  }, [saluteEnabled]);
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -80,8 +116,23 @@ export function TitleScreen({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (menuBlocked) return;
       if (confirmReset) {
         if (e.code === 'Escape') setConfirmReset(false);
+        return;
+      }
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey ||
+          (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable="true"]'))) {
+        saluteRef.current.reset();
+        return;
+      }
+      if (!e.repeat && saluteRef.current.press(e.code, performance.now()).complete) {
+        e.preventDefault();
+        menuRef.current?.dispatchEvent(new Event(TITLE_SALUTE_EVENT));
+        return;
+      }
+      if (e.repeat && (e.code === 'Enter' || e.code === 'Space')) {
+        e.preventDefault();
         return;
       }
       if (e.code === 'ArrowDown' || e.code === 'KeyS') {
@@ -346,6 +397,8 @@ export function TitleScreen({
 
   return (
     <div
+      ref={menuRef}
+      data-title-rhythm={saluteEnabled ? "true" : undefined}
       data-gamepad-ui="true"
       className="relative h-dvh w-screen overflow-hidden bg-[#07090f] text-[#f5efe6] flex flex-col justify-between select-none"
     >
@@ -500,6 +553,15 @@ export function TitleScreen({
           )}
         </nav>
       </main>
+
+      <div role="status" aria-live="polite" className="absolute inset-x-4 bottom-14 z-20 flex justify-center pointer-events-none">
+        {saluteVisible && (
+          <div className="max-w-sm rounded border border-[#d9a441]/70 bg-[#15120f]/95 px-5 py-3 text-center shadow-[0_0_24px_rgba(217,164,65,0.18)]">
+            <div className="font-display text-sm tracking-widest uppercase text-[#e7bf71]">A familiar rhythm</div>
+            <p className="mt-1 text-xs text-[#d8cbb5]">Thirty lives? One will do, ruin-runner.</p>
+          </div>
+        )}
+      </div>
 
       {/* Quiet Bottom Whisper */}
       <footer className="relative z-10 flex items-center justify-between gap-4 px-5 py-3.5 sm:px-8 text-[11px] font-mono text-[#8f8374]">

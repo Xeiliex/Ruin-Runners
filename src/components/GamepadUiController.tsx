@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Gamepad2 } from 'lucide-react';
 import { sound } from '../game/sound';
+import { createTitleSalute, TITLE_PAD_KEYS, TITLE_SALUTE_EVENT } from '../game/titleSalute';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
 
@@ -197,6 +198,11 @@ export function GamepadUiController() {
     let suppressUntilMs = 0;
     let gamepadMode = false;
     let lastHintSyncMs = 0;
+    const rhythm = createTitleSalute();
+    let rhythmPad: number | null = null;
+    window.addEventListener('blur', rhythm.reset);
+    window.addEventListener('pointerdown', rhythm.reset);
+    document.addEventListener('visibilitychange', rhythm.reset);
 
     const setGamepadMode = (active: boolean) => {
       if (gamepadMode === active) return;
@@ -260,6 +266,8 @@ export function GamepadUiController() {
       const gp = pads ? Array.from(pads).find((p): p is Gamepad => Boolean(p && p.connected)) : undefined;
 
       if (!gp) {
+        rhythm.reset();
+        rhythmPad = null;
         prevButtons = [];
         heldDir = null;
         raf = requestAnimationFrame(tick);
@@ -268,7 +276,9 @@ export function GamepadUiController() {
 
       const scope = findActiveUiScope();
 
-      if (scope !== lastScope) {
+      if (scope !== lastScope || gp.index !== rhythmPad) {
+        rhythm.reset();
+        rhythmPad = gp.index;
         lastScope = scope;
         suppressUntilMs = now + 200;
         heldDir = null;
@@ -329,6 +339,22 @@ export function GamepadUiController() {
         }
       }
 
+      // Only title-screen D-pad/button edges participate; never consume gameplay or modal input.
+      let consumeTitleButton = false;
+      if (scope.dataset.titleRhythm === 'true' && gp.mapping === 'standard' &&
+          now >= suppressUntilMs && document.hasFocus() && !document.hidden) {
+        const edges = gp.buttons.flatMap((_button, index) => edge(index) ? [index] : []);
+        if (edges.length > 1) rhythm.reset();
+        else if (edges.length === 1) {
+          const code = TITLE_PAD_KEYS[edges[0]] ?? '';
+          const result = rhythm.press(code, now);
+          consumeTitleButton = result.matched && (code === 'KeyB' || code === 'KeyA' || code === 'Enter');
+          if (result.complete) scope.dispatchEvent(new Event(TITLE_SALUTE_EVENT));
+        }
+      } else {
+        rhythm.reset();
+      }
+
       if (now >= suppressUntilMs) {
         // Right stick smooth scrolling
         if (Math.abs(ry) > 0.24) {
@@ -362,7 +388,7 @@ export function GamepadUiController() {
         }
 
         // A / Cross (button 0): Advance dialogue OR click focused element
-        if (edge(0)) {
+        if (edge(0) && !consumeTitleButton) {
           sound.unlockAudio();
           const advanceBtn = scope.querySelector<HTMLElement>('[data-gamepad-advance="true"]');
           if (advanceBtn && isElementVisible(advanceBtn)) {
@@ -403,7 +429,7 @@ export function GamepadUiController() {
         }
 
         // B / Circle (button 1): Back / Close
-        if (edge(1)) {
+        if (edge(1) && !consumeTitleButton) {
           const backBtn = scope.querySelector<HTMLElement>('[data-gamepad-back="true"]');
           sound.playUiBack();
           if (backBtn && isElementVisible(backBtn)) {
@@ -442,7 +468,7 @@ export function GamepadUiController() {
         }
 
         // Start (button 9): Resume / Close overlay if tagged
-        if (edge(9)) {
+        if (edge(9) && !consumeTitleButton) {
           const startBtn = scope.querySelector<HTMLElement>('[data-gamepad-start="true"]');
           if (startBtn && isElementVisible(startBtn)) {
             sound.playUiConfirm();
@@ -459,6 +485,9 @@ export function GamepadUiController() {
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('blur', rhythm.reset);
+      window.removeEventListener('pointerdown', rhythm.reset);
+      document.removeEventListener('visibilitychange', rhythm.reset);
       document.body.classList.remove('gamepad-active');
     };
   }, []);

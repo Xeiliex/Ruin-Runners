@@ -8,6 +8,27 @@
 
 The aim is not more triangles everywhere. Each frame should communicate place, character, readable gameplay and consequence. Keep an intentionally narrow art gate: **one playable, polished Mossbound Tollhouse sequence** before distributing expensive new systems to the entire campaign.
 
+## Start here — handoff to Antigravity and Foundry
+
+Pull current main and record its SHA. Work on separate, reviewable checkpoints; never commit generated experiments over accepted assets.
+
+| Order | Owner | Deliverable / stop condition |
+|---|---|---|
+| 1 | Game worker | Choreography A: prove/fix elapsed animation time, action restart, pause and cosmetic event cursors. See the exact work order in the [technical plan](PROJECT_CHOREOGRAPHY_TECHNICAL_PLAN.md#3-implementation-work-orders-and-dependency-gates). No new rig required. |
+| 2 (parallel) | Foundry | Reversible Alina rig + motion contact sheet and an environment kit prototype using the existing job files. Keep editable .blend sources and versioned export manifests separately. |
+| 3 | Winter | Review original character poses, environment comparison, and answer the six [cloth questions](PROJECT_FOUNDRY_ALINA_MOVEMENT_CLOTH_JOB.md#important--ask-winter-when-he-gets-home). Stop final garment/solver selection until answered. |
+| 4 | Game worker + Foundry | Integrate one optional candidate in Mossbound Tollhouse; preserve shipped models and gameplay. Align feet, sword sockets, collision/deck datum and clip events in the real camera. |
+| 5 | Winter + game worker | Record the acceptance matrix below and approve or revert candidate by candidate. Only then broaden to other regions or heroes. |
+
+**Do not start Atelier, Atmosphere, Antiquity, Bestiary or Resonance as independent engine rewrites.** They are downstream art passes. Do not implement every pass in one prompt or merge unreviewed prototypes by default.
+
+### Required return from each worker
+
+- SHA/branch, changed files and specific task IDs; identify any unresolved blockers.
+- For art: editable source, versioned GLB/metadata, re-import validation, camera-scale stills or clips.
+- For engine: lint, build, named verification scripts with actual results, and same-scene before/after performance evidence when hardware is available.
+- State what was not tested. Keep player saves, combat authority, lore, and both real-time-with-pause and turn-based support intact. Push only the agreed checkpoint.
+
 ## Production control
 
 | Project | Purpose | Existing foundation / deliverable | Next gate |
@@ -84,4 +105,4 @@ Use the current built-in BenchmarkRecorder, not new profiling infrastructure. Hi
 - Gameplay and environment simulation own timing, collision, targeting, resource expenditure, hit outcomes and persistent state. Presentation consumes results; no separate parallel damage or clock.
 - Each pass is a small reviewable Git checkpoint; report actual tested vs proposed results. Preserve current action play and eventual turn-based/RTWP support. Do not merge all future work into a single mega-pass.
 
-**Next executable job: Choreography A (see companion plan) while Foundry prototypes remain pending.** Begin with an action-clock acceptance test, not new skeletal features or gameplay changes.
+**Next executable job: Choreography A.** Start with the regression test; do not wait for new art.
