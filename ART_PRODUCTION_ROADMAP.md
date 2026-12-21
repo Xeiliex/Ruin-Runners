@@ -8,6 +8,12 @@
 
 The aim is not more triangles everywhere. Each frame should communicate place, character, readable gameplay and consequence. Keep an intentionally narrow art gate: **one playable, polished Mossbound Tollhouse sequence** before distributing expensive new systems to the entire campaign.
 
+## Permanent design pillar — Project Palimpsest
+
+**Every good game deserves a few things that players discover for themselves.** Aressia must contain more than the player is required to experience. Curiosity, observation, experimentation and accumulated knowledge are legitimate gameplay mechanisms. The objective is not to make the prologue open-world, but to give its existing ruins and camp the density, history and optional discoveries of a much larger world. Two players should be able to finish the same campaign and have genuinely different stories to tell.
+
+A palimpsest is a document in which traces of earlier writing survive beneath later writing. Treat Aressia as a historical palimpsest: construction, occupation, conflict, abandonment and recovery leave overlapping evidence. Build a coherent history before hiding an object or route. Secret placement must make sense even if nobody finds it.
+
 ## Start here — handoff to Antigravity and Foundry
 
 Pull current main and record its SHA. Work on separate, reviewable checkpoints; never commit generated experiments over accepted assets.
@@ -20,7 +26,7 @@ Pull current main and record its SHA. Work on separate, reviewable checkpoints; 
 | 4 | Game worker + Foundry | Integrate one optional candidate in Mossbound Tollhouse; preserve shipped models and gameplay. Align feet, sword sockets, collision/deck datum and clip events in the real camera. |
 | 5 | Winter + game worker | Record the acceptance matrix below and approve or revert candidate by candidate. Only then broaden to other regions or heroes. |
 
-**Do not start Atelier, Atmosphere, Antiquity, Bestiary or Resonance as independent engine rewrites.** They are downstream art passes. Do not implement every pass in one prompt or merge unreviewed prototypes by default.
+**Do not start Atelier, Atmosphere, Antiquity, Bestiary, Resonance or Palimpsest as independent engine rewrites.** They are downstream art passes. Do not implement every pass in one prompt or merge unreviewed prototypes by default.
 
 ### Required return from each worker
 
@@ -41,6 +47,7 @@ Pull current main and record its SHA. Work on separate, reviewable checkpoints; 
 | Antiquity | Ruin-specific visual storytelling | Voxel story props, architecture kit, landmark registry, world facts | One coherent inhabited-then-ruined Tollhouse location |
 | Bestiary | Enemy movement identities | Foundry actor registry, creature/boss assets and telegraphs | One scavenger and one nonhumanoid reference encounter |
 | Resonance | Distinct visual/audio grammar of material magic | MaterialRegistry, ResonanceSimulation, EnvironmentalState, persistence and recovery | One existing legal material reaction demonstrated clearly |
+| Palimpsest | Layered exploration, hidden history and systemic discovery | Keystone, Antiquity, existing secret entrances, world facts, material rules and persistent scars | One optional clue-to-discovery chain in Tollhouse, approved before implementation |
 
 ## Workstream briefs
 
@@ -81,6 +88,35 @@ Current registry includes many creature/boss role-specific assets; not a blank s
 ### P3 — Resonance
 Build the aesthetic around existing causal rules, not a new magic system. MaterialRegistry defines timber embrittle, damaged/wet stone fracture, iron conduction, bronze amplification, vegetation desiccation, crystal storage. Their durations, conditions and resource costs are already simulation-owned. See [MATERIAL_INTERACTIONS.md](MATERIAL_INTERACTIONS.md), [BATTLE_SCARS.md](BATTLE_SCARS.md), [NARRATIVE_REVEAL_MATRIX.md](NARRATIVE_REVEAL_MATRIX.md). Reuse typed ResonanceEvent results; rejection is a distinct readable response and does not look like successful magic. Suggested original visual studies: timber stress seams, stone fracture following existing damage, bounded directional iron pulse, restrained bronze standing-wave response, vegetation changing silhouette/moisture, crystal holding/releasing energy. Specific motifs are proposals only. Sound designer develops different original material resonances, with accessibility equivalents. Never add VFX-driven damage, reveal the Stillbell, equate fake bells with true Bells, introduce resource costs, or imply unsupported material interaction. No recursive amplification; state remains persistent under existing policies.
 
+### Cross-cutting — Project Palimpsest
+
+Apply the discovery pillar to art and level reviews now; implement its first optional encounter only after the existing vertical-slice gates and director review. This is a design principle, not authorization for a new quest system, open-world conversion, or lore reveal.
+
+| Discovery layer | Player experience |
+|---|---|
+| Surface | Main route, visible enemies, clear goals and accessible essential information. |
+| Exploration | Optional niches, concealed chambers, alternate routes and credible traversable architecture. |
+| Observation | Architectural anomalies, unusual sounds, inscriptions, material distinctions and traces of past use. |
+| Experimentation | Discoverable combinations allowed by the existing material, resonance, weather and destruction rules. |
+| Understanding | Earlier evidence becomes meaningful in light of later discoveries, without premature Bell revelations. |
+
+**Design rules**
+- Curiosity is rewarded; not every secret needs loot, an achievement, a marker, or an immediate explanation. Knowledge, vistas, alternate routes, atmosphere and small moments of delight count.
+- Give observant players fair, diegetic evidence. Never rely solely on color, audio, hidden pixel hunting, or inaccessible controls; accessible hints remain optional and equivalent.
+- The mandatory campaign remains legible and completable without exhaustive exploration. A missed secret must not silently invalidate progression, lock out required lore, or punish an ordinary playthrough.
+- Optional discoveries can change with world state and revisit conditions where existing persistence and recovery rules support it. Use stable IDs, saved state and existing reward-once policies; no duplicate rewards, permanently blocked critical routes or cross-slot leakage.
+- Prefer a few authored, coherent discoveries and reusable existing rules over clutter, random loot or hand-scripted exceptions. Environmental evidence may be subtle; actual interactions and outcomes must be consistent.
+- Preserve Tactics Bell canon, the Seven Bells' mystery and the prologue reveal order. Check [NARRATIVE_REVEAL_MATRIX.md](NARRATIVE_REVEAL_MATRIX.md), [WORLD_PERSISTENCE.md](WORLD_PERSISTENCE.md), [MATERIAL_INTERACTIONS.md](MATERIAL_INTERACTIONS.md), [BATTLE_SCARS.md](BATTLE_SCARS.md) and [ENVIRONMENTAL_RECOVERY.md](ENVIRONMENTAL_RECOVERY.md). New canon, consequential branching or any true Bell revelation requires Winter's approval.
+
+**First candidate — Mossbound Tollhouse (proposal, not implemented)**
+
+1. Inspect the existing Tollhouse layout, authored landmarks, secret entrances and narrative gates. Reuse an existing optional alcove/route rather than inventing another quest or expanding the map.
+2. Sketch one clue-to-discovery chain: historic construction evidence (e.g. a blocked stair, drainage trace or unusual fitting) gives a reason to investigate; an existing supported navigation or environmental interaction reveals a coherent optional result. A later revisit or learned fact may reinterpret that evidence, only where existing state permits.
+3. Foundry supplies reversible clue/architecture studies and readable camera-scale previews. Game worker verifies the route's actual collision/interaction authority, available material reactions, persistence and keyboard/controller access before implementation.
+4. Review two unassisted play paths (direct and curious), then a revisit/save/reload. Both must complete the required route; the curious player should infer the optional discovery without a mandatory marker; state and rewards remain correct across save slots. Verify equivalent non-audio/non-color cues and current combat-mode compatibility. Report missed clues, false affordances, frame-time differences, and any need for new mechanics separately.
+
+Keep proposed solutions, exact secret locations and late-game reveals in developer-facing work orders rather than player-facing menus, guides or public patch notes. The title-screen Easter egg is an existing example of optional delight, not a gameplay precedent for granting cheats.
+
 ## Integrated vertical slice acceptance (long weekend)
 
 **One stage, one hero, one route, one encounter.** Use Mossbound Tollhouse gameplay and the existing training yard where helpful. First record current main as baseline, then compare each addition independently. Not a promise to complete every project over the weekend.
@@ -93,6 +129,7 @@ Build the aesthetic around existing causal rules, not a new magic system. Materi
 | 3 Cloth | Blender sim vs baked export comparison; agreed garment; pause/resume and reload test; measured opt-in runtime experiment only if approved | Foundry + Winter |
 | 4 World | Traversal at exact landing and lane bounds, under-arch/cutaway fighting, old save/secret room/camp return, material reaction with existing game consequences | Keystone + Resonance |
 | 5 Quality | 30/60/120 render cadence, mouse/controller, RTWP freeze/step and current turn execution, missing asset/clip fallback, capture comparison | Game worker |
+| 5a Discovery review | One optional clue-to-discovery design; if approved and implemented, direct/curious/revisit playtests, no required-route regression | Palimpsest + Winter; does not block current Choreography A |
 | 6 Release | Lint/build, relevant verification scripts, art acceptance, FPS/frame-time/resource comparison, documented known limits, clean Git | Winter + game worker |
 
 ### Initial performance targets (proposals, not achieved metrics)
