@@ -8,6 +8,10 @@ import {
 } from './rendering/FoundryDamageLoader';
 import { FoundryLandmarkLoader } from './rendering/FoundryLandmarkLoader';
 import {
+  buildKeystoneAssembly,
+  resolveTollhouseKeystoneSpec,
+} from './rendering/ArchitecturalAssembly';
+import {
   FOUNDRY_HERO_ANIM_PROFILE,
   collectCrossedAnimMarkers,
   resolveFoundryAnimationClip,
@@ -2016,13 +2020,47 @@ export class Hd2dSceneRenderer {
       this.runeMeshes.push(rune);
     }
 
-    // 5. Elevated 3D Stone Platforms matching gameplay PlatformRects (composite 4-part models!)
+    // 5. Elevated 3D Stone Platforms matching gameplay PlatformRects
+    // Project Keystone Phase I: Structure-first architectural assemblies for the 3 Mossbound Tollhouse benchmarks
+    const keystonePlatformIndices = new Set<number>();
     const corbelGeo = new THREE.BoxGeometry(0.5, 0.72, 1.3);
     this.disposableGeos.push(corbelGeo);
-    for (const plat of platforms) {
+    platforms.forEach((plat, idx) => {
       const pw = plat.w * WORLD_SCALE;
       const px = (plat.x + plat.w * 0.5) * WORLD_SCALE;
       const topY = this.to3dY(plat.y);
+
+      const keystoneSpec = resolveTollhouseKeystoneSpec(theme, plat, idx);
+      if (keystoneSpec) {
+        keystonePlatformIndices.add(idx);
+        const built = buildKeystoneAssembly(keystoneSpec, this.stagePath, {
+          worldScale: WORLD_SCALE,
+          topY,
+          masonryMat,
+          trimStoneMat,
+          snowCapMat,
+          isSnowing: this.weather === 'snow',
+          castShadow: !this.isSoftwareGl,
+          receiveShadow: !this.isSoftwareGl,
+        });
+        this.disposableGeos.push(...built.geometries);
+        this.disposableMats.push(...built.materials);
+        this.snowCapMeshes.push(...built.snowCaps);
+        this.scene.add(built.group);
+        if (built.cutawayMat && keystoneSpec.cutaway.hasFrontFacade) {
+          this.xrayOccluders.push({
+            sMin: px - pw * 0.58,
+            sMax: px + pw * 0.58,
+            yMin: -0.2,
+            yMax: topY + 2.4,
+            zThreshold: keystoneSpec.cutaway.zThreshold,
+            mat: built.cutawayMat,
+            baseOpacity: 1.0,
+            currentOpacity: 1.0,
+          });
+        }
+        return;
+      }
 
       const group = new THREE.Group();
       // Main carved stone slab positioned below the beveled cap so top faces never Z-fight
@@ -2177,7 +2215,7 @@ export class Hd2dSceneRenderer {
       feMesh.rotation.x = -Math.PI / 2;
       feMesh.position.set(fePos.x, 0.018, fePos.z);
       this.scene.add(fpMesh, feMesh);
-    }
+    });
 
     // 5b. Project Volumetric — Integrate elevated platforms into real voxel architecture & story dressing
     if (platforms.length > 0) {
@@ -2188,6 +2226,8 @@ export class Hd2dSceneRenderer {
       const castP = !this.isSoftwareGl;
       const recvP = !this.isSoftwareGl;
       platforms.forEach((plat, idx) => {
+        // Project Keystone Phase I: avoid duplicate voxel piers, rear walls, props & AO on benchmark structures
+        if (keystonePlatformIndices.has(idx)) return;
         const pw = plat.w * WORLD_SCALE;
         const px = (plat.x + plat.w * 0.5) * WORLD_SCALE;
         const topY = this.to3dY(plat.y);
