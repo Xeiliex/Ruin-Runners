@@ -11,6 +11,7 @@ import {
   buildKeystoneAssembly,
   resolveTollhouseKeystoneSpec,
 } from './rendering/ArchitecturalAssembly';
+import { buildKeystoneTraversal, resolveKeystoneTraversalSpec } from './rendering/KeystoneTraversal';
 import {
   FOUNDRY_HERO_ANIM_PROFILE,
   collectCrossedAnimMarkers,
@@ -2021,7 +2022,7 @@ export class Hd2dSceneRenderer {
     }
 
     // 5. Elevated 3D Stone Platforms matching gameplay PlatformRects
-    // Project Keystone Phase I: Structure-first architectural assemblies for the 3 Mossbound Tollhouse benchmarks
+    // Project Keystone II: retain the three approved Phase I benchmarks; extend remaining ruin platforms.
     const keystonePlatformIndices = new Set<number>();
     const corbelGeo = new THREE.BoxGeometry(0.5, 0.72, 1.3);
     this.disposableGeos.push(corbelGeo);
@@ -2031,9 +2032,10 @@ export class Hd2dSceneRenderer {
       const topY = this.to3dY(plat.y);
 
       const keystoneSpec = resolveTollhouseKeystoneSpec(theme, plat, idx);
-      if (keystoneSpec) {
+      const traversalSpec = keystoneSpec ? null : resolveKeystoneTraversalSpec(theme, plat, idx, platforms.length);
+      if (keystoneSpec || traversalSpec) {
         keystonePlatformIndices.add(idx);
-        const built = buildKeystoneAssembly(keystoneSpec, this.stagePath, {
+        const assemblyOptions = {
           worldScale: WORLD_SCALE,
           topY,
           masonryMat,
@@ -2042,18 +2044,21 @@ export class Hd2dSceneRenderer {
           isSnowing: this.weather === 'snow',
           castShadow: !this.isSoftwareGl,
           receiveShadow: !this.isSoftwareGl,
-        });
+        };
+        const built = keystoneSpec
+          ? buildKeystoneAssembly(keystoneSpec, this.stagePath, assemblyOptions)
+          : buildKeystoneTraversal(traversalSpec!, this.stagePath, assemblyOptions);
         this.disposableGeos.push(...built.geometries);
         this.disposableMats.push(...built.materials);
         this.snowCapMeshes.push(...built.snowCaps);
         this.scene.add(built.group);
-        if (built.cutawayMat && keystoneSpec.cutaway.hasFrontFacade) {
+        if (built.cutawayMat && (traversalSpec || keystoneSpec?.cutaway.hasFrontFacade)) {
           this.xrayOccluders.push({
             sMin: px - pw * 0.58,
             sMax: px + pw * 0.58,
             yMin: -0.2,
-            yMax: topY + 2.4,
-            zThreshold: keystoneSpec.cutaway.zThreshold,
+            yMax: keystoneSpec ? topY + 2.4 : topY + .10,
+            zThreshold: keystoneSpec?.cutaway.zThreshold ?? 12,
             mat: built.cutawayMat,
             baseOpacity: 1.0,
             currentOpacity: 1.0,
@@ -2226,7 +2231,7 @@ export class Hd2dSceneRenderer {
       const castP = !this.isSoftwareGl;
       const recvP = !this.isSoftwareGl;
       platforms.forEach((plat, idx) => {
-        // Project Keystone Phase I: avoid duplicate voxel piers, rear walls, props & AO on benchmark structures
+        // Keystone: these assemblies already own supports, dressing, and contact shadows.
         if (keystonePlatformIndices.has(idx)) return;
         const pw = plat.w * WORLD_SCALE;
         const px = (plat.x + plat.w * 0.5) * WORLD_SCALE;
