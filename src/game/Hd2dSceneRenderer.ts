@@ -1902,6 +1902,9 @@ export class Hd2dSceneRenderer {
       color: 0xe2ecf7,
       transparent: true,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     this.disposableGeos.push(snowGeo);
     this.disposableMats.push(this.snowMat);
@@ -1996,6 +1999,9 @@ export class Hd2dSceneRenderer {
       opacity: 0.85,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     this.disposableGeos.push(runeGeo);
     this.disposableMats.push(runeMat);
@@ -2019,11 +2025,11 @@ export class Hd2dSceneRenderer {
       const topY = this.to3dY(plat.y);
 
       const group = new THREE.Group();
-      // Main carved stone slab positioned along rear/mid courtyard wall (-2.7 .. +0.4) so foreground lane is open!
-      const slabGeo = new THREE.BoxGeometry(pw, 0.44, 3.0);
+      // Main carved stone slab positioned below the beveled cap so top faces never Z-fight
+      const slabGeo = new THREE.BoxGeometry(pw, 0.36, 3.0);
       this.disposableGeos.push(slabGeo);
       const slab = new THREE.Mesh(slabGeo, masonryMat);
-      slab.position.set(0, -0.22, 0);
+      slab.position.set(0, -0.3, 0);
       slab.castShadow = !this.isSoftwareGl;
       slab.receiveShadow = !this.isSoftwareGl;
       group.add(slab);
@@ -2251,22 +2257,36 @@ export class Hd2dSceneRenderer {
           this.scene.add(kMesh);
         }
 
-        // Soft Contact AO skirt along the base of rear voxel masonry walls (HD-2D diorama grounding)
-        const aoGeo = new THREE.PlaneGeometry(pw + 1.2, 1.35);
+        // Soft Contact AO skirt along the base of rear voxel masonry walls (curves cleanly with the path)
         const aoMat = new THREE.MeshBasicMaterial({
           color: 0x05070a,
           transparent: true,
           opacity: theme === 'camp' ? 0.16 : 0.28,
           depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
         });
+        const aoGeo = this.stagePath.isStraight
+          ? new THREE.PlaneGeometry(pw + 1.2, 1.35)
+          : this.stagePath.buildCurvedStripGeometry({
+              sStart: px - (pw * 0.5 + 0.6),
+              sEnd: px + (pw * 0.5 + 0.6),
+              latMin: -3.025,
+              latMax: -1.675,
+              yTop: 0.012,
+              segmentLen: 1.35,
+            });
         this.disposableGeos.push(aoGeo);
         this.disposableMats.push(aoMat);
-        const aoPos = this.pathPos(px, 0.012, -2.35);
         const aoMesh = new THREE.Mesh(aoGeo, aoMat);
-        aoMesh.rotation.order = 'YXZ';
-        aoMesh.rotation.y = pf.yaw;
-        aoMesh.rotation.x = -Math.PI / 2;
-        aoMesh.position.set(aoPos.x, 0.012, aoPos.z);
+        if (this.stagePath.isStraight) {
+          const aoPos = this.pathPos(px, 0.012, -2.35);
+          aoMesh.rotation.order = 'YXZ';
+          aoMesh.rotation.y = pf.yaw;
+          aoMesh.rotation.x = -Math.PI / 2;
+          aoMesh.position.set(aoPos.x, 0.012, aoPos.z);
+        }
         this.scene.add(aoMesh);
       });
       if (platPlacements.length > 0) {
@@ -3861,6 +3881,9 @@ export class Hd2dSceneRenderer {
         transparent: true,
         opacity: 0.26,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       });
       this.disposableGeos.push(plinthGeo, lipGeo, pAoGeo);
       this.disposableMats.push(pAoMat);
@@ -6815,7 +6838,6 @@ export class Hd2dSceneRenderer {
               : theme === 'watchtower'
                 ? 0xdbe2eb
                 : 0xffffff;
-    if (tintHex === 0xffffff) return;
     const tint = new THREE.Color(tintHex);
     const seen = new Set<THREE.Material>();
     root.traverse((obj) => {
@@ -6824,7 +6846,10 @@ export class Hd2dSceneRenderer {
         for (const m of mats) {
           if (m instanceof THREE.MeshStandardMaterial && !seen.has(m)) {
             seen.add(m);
-            m.color.multiply(tint);
+            if (m.userData.__baseVoxelColorHex === undefined) {
+              m.userData.__baseVoxelColorHex = m.color.getHex();
+            }
+            m.color.setHex(Number(m.userData.__baseVoxelColorHex)).multiply(tint);
           }
         }
       }
