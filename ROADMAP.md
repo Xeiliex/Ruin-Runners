@@ -4,6 +4,12 @@ A living roadmap for the **HD-2D / 2.5D Action-RPG Prologue** leading up to *Ali
 
 ---
 
+## Permanent exploration principle — Project Palimpsest
+
+**Every good game deserves a few things that players discover for themselves.** Aressia should reward curiosity, observation, experimentation and understanding, not require players to consume every piece of content. Its ruins are layered records of history, and optional discoveries can give different players different experiences of the same campaign. Essential progression remains accessible; secrets must be fair, coherent, lore-safe and never mandatory.
+
+See [Project Palimpsest in the Art Production Roadmap](ART_PRODUCTION_ROADMAP.md#cross-cutting--project-palimpsest) for the five discovery layers, design constraints and first proposed Tollhouse review. This is a permanent design pillar, not a new implemented feature or an open-world conversion.
+
 ## Beta roadmap
 
 The current build is ready for beta playtesting. Production readiness depends on the release checks below.
