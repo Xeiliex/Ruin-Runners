@@ -42,3 +42,7 @@ Please inspect **Ruin I: Mossbound Tollhouse** in your running browser (`http://
 6. **One Compelling Narrative Discovery:** Diegetically staged Brasswright Edict Shrine & lore stele tucked inside a warm lantern-lit background masonry niche with a dedicated harmonic discovery swell.
 7. **Cohesive Soundscape & Musical Identity:** Layered Web Audio mountain-arch wind bed, distant harmonic bell shimmer, synchronized grounded footstep foley, bronze bell partial synthesis, and bell-driven battle/exploration themes.
 8. **Stable Performance & Responsive Controls:** Cached GLB `FoundryAssetRegistry` instancing, full resource disposal, keyboard + gamepad parity, `0` TypeScript errors, and verified production build.
+
+## Integrated Art Production Plan (2026-12-21)
+
+See [Art Production Roadmap](ART_PRODUCTION_ROADMAP.md) for the coordinated Keystone, Foundry, Choreography, Atelier, Atmosphere, Antiquity, Bestiary, and Resonance workstreams, and [Project Choreography technical plan](PROJECT_CHOREOGRAPHY_TECHNICAL_PLAN.md) for the first engine-side audit and work order. Existing Volume milestones and acceptance gates remain in force.
