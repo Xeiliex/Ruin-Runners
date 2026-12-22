@@ -10,6 +10,7 @@ import {
 import type { HeroId, HudSnapshot } from '../game/types';
 import { BENCHMARK_SCENARIOS } from '../game/rendering/BenchmarkRecorder';
 import { persistDebugOverlayEnabled, resolveDebugOverlayEnabled } from '../game/debugOverlay';
+import { useDeviceCapabilities } from '../game/device';
 import { ArtificialBellSprite } from './HeroPixelSprite';
 import { HeroPortrait } from './HeroPortrait';
 import { BrasswrightAlchemyDrawer } from './brasswright/BrasswrightAlchemyDrawer';
@@ -94,6 +95,7 @@ export function CombatHud({
   onArmAlchemy,
   onAction,
 }: CombatHudProps) {
+  const device = useDeviceCapabilities();
   const [alchemyOpen, setAlchemyOpen] = useState(false);
   // Dev telemetry overlay: on in dev, off in production unless ?debug=1
   // (persisted) — F6 toggles. See game/debugOverlay.ts.
@@ -130,7 +132,7 @@ export function CombatHud({
   const aoeReady = hud.aoeCooldown <= 0.01 && hud.mp[activeHero] >= 24;
   const linkReady = hud.linkCooldown <= 0.01;
 
-  const gp = Boolean(hud.usingGamepad);
+  const gp = Boolean(hud.usingGamepad) || device.gamepad;
   const keyAtk = gp ? 'X' : 'J';
   const keyHeavy = gp ? 'Y' : 'M';
   const keySkill = gp ? 'RB' : 'K';
@@ -764,7 +766,7 @@ export function CombatHud({
         {hud.counterReady && (
           <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-4 py-1.5 bg-[#0c2636]/92 border border-[#38bdf8] rounded-full text-xs font-mono font-bold text-[#e0f2fe] shadow-[0_0_16px_rgba(56,189,248,0.45)] animate-pulse whitespace-nowrap">
             <Zap className="w-3.5 h-3.5 text-[#fde047]" />
-            <span>BELL-STEP READY · PRESS [J/M] TO RIPOSTE!</span>
+            <span>{device.touch ? 'BELL-STEP READY · TAP ATK/HVY TO RIPOSTE!' : 'BELL-STEP READY · PRESS [J/M] TO RIPOSTE!'}</span>
           </div>
         )}
 
@@ -779,7 +781,9 @@ export function CombatHud({
       <div className="space-y-2">
         {hud.interactPrompt && (
           <div className="text-center text-xs font-medium text-[#fef3c7] drop-shadow">
-            {hud.interactPrompt}
+            {device.touch
+              ? hud.interactPrompt.replace(/Press \[F(?: \/ A)?\]/g, 'Tap USE').replace(/Attack or Press \[F\]/g, 'Attack or tap USE')
+              : hud.interactPrompt}
           </div>
         )}
 
@@ -802,7 +806,7 @@ export function CombatHud({
                         : 'bg-[#713f12]/90 border-[#fbbf24] text-[#fef3c7]'
                     }`}
                   >
-                    {hud.boss.telegraphKind === 'crimson' ? '▲ DODGE!' : '◆ COUNTER [M/K]'}
+                    {hud.boss.telegraphKind === 'crimson' ? '▲ DODGE!' : device.touch ? '◆ COUNTER' : '◆ COUNTER [M/K]'}
                   </span>
                 )}
                 <span className="font-mono text-[#fca5a5] tabular-nums">
@@ -883,7 +887,7 @@ export function CombatHud({
                       {d.title}
                     </div>
                     <div className="text-[10px] font-mono text-[#fbbf24] mt-0.5">
-                      {gp ? d.gpHint : d.kbHint}
+                      {device.touch ? 'On-screen controls' : gp ? d.gpHint : d.kbHint}
                     </div>
                   </div>
                 </div>
@@ -909,7 +913,7 @@ export function CombatHud({
               className="relative px-2.5 py-1.5 bg-[#241d18] hover:bg-[#332922] border border-[#4a3d31] rounded-lg text-[#f5efe6] font-medium whitespace-nowrap"
             >
               <span>{activeHero === 'sareth' ? 'Shoot' : 'Attack'}</span>
-              <kbd className="ml-1.5 text-[10px] font-mono text-[#d9a441]">{keyAtk}</kbd>
+              {!device.touch && <kbd className="ml-1.5 text-[10px] font-mono text-[#d9a441]">{keyAtk}</kbd>}
             </button>
 
             <button
@@ -928,7 +932,7 @@ export function CombatHud({
               <span>
                 {hud.counterReady ? 'Riposte!' : hud.comboBranchHint || 'Heavy'}
               </span>
-              <kbd className="ml-1.5 text-[10px] font-mono opacity-80">{keyHeavy}</kbd>
+              {!device.touch && <kbd className="ml-1.5 text-[10px] font-mono opacity-80">{keyHeavy}</kbd>}
             </button>
 
             <button
@@ -940,7 +944,7 @@ export function CombatHud({
               className="px-2.5 py-1.5 bg-[#1a222b] hover:bg-[#232f3b] border border-[#365066] rounded-lg text-[#7dd3fc] font-medium whitespace-nowrap"
             >
               <span>{activeProfile.skillName.split(' ')[0]}</span>
-              <kbd className="ml-1.5 text-[10px] font-mono opacity-80">{keySkill}</kbd>
+              {!device.touch && <kbd className="ml-1.5 text-[10px] font-mono opacity-80">{keySkill}</kbd>}
             </button>
 
             <button
@@ -959,7 +963,7 @@ export function CombatHud({
             >
               <Flame className="w-3.5 h-3.5" />
               <span>{activeProfile.aoeName.split(' ')[0]}</span>
-              <kbd className="ml-0.5 text-[10px] font-mono opacity-80">{keyAoe}</kbd>
+              {!device.touch && <kbd className="ml-0.5 text-[10px] font-mono opacity-80">{keyAoe}</kbd>}
             </button>
 
             <button
@@ -978,7 +982,7 @@ export function CombatHud({
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>{ultReady ? 'ULT!' : `${hud.ultCharge}%`}</span>
-              <kbd className="ml-0.5 text-[10px] font-mono opacity-80">{keyUlt}</kbd>
+              {!device.touch && <kbd className="ml-0.5 text-[10px] font-mono opacity-80">{keyUlt}</kbd>}
             </button>
 
             {/* Integrated Artificial Bell Tile + Cycle */}
@@ -1003,7 +1007,7 @@ export function CombatHud({
                   size={20}
                 />
                 <span>×{equippedBellCount}</span>
-                <kbd className="text-[10px] font-mono opacity-80">{keyBell}</kbd>
+                {!device.touch && <kbd className="text-[10px] font-mono opacity-80">{keyBell}</kbd>}
               </button>
 
               <button
@@ -1028,7 +1032,7 @@ export function CombatHud({
                 }}
                 className="px-2 py-1.5 bg-[#221c17] hover:bg-[#2f2720] border border-[#45382c] rounded-lg text-[#e5d5bc] whitespace-nowrap"
               >
-                Dash <kbd className="text-[10px] font-mono text-[#7dd3fc]">{keyDash}</kbd>
+                Dash {!device.touch && <kbd className="text-[10px] font-mono text-[#7dd3fc]">{keyDash}</kbd>}
               </button>
               {reserveHeroes.length > 0 && (
               <button
@@ -1039,7 +1043,7 @@ export function CombatHud({
                 }}
                 className="px-2 py-1.5 bg-[#292015] hover:bg-[#382b1c] border border-[#735522] rounded-lg text-[#fbbf24] whitespace-nowrap"
               >
-                Link <kbd className="text-[10px] font-mono">{keyLink}</kbd>
+                Link {!device.touch && <kbd className="text-[10px] font-mono">{keyLink}</kbd>}
               </button>
               )}
               <button
@@ -1051,7 +1055,7 @@ export function CombatHud({
                 title={`Drink Ration (${hud.rations} left)`}
                 className="px-2 py-1.5 bg-[#192620] hover:bg-[#21332b] border border-[#2f5e48] rounded-lg text-[#6ee7b7] whitespace-nowrap"
               >
-                ×{hud.rations} <kbd className="text-[10px] font-mono">{keyHeal}</kbd>
+                ×{hud.rations} {!device.touch && <kbd className="text-[10px] font-mono">{keyHeal}</kbd>}
               </button>
               {hud.alchemyState && (
                 <button

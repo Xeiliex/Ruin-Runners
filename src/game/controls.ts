@@ -201,3 +201,59 @@ export class GamepadPoller {
     };
   }
 }
+
+/**
+ * Virtual (touch) input — the third producer into the same action layer
+ * keyboard and gamepad feed. TouchControls writes here; GameEngine and
+ * CampEngine poll it next to GamepadPoller and route the actions through
+ * exactly the same buffers/handlers. No parallel gameplay logic.
+ *
+ * Movement is analog (joystick vector, -1..1, deadzoned by the writer).
+ * Buttons queue edge-triggered presses that the next engine poll consumes,
+ * plus a held set for jump-hold / drop-through checks.
+ */
+export class VirtualInput {
+  /** True once any touch input has been used (for hint labels). */
+  public active = false;
+  public moveX = 0;
+  public moveZ = 0;
+  private held = new Set<ControlAction>();
+  private queued = new Set<ControlAction>();
+
+  public setMove(x: number, z: number): void {
+    if (x !== 0 || z !== 0) this.active = true;
+    this.moveX = Math.max(-1, Math.min(1, x));
+    this.moveZ = Math.max(-1, Math.min(1, z));
+  }
+
+  public press(action: ControlAction): void {
+    this.active = true;
+    if (!this.held.has(action)) this.queued.add(action);
+    this.held.add(action);
+  }
+
+  public release(action: ControlAction): void {
+    this.held.delete(action);
+  }
+
+  public isHeld(action: ControlAction): boolean {
+    return this.held.has(action);
+  }
+
+  /** Edge-triggered presses since last poll; consumed by the caller. */
+  public consumeJustPressed(): Set<ControlAction> {
+    const out = this.queued;
+    this.queued = new Set<ControlAction>();
+    return out;
+  }
+
+  public reset(): void {
+    this.moveX = 0;
+    this.moveZ = 0;
+    this.held.clear();
+    this.queued.clear();
+  }
+}
+
+/** Singleton written by TouchControls, polled by both engines. */
+export const touchInput = new VirtualInput();

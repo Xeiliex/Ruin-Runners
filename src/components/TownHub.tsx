@@ -53,6 +53,8 @@ import {
   getOutpostLevel,
 } from '../game/data';
 import { xpForNextLevel } from '../game/save';
+import { TouchControls } from './TouchControls';
+import { useDeviceCapabilities } from '../game/device';
 import { sound } from '../game/sound';
 import type {
   ArtificialBellId,
@@ -134,6 +136,7 @@ export function TownHub({
   onStartStage,
   onBackToTitle,
 }: TownHubProps) {
+  const device = useDeviceCapabilities();
   const [tab, setTab] = useState<TownTab>('chapters');
   const [modalOpen, setModalOpen] = useState(false);
   const [talkingHero, setTalkingHero] = useState<HeroId | null>(null);
@@ -699,6 +702,9 @@ export function TownHub({
     <div className="relative w-screen h-dvh overflow-hidden bg-[#0c0907] text-[#f5efe6] select-none">
       {/* Live Playable 2.5D Salvage Camp Stage with 3D Buildings, Trees, Fog & Weather */}
       <div ref={viewportRef} className="absolute inset-0 w-full h-full cursor-crosshair" />
+      {!modalOpen && talkingHero === null && !directoryOpen && (
+        <TouchControls variant="camp" onPause={() => setDirectoryOpen(true)} />
+      )}
 
       {/* Crisp Uncluttered Top Bar */}
       <header className="pointer-events-none absolute top-0 left-0 right-0 z-20 p-2.5 sm:p-3.5 flex items-start justify-between gap-2">
@@ -883,7 +889,7 @@ export function TownHub({
                     onClick={() => setDirectoryOpen(false)}
                     className="w-full py-1.5 text-[11px] font-mono text-[#a89b88] hover:text-[#faf4ea] rounded-md hover:bg-[#221b15]"
                   >
-                    Close Directory (Esc / B)
+                    {device.touch ? 'Close Directory' : 'Close Directory (Esc / B)'}
                   </button>
               </div>
             </div>
@@ -910,7 +916,7 @@ export function TownHub({
                 <button
                   key={hId}
                   type="button"
-                  title={`${HERO_PROFILES[hId].name} (Press ${idx + 1})`}
+                  title={device.touch ? HERO_PROFILES[hId].name : `${HERO_PROFILES[hId].name} (Press ${idx + 1})`}
                   onClick={() => campRef.current?.setActiveHero(hId)}
                   className={`relative rounded overflow-hidden border-2 transition-all ${
                     active
@@ -941,7 +947,7 @@ export function TownHub({
               className="pointer-events-auto flex items-center gap-2.5 bg-[#1b140f]/94 hover:bg-[#271d14] border-2 border-[#d9a441] rounded-lg px-4 py-2 shadow-2xl transition-colors"
             >
               <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#d9a441] text-[#140f0b]">
-                F / A
+                {device.touch ? 'USE' : device.gamepad ? 'A' : 'F / A'}
               </span>
               <div className="text-left">
                 <div className="font-display text-sm font-bold text-[#faf4ea]">{prompt.title}</div>
@@ -950,18 +956,36 @@ export function TownHub({
             </button>
           )}
 
-          {/* Bottom-Right Subtle Key Whisper */}
-          <div className="hidden md:flex items-center gap-2 bg-[#14100d]/82 backdrop-blur-sm border border-[#32281f] rounded-lg px-3 py-1.5 text-[11px] font-mono text-[#a89b88]">
-            <span>WASD Move</span>
-            <span>·</span>
-            <span>Space Jump</span>
-            <span>·</span>
-            <span>Shift Dash</span>
-            <span>·</span>
-            <span>J/G Spar</span>
-            <span>·</span>
-            <span className="text-[#fbbf24]">F Talk / Shop</span>
-          </div>
+          {/* Bottom-Right Subtle Key Whisper (hidden on touch: the buttons are the hint) */}
+          {!device.touch && (
+            <div className="hidden md:flex items-center gap-2 bg-[#14100d]/82 backdrop-blur-sm border border-[#32281f] rounded-lg px-3 py-1.5 text-[11px] font-mono text-[#a89b88]">
+              {device.gamepad ? (
+                <>
+                  <span>Stick Move</span>
+                  <span>·</span>
+                  <span>A Jump / Talk</span>
+                  <span>·</span>
+                  <span>B Dash</span>
+                  <span>·</span>
+                  <span>X/Y Spar</span>
+                  <span>·</span>
+                  <span className="text-[#fbbf24]">Start Directory</span>
+                </>
+              ) : (
+                <>
+                  <span>WASD Move</span>
+                  <span>·</span>
+                  <span>Space Jump</span>
+                  <span>·</span>
+                  <span>Shift Dash</span>
+                  <span>·</span>
+                  <span>J/G Spar</span>
+                  <span>·</span>
+                  <span className="text-[#fbbf24]">F Talk / Shop</span>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </footer>
 
@@ -2126,7 +2150,7 @@ export function TownHub({
                       className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#292019] hover:bg-[#382b21] text-[#fef3c7] border border-[#6e573b] rounded-md transition-colors"
                     >
                       <X className="w-3.5 h-3.5" />
-                      <span>Close (Esc / B)</span>
+                      <span>{device.touch ? 'Close' : 'Close (Esc / B)'}</span>
                     </button>
                   </div>
                 </header>
@@ -2316,7 +2340,7 @@ export function TownHub({
                     className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#292019] hover:bg-[#382b21] text-[#fef3c7] border border-[#6e573b] rounded-md transition-colors"
                   >
                     <X className="w-3.5 h-3.5" />
-                    <span>Close (Esc / B)</span>
+                    <span>{device.touch ? 'Close' : 'Close (Esc / B)'}</span>
                   </button>
                 </header>
                 <div className="flex-1 overflow-y-auto p-5">
@@ -2412,7 +2436,7 @@ export function TownHub({
                       className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#292019] hover:bg-[#382b21] text-[#fef3c7] border border-[#6e573b] rounded-md transition-colors"
                     >
                       <X className="w-3.5 h-3.5" />
-                      <span>Close (Esc / B)</span>
+                      <span>{device.touch ? 'Close' : 'Close (Esc / B)'}</span>
                     </button>
                   </div>
                 </header>

@@ -7,7 +7,7 @@ import {
   RARITY_COLORS,
   generateEquipmentLoot,
 } from './data';
-import { GamepadPoller, loadBindings } from './controls';
+import { GamepadPoller, loadBindings, touchInput } from './controls';
 import {
   CAMERA_VIEW_W,
   Hd2dSceneRenderer,
@@ -1083,22 +1083,25 @@ export class GameEngine {
 
   private pollGamepadInputs() {
     const gp = this.gamepad.poll();
+    // Touch feeds the same action layer: merge virtual presses into the
+    // gamepad snapshot so every handler below serves both unchanged.
+    for (const action of touchInput.consumeJustPressed()) gp.justPressed.add(action);
     if (performance.now() < this.gpSuppressUntilMs) {
       this.gpMoveX = 0;
       this.gpMoveZ = 0;
       this.gpJumpHeld = false;
       return;
     }
-    this.gpMoveX = gp.moveX;
-    this.gpMoveZ = gp.moveZ;
-    this.gpJumpHeld = gp.jumpHeld;
+    this.gpMoveX = Math.abs(touchInput.moveX) > Math.abs(gp.moveX) ? touchInput.moveX : gp.moveX;
+    this.gpMoveZ = Math.abs(touchInput.moveZ) > Math.abs(gp.moveZ) ? touchInput.moveZ : gp.moveZ;
+    this.gpJumpHeld = gp.jumpHeld || touchInput.isHeld('jump');
 
     if (gp.justPressed.has('pause')) {
-      this.usingGamepad = true;
+      if (gp.connected) this.usingGamepad = true;
       this.callbacks.onPauseToggle();
       return;
     }
-    if (this.paused || this.tacticalPaused || this.ended || !gp.connected) return;
+    if (this.paused || this.tacticalPaused || this.ended) return;
 
     if (
       Math.abs(gp.moveX) > 0.12 ||
@@ -1108,7 +1111,7 @@ export class GameEngine {
       gp.justPressed.size > 0 ||
       gp.jumpHeld
     ) {
-      this.usingGamepad = true;
+      if (gp.connected) this.usingGamepad = true;
     }
 
     // Right-stick twin-stick aiming for ranged heroes & AOEs
@@ -1252,8 +1255,8 @@ export class GameEngine {
   private getComboBranchHint(): string | null {
     const p = this.player;
     const gp = this.usingGamepad;
-    const L = gp ? 'X' : 'J';
-    const H = gp ? 'Y' : 'M';
+    const L = touchInput.active && !gp ? 'ATK' : gp ? 'X' : 'J';
+    const H = touchInput.active && !gp ? 'HVY' : gp ? 'Y' : 'M';
     if (this.counterReadyTimer > 0) return `BELL-STEP READY [${L}/${H}]`;
     if (!p.grounded) {
       return p.airComboStep > 0 && p.airComboStep < 3

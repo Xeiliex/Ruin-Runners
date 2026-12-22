@@ -4,6 +4,7 @@ import { STAGES } from '../game/data';
 import { sound } from '../game/sound';
 import { createTitleSalute, TITLE_SALUTE_EVENT } from '../game/titleSalute';
 import type { SaveData } from '../game/types';
+import { useDeviceCapabilities } from '../game/device';
 
 interface TitleScreenProps {
   existingSave: SaveData | null;
@@ -34,6 +35,7 @@ export function TitleScreen({
   onQuickPlayStage1,
   onResetSave,
 }: TitleScreenProps) {
+  const device = useDeviceCapabilities();
   const [confirmReset, setConfirmReset] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
   const [audioActive, setAudioActive] = useState(() => sound.isAudioActive());
@@ -414,7 +416,7 @@ export function TitleScreen({
       />
 
       {/* Minimal Top-Right Utility Controls */}
-      <header className="relative z-10 flex items-center justify-end gap-2 px-5 py-4 sm:px-8">
+      <header className="relative z-10 flex items-center justify-end gap-2 px-5 py-4 sm:px-8 [@media(max-height:500px)]:py-2">
         <button
           type="button"
           onClick={() => onOpenControls('saves')}
@@ -448,14 +450,14 @@ export function TitleScreen({
       </header>
 
       {/* Centered Iconic Tactics Bell Wordmark & Clean Vertical JRPG Menu */}
-      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 text-center -mt-4">
-        <div className="space-y-2.5">
+      <main className="relative z-10 flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-6 text-center -mt-4 [@media(max-height:500px)]:mt-0 [@media(max-height:500px)]:py-1">
+        <div className="space-y-2.5 [@media(max-height:500px)]:space-y-1">
           <div className="text-[10px] sm:text-[11px] font-mono tracking-[0.38em] uppercase text-[#c8a156]/90">
             Aressia · Five to Hold Two
           </div>
 
           <h1
-            className="font-display text-5xl sm:text-7xl lg:text-[5.25rem] font-bold tracking-[0.12em] uppercase text-[#f8f1e4] drop-shadow-[0_6px_30px_rgba(0,0,0,0.85)]"
+            className="font-display text-5xl sm:text-7xl lg:text-[5.25rem] [@media(max-height:500px)]:text-4xl font-bold tracking-[0.12em] uppercase text-[#f8f1e4] drop-shadow-[0_6px_30px_rgba(0,0,0,0.85)]"
           >
             Tactics Bell
           </h1>
@@ -467,13 +469,13 @@ export function TitleScreen({
             <div className="h-px w-20 sm:w-32 bg-gradient-to-l from-transparent to-[#d9a441]/80" />
           </div>
 
-          <p className="font-display text-sm sm:text-lg tracking-[0.26em] uppercase text-[#d8cbb5]/90 pt-0.5">
+          <p className="font-display text-sm sm:text-lg [@media(max-height:500px)]:text-xs tracking-[0.26em] uppercase text-[#d8cbb5]/90 pt-0.5">
             Ruin-Runners of Aressia
           </p>
         </div>
 
         {/* Clean Minimal Vertical JRPG Menu */}
-        <nav className="mt-10 sm:mt-12 w-full max-w-xs space-y-1.5" aria-label="Main Menu">
+        <nav className="mt-10 sm:mt-12 [@media(max-height:500px)]:mt-3 w-full max-w-xs space-y-1.5 [@media(max-height:500px)]:space-y-1" aria-label="Main Menu">
           {!confirmReset ? (
             menuItems.map((item, idx) => {
               const active = idx === activeIdx;
@@ -486,7 +488,7 @@ export function TitleScreen({
                   onMouseEnter={() => setActiveIdx(idx)}
                   onFocus={() => setActiveIdx(idx)}
                   onClick={() => executeItem(item.id)}
-                  className={`w-full group flex items-center justify-center gap-2.5 py-2.5 px-4 rounded transition-all ${
+                  className={`w-full group flex items-center justify-center gap-2.5 py-2.5 [@media(max-height:500px)]:py-1.5 px-4 rounded transition-all ${
                     active
                       ? isReset
                         ? 'text-[#fca5a5] bg-[#2a1212]/45 border border-[#7f1d1d]/70'
@@ -509,7 +511,7 @@ export function TitleScreen({
                     {item.label}
                   </span>
                   {item.hint && (
-                    <span className="hidden sm:inline text-[10px] font-mono text-[#a89b88] tracking-normal normal-case">
+                    <span className="hidden sm:inline [@media(max-height:500px)]:hidden text-[10px] font-mono text-[#a89b88] tracking-normal normal-case">
                       ({item.hint})
                     </span>
                   )}
@@ -564,7 +566,7 @@ export function TitleScreen({
       </div>
 
       {/* Quiet Bottom Whisper */}
-      <footer className="relative z-10 flex items-center justify-between gap-4 px-5 py-3.5 sm:px-8 text-[11px] font-mono text-[#8f8374]">
+      <footer className="relative z-10 flex items-center justify-between gap-4 px-5 py-3.5 sm:px-8 [@media(max-height:500px)]:py-2 text-[11px] font-mono text-[#8f8374]">
         <div className="truncate">
           {existingSave ? (
             <span>
@@ -576,7 +578,7 @@ export function TitleScreen({
           )}
         </div>
         <div className="shrink-0 tracking-wider uppercase text-[#b8aa97]/80">
-          Enter to Begin
+          {device.touch ? 'Tap to Begin' : device.gamepad ? 'A to Begin' : 'Enter to Begin'}
         </div>
       </footer>
     </div>

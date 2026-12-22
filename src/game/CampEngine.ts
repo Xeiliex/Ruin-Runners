@@ -1,4 +1,4 @@
-import { GamepadPoller } from './controls';
+import { GamepadPoller, touchInput } from './controls';
 import { playableHeroes, HERO_PROFILES } from './data';
 import { CAMERA_VIEW_W, Hd2dSceneRenderer, type Hd2dRenderState } from './Hd2dSceneRenderer';
 import { EnvironmentalState } from './rendering/EnvironmentalState';
@@ -565,7 +565,9 @@ export class CampEngine {
 
   private pollGamepadInputs(dt: number) {
     const gp = this.gamepad.poll();
-    if (!gp.connected) {
+    // Touch feeds the same action layer as the gamepad (see controls.ts).
+    for (const action of touchInput.consumeJustPressed()) gp.justPressed.add(action);
+    if (!gp.connected && gp.justPressed.size === 0 && touchInput.moveX === 0 && touchInput.moveZ === 0) {
       this.gpMoveX = 0;
       this.gpMoveZ = 0;
       return;
@@ -578,8 +580,15 @@ export class CampEngine {
       return;
     }
 
-    this.gpMoveX = gp.moveX;
-    this.gpMoveZ = gp.moveZ;
+    this.gpMoveX = Math.abs(touchInput.moveX) > Math.abs(gp.moveX) ? touchInput.moveX : gp.moveX;
+    this.gpMoveZ = Math.abs(touchInput.moveZ) > Math.abs(gp.moveZ) ? touchInput.moveZ : gp.moveZ;
+
+    // Touch USE: interact only, never jump.
+    if (gp.justPressed.has('interact')) {
+      const near = this.findNearestInteractable();
+      if (near?.kind === 'talk' && near.heroId) this.callbacks.onTalkCompanion(near.heroId);
+      else if (near?.kind === 'station' && near.tab) this.callbacks.onOpenStation(near.tab);
+    }
 
     // A / Cross: Interact if near a station/companion, otherwise jump!
     if (gp.justPressed.has('jump')) {
@@ -747,8 +756,8 @@ export class CampEngine {
       p.action === 'dash';
 
     const dropThrough =
-      (this.keys.has('KeyS') || this.keys.has('ArrowDown')) &&
-      this.keys.has('Space') &&
+      (this.keys.has('KeyS') || this.keys.has('ArrowDown') || touchInput.moveZ > 0.45) &&
+      (this.keys.has('Space') || touchInput.isHeld('jump')) &&
       p.y < GROUND_Y - 10;
 
     if (
@@ -875,7 +884,7 @@ export class CampEngine {
         airDrag: 900,
         gravity: p.action === 'dash' ? 0 : GRAVITY,
         fallGravityMult: 1.24,
-        jumpHeld: this.keys.has('Space'),
+        jumpHeld: this.keys.has('Space') || touchInput.isHeld('jump'),
         dropThrough,
         worldMinX,
         worldMaxX,

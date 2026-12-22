@@ -15,6 +15,9 @@ import {
   StageResultModal,
 } from './components/StageResultModal';
 import { TitleScreen } from './components/TitleScreen';
+import { RotatePrompt } from './components/RotatePrompt';
+import { TouchControls } from './components/TouchControls';
+import { useDeviceCapabilities } from './game/device';
 import { TownHub } from './components/TownHub';
 import { FORGE_TIERS, playableHeroes, STAGES, TRAINING_STAGE } from './game/data';
 import { GameEngine } from './game/GameEngine';
@@ -39,6 +42,7 @@ import type {
 const RANK_ORDER: Record<StageRank, number> = { S: 4, A: 3, B: 2, C: 1 };
 
 export default function App() {
+  const device = useDeviceCapabilities();
   const [savedRecord, setSavedRecord] = useState<SaveData | null>(() => loadSave());
   const [save, setSave] = useState<SaveData>(() => loadSave() ?? createInitialSave());
   const [screen, setScreen] = useState<GameScreen>('TITLE');
@@ -626,6 +630,7 @@ export default function App() {
   if (screen === 'TITLE') {
     return (
       <>
+        <RotatePrompt />
         <GamepadUiController />
         {loadingState && <LoadingScreen {...loadingState} />}
         <TitleScreen
@@ -657,6 +662,7 @@ export default function App() {
   if (screen === 'TOWN') {
     return (
       <>
+        <RotatePrompt />
         <GamepadUiController />
         {loadingState && <LoadingScreen {...loadingState} />}
         <TownHub
@@ -675,6 +681,7 @@ export default function App() {
 
   return (
     <div className="relative w-screen h-dvh overflow-hidden bg-[#0c0907] select-none">
+      <RotatePrompt />
       <GamepadUiController />
       {loadingState && <LoadingScreen {...loadingState} />}
       <div className="relative w-full h-full bg-[#120e0b] overflow-hidden">
@@ -712,6 +719,10 @@ export default function App() {
           />
         )}
 
+        {screen === 'PLAYING' && !gearDrawerOpen && !controlsOpen && !activeLoreTablet && !tacticalPauseOpen && (
+          <TouchControls variant="combat" onPause={() => setScreen('PAUSED')} />
+        )}
+
         {activeLoreTablet && (
           <LoreTabletModal
             tablet={activeLoreTablet.tablet}
@@ -746,7 +757,7 @@ export default function App() {
                   className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#d9a441] text-[#140f0b] hover:bg-[#e5b659] rounded-md transition-colors"
                 >
                   <X className="w-4 h-4" />
-                  <span>Resume Raid (I / B)</span>
+                  <span>{device.touch ? 'Resume Raid' : 'Resume Raid (I / B)'}</span>
                 </button>
               </div>
 
@@ -776,9 +787,9 @@ export default function App() {
               type="button"
               onClick={handleToggleCombatMode}
               className="px-2.5 py-1 rounded border border-[#b08d57]/70 bg-[#11161d]/88 text-[10px] font-semibold uppercase tracking-wider text-[#f0e6d2] hover:bg-[#1e2833] transition-colors"
-              title="Toggle Real-Time / Turn-Based Combat (G)"
+              title={device.touch ? 'Toggle Real-Time / Turn-Based Combat' : 'Toggle Real-Time / Turn-Based Combat (G)'}
             >
-              {combatMode === 'turn_based' ? 'Turn-Based (G)' : 'Real-Time (G)'}
+              {device.touch ? (combatMode === 'turn_based' ? 'Turn-Based' : 'Real-Time') : combatMode === 'turn_based' ? 'Turn-Based (G)' : 'Real-Time (G)'}
             </button>
             {import.meta.env.DEV && activeStage.id === 'mossbound-tollhouse' && (
               <>
