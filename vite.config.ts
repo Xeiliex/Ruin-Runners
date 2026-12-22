@@ -43,6 +43,67 @@ async function toWebp(sourcePath: string): Promise<Buffer> {
 const OG_IMAGE_SOURCE = 'src/assets/images/backdrop_sunken_ruins_1797013488506.jpg';
 const OG_IMAGE_SERVED = 'og-image.jpg';
 
+// GLB embedded textures (2026-12-22 scope, GLB-COMPRESSION-SCOPE.md): the
+// 74 Foundry GLBs in public/ embed ~10 MB of PNG textures that barely gzip
+// (~60% of actual wire bytes; geometry already compresses well). Converting
+// embedded PNG/JPEG textures to WebP (EXT_texture_webp, quality 85) at build
+// time cuts GLB wire bytes ~55% with zero runtime changes — Three.js handles
+// EXT_texture_webp natively and browsers decode WebP themselves. Source GLBs
+// stay canonical in the repo; any GLB dropped into public/ converts
+// automatically, no per-file list. Meshopt geometry compression is deferred
+// (needs decoder wiring + skin-split QA). Files with no convertible textures
+// ship byte-identical; a file that fails conversion ships as the original
+// with a warning rather than failing the deploy.
+const GLB_TEXTURE_QUALITY = 85;
+
+type GlbConversion = { buf: Buffer<ArrayBuffer>; texturesConverted: number; texturesTotal: number };
+
+let glbIoPromise: Promise<import('@gltf-transform/core').NodeIO> | null = null;
+function glbIo(): Promise<import('@gltf-transform/core').NodeIO> {
+  glbIoPromise ??= (async () => {
+    const { NodeIO } = await import('@gltf-transform/core');
+    const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
+    // Register every known extension so existing ones (e.g.
+    // KHR_materials_emissive_strength) survive the round-trip untouched.
+    return new NodeIO().registerExtensions(ALL_EXTENSIONS);
+  })();
+  return glbIoPromise;
+}
+
+async function convertGlbTextures(input: Buffer<ArrayBuffer>): Promise<GlbConversion> {
+  const io = await glbIo();
+  const doc = await io.readBinary(new Uint8Array(input));
+  const textures = doc.getRoot().listTextures();
+  const convertible = textures.filter((t) => /image\/(png|jpeg)/.test(t.getMimeType()));
+  if (convertible.length === 0) {
+    return { buf: input, texturesConverted: 0, texturesTotal: textures.length };
+  }
+  const { default: sharp } = await import('sharp');
+  const { textureCompress } = await import('@gltf-transform/functions');
+  await doc.transform(
+    textureCompress({ encoder: sharp, targetFormat: 'webp', quality: GLB_TEXTURE_QUALITY }),
+  );
+  const out = Buffer.from(await io.writeBinary(doc));
+  // Never ship a conversion that grew the file.
+  if (out.length >= input.length) {
+    return { buf: input, texturesConverted: 0, texturesTotal: textures.length };
+  }
+  return { buf: out, texturesConverted: convertible.length, texturesTotal: textures.length };
+}
+
+function walkGlbs(dir: string): string[] {
+  const found: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      found.push(...walkGlbs(full));
+    } else if (entry.name.toLowerCase().endsWith('.glb')) {
+      found.push(full);
+    }
+  }
+  return found;
+}
+
 async function toOgImage(sourcePath: string): Promise<Buffer> {
   const { default: sharp } = await import('sharp');
   return sharp(sourcePath)
@@ -54,12 +115,44 @@ async function toOgImage(sourcePath: string): Promise<Buffer> {
 function bundleHousekeeping(): Plugin {
   const root = import.meta.dirname;
   const devCache = new Map<string, Buffer>();
+  const devGlbCache = new Map<string, { mtimeMs: number; buf: Buffer<ArrayBuffer> }>();
   return {
     name: 'bundle-housekeeping',
     // Dev: serve the WebP conversions on demand (originals stay in public/).
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        const url = (req.url ?? '').split('?')[0].replace(/^\//, '');
+        const url = decodeURIComponent((req.url ?? '').split('?')[0].replace(/^\//, ''));
+        if (url.toLowerCase().endsWith('.glb')) {
+          // Serve the same WebP-texture conversion production ships, cached
+          // per file mtime, so dev matches prod. Fall back to the original
+          // on any conversion error (same policy as the build).
+          const publicDir = path.resolve(root, 'public');
+          const source = path.resolve(publicDir, url);
+          if (!source.startsWith(publicDir + path.sep) || !fs.existsSync(source)) {
+            next();
+            return;
+          }
+          try {
+            const { mtimeMs } = fs.statSync(source);
+            let cached = devGlbCache.get(source);
+            if (!cached || cached.mtimeMs !== mtimeMs) {
+              const original = fs.readFileSync(source);
+              let buf = original;
+              try {
+                buf = (await convertGlbTextures(original)).buf;
+              } catch (err) {
+                console.warn(`[bundle-housekeeping] GLB texture conversion failed for ${url}, serving original:`, err);
+              }
+              cached = { mtimeMs, buf };
+              devGlbCache.set(source, cached);
+            }
+            res.writeHead(200, { 'Content-Type': 'model/gltf-binary', 'Content-Length': cached.buf.length });
+            res.end(cached.buf);
+          } catch (err) {
+            next(err as Error);
+          }
+          return;
+        }
         if (url === OG_IMAGE_SERVED) {
           try {
             const buf = await toOgImage(path.resolve(root, OG_IMAGE_SOURCE));
@@ -113,6 +206,39 @@ function bundleHousekeeping(): Plugin {
       fs.writeFileSync(
         path.resolve(distDir, OG_IMAGE_SERVED),
         await toOgImage(path.resolve(root, OG_IMAGE_SOURCE)),
+      );
+      // GLB embedded textures -> WebP, in place in dist (see
+      // convertGlbTextures). Per-file fallback: ship the original + warn.
+      const glbStart = Date.now();
+      let glbFiles = 0;
+      let glbConverted = 0;
+      let texturesConverted = 0;
+      let glbBytesBefore = 0;
+      let glbBytesAfter = 0;
+      for (const file of walkGlbs(distDir)) {
+        const original = fs.readFileSync(file);
+        glbFiles++;
+        glbBytesBefore += original.length;
+        try {
+          const result = await convertGlbTextures(original);
+          if (result.texturesConverted > 0) {
+            fs.writeFileSync(file, result.buf);
+            glbConverted++;
+            texturesConverted += result.texturesConverted;
+          }
+          glbBytesAfter += result.buf.length;
+        } catch (err) {
+          console.warn(
+            `[bundle-housekeeping] GLB texture conversion failed for ${path.relative(distDir, file)}, shipping original:`,
+            err,
+          );
+          glbBytesAfter += original.length;
+        }
+      }
+      console.log(
+        `[bundle-housekeeping] GLB textures: ${texturesConverted} converted in ${glbConverted}/${glbFiles} files, ` +
+          `${(glbBytesBefore / 1e6).toFixed(2)} MB -> ${(glbBytesAfter / 1e6).toFixed(2)} MB raw, ` +
+          `${((Date.now() - glbStart) / 1000).toFixed(1)}s`,
       );
     },
   };
