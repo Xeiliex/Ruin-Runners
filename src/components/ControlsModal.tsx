@@ -32,6 +32,7 @@ import {
   type SaveSlotSummary,
 } from '../game/save';
 import type { SaveData } from '../game/types';
+import { TouchControlsSetting } from './TouchControlsSetting';
 
 interface ControlsModalProps {
   currentSave: SaveData;
@@ -223,6 +224,9 @@ export function ControlsModal({
 
           {tab === 'controls' ? (
             <>
+              <div className="p-3 rounded-lg bg-[#1b1612] border border-[#45382c]">
+                <TouchControlsSetting />
+              </div>
               <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-[#1b1612] border border-[#45382c]">
                 <div className="flex items-center gap-2.5 text-xs">
                   <Gamepad2

@@ -133,6 +133,8 @@ export function CombatHud({
   const linkReady = hud.linkCooldown <= 0.01;
 
   const gp = Boolean(hud.usingGamepad) || device.gamepad;
+  // Slim phone HUD: touch controls active on a small viewport. Desktop unchanged.
+  const mobile = device.mobileUi;
   const keyAtk = gp ? 'X' : 'J';
   const keyHeavy = gp ? 'Y' : 'M';
   const keySkill = gp ? 'RB' : 'K';
@@ -152,19 +154,19 @@ export function CombatHud({
   const bellReady = hud.bellCooldown <= 0.01 && totalBellsCarried > 0;
 
   return (
-    <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-2.5 sm:p-4 select-none">
+    <div className={`pointer-events-none absolute inset-0 flex flex-col justify-between select-none ${mobile ? 'p-1.5' : 'p-2.5 sm:p-4'}`}>
       {/* Clean Two-Corner Top Bar: Party Panel (Left) & Stage Progress Card (Right) */}
       <div className="flex flex-wrap items-start justify-between gap-2.5">
-        <div className="pointer-events-auto flex items-center gap-2.5 bg-[#15110e]/90 backdrop-blur-md border border-[#45382c] rounded-lg px-2.5 py-2 shadow-xl">
+        <div data-hud-panel="party" className={`pointer-events-auto flex items-center bg-[#15110e]/85 backdrop-blur-md border border-[#45382c] rounded-lg shadow-xl ${mobile ? 'gap-1.5 px-1.5 py-1 scale-[0.88] origin-top-left' : 'gap-2.5 px-2.5 py-2'}`}>
           <div className="relative rounded-md overflow-hidden border-2 border-[#d9a441] shrink-0">
-            <HeroPortrait heroId={activeHero} className="w-12 h-12 sm:w-13 sm:h-13" />
+            <HeroPortrait heroId={activeHero} className={mobile ? 'w-9 h-9' : 'w-12 h-12 sm:w-13 sm:h-13'} />
             <span className="absolute bottom-0 right-0 bg-[#140f0b]/92 px-1 py-0.2 text-[9px] font-mono font-semibold text-[#fbbf24] tabular-nums">
               Lv.{hud.level}
             </span>
           </div>
 
           {/* Crisp HP / MP / ULT / EXP Meters */}
-          <div className="w-40 sm:w-48 space-y-1">
+          <div className={mobile ? 'w-24 space-y-0.5' : 'w-40 sm:w-48 space-y-1'}>
             <div className="flex items-center justify-between text-[11px]">
               <span className="font-display font-bold text-[#faf4ea]">{activeProfile.name}</span>
               <span className="font-mono text-[10px] text-[#d6cab8] tabular-nums">
@@ -199,13 +201,13 @@ export function CombatHud({
               </div>
             </div>
 
-            <div className="h-1 w-full bg-[#251e18] rounded-sm overflow-hidden" title={`EXP ${hud.xp}/${hud.xpToNext}`}>
+            {!mobile && (<div className="h-1 w-full bg-[#251e18] rounded-sm overflow-hidden" title={`EXP ${hud.xp}/${hud.xpToNext}`}>
               <div className="h-full bg-[#d9a441]" style={{ width: `${xpPct}%` }} />
-            </div>
+            </div>)}
           </div>
 
           {/* Compact 3 Reserve Hero Badges */}
-          <div className="hidden sm:flex items-center gap-1.5 pl-2 border-l border-[#3a3027]">
+          <div className={`${mobile ? 'hidden' : 'hidden sm:flex'} items-center gap-1.5 pl-2 border-l border-[#3a3027]`}>
             {reserveHeroes.map((allyId) => {
               const allyIdx = HERO_ORDER.indexOf(allyId) + 1;
               const allyHpPct = Math.max(
@@ -240,7 +242,7 @@ export function CombatHud({
         </div>
 
         {/* Top-Right Compact Stage Progress, Depth Track & Utility Controls */}
-        <div className="pointer-events-auto flex items-center gap-2.5 bg-[#15110e]/90 backdrop-blur-md border border-[#45382c] rounded-lg px-3 py-2 shadow-xl">
+        <div data-hud-panel="stage" className={`pointer-events-auto flex items-center bg-[#15110e]/85 backdrop-blur-md border border-[#45382c] rounded-lg shadow-xl ${mobile ? 'gap-1.5 px-2 py-1 scale-[0.88] origin-top-right' : 'gap-2.5 px-3 py-2'}`}>
           <div className="text-right space-y-1">
             <div className="font-display text-xs sm:text-sm font-bold text-[#faf4ea] whitespace-nowrap">
               {hud.currentRoomName ? (
@@ -252,7 +254,7 @@ export function CombatHud({
                 stageName
               )}
             </div>
-            <div className="flex items-center justify-end gap-2 text-[11px] font-mono tabular-nums text-[#d6cab8]">
+            {!mobile && (<div className="flex items-center justify-end gap-2 text-[11px] font-mono tabular-nums text-[#d6cab8]">
               <span className="text-[#fbbf24]">{hud.stageGold}S</span>
               <span>·</span>
               <span className="text-[#5eead4]">{hud.stageEchoes} Echo</span>
@@ -274,8 +276,8 @@ export function CombatHud({
                   </span>
                 </>
               )}
-            </div>
-            <div
+            </div>)}
+            {!mobile && (<div
               className="flex items-center justify-end gap-1.5"
               title="Courtyard Depth (W/S): Rear Balcony <-> Center <-> Front Parapet"
             >
@@ -294,7 +296,7 @@ export function CombatHud({
                   style={{ left: `${Math.max(6, Math.min(94, hud.playerDepthPct))}%` }}
                 />
               </div>
-            </div>
+            </div>)}
           </div>
 
           <div className="flex items-center gap-1 pl-2 border-l border-[#3a3027]">
@@ -309,7 +311,7 @@ export function CombatHud({
               }`}
             >
               <Shield className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">
+              <span className={mobile ? 'hidden' : 'hidden sm:inline'}>
                 Gear{hud.unspentStatPoints > 0 ? ` +${hud.unspentStatPoints}` : ''}
               </span>
             </button>
@@ -734,7 +736,7 @@ export function CombatHud({
             <div className="flex items-center justify-end gap-2">
               {hud.styleRank && (
                 <div
-                  className={`font-display text-2xl sm:text-3xl font-black px-2 py-0.5 rounded border leading-tight ${
+                  className={`font-display ${mobile ? 'text-lg' : 'text-2xl sm:text-3xl'} font-black px-2 py-0.5 rounded border leading-tight ${
                     STYLE_RANK_STYLES[hud.styleRank]
                   }`}
                 >
@@ -742,17 +744,17 @@ export function CombatHud({
                 </div>
               )}
               {hud.comboCount >= 2 && (
-                <div className="font-display text-2xl sm:text-3xl font-bold text-[#fbbf24] tabular-nums drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+                <div className={`font-display ${mobile ? 'text-lg' : 'text-2xl sm:text-3xl'} font-bold text-[#fbbf24] tabular-nums drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]`}>
                   {hud.comboCount} <span className="text-sm text-[#fef3c7]">HITS</span>
                 </div>
               )}
             </div>
-            {hud.lastMoveName && (
+            {hud.lastMoveName && !mobile && (
               <div className="text-[11px] font-mono font-bold tracking-wider uppercase text-[#fef08a] drop-shadow">
                 {hud.lastMoveName}
               </div>
             )}
-            {hud.linkChain >= 1 && (
+            {hud.linkChain >= 1 && !mobile && (
               <div className="text-[11px] font-mono font-semibold text-[#6ee7b7] tabular-nums">
                 LINK ARTS ×{hud.linkChain}
               </div>
@@ -766,7 +768,7 @@ export function CombatHud({
         {hud.counterReady && (
           <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-4 py-1.5 bg-[#0c2636]/92 border border-[#38bdf8] rounded-full text-xs font-mono font-bold text-[#e0f2fe] shadow-[0_0_16px_rgba(56,189,248,0.45)] animate-pulse whitespace-nowrap">
             <Zap className="w-3.5 h-3.5 text-[#fde047]" />
-            <span>{device.touch ? 'BELL-STEP READY · TAP ATK/HVY TO RIPOSTE!' : 'BELL-STEP READY · PRESS [J/M] TO RIPOSTE!'}</span>
+            <span>{device.touchControlsActive ? 'BELL-STEP READY · TAP ATK/HVY TO RIPOSTE!' : 'BELL-STEP READY · PRESS [J/M] TO RIPOSTE!'}</span>
           </div>
         )}
 
@@ -781,7 +783,7 @@ export function CombatHud({
       <div className="space-y-2">
         {hud.interactPrompt && (
           <div className="text-center text-xs font-medium text-[#fef3c7] drop-shadow">
-            {device.touch
+            {device.touchControlsActive
               ? hud.interactPrompt.replace(/Press \[F(?: \/ A)?\]/g, 'Tap USE').replace(/Attack or Press \[F\]/g, 'Attack or tap USE')
               : hud.interactPrompt}
           </div>
@@ -806,7 +808,7 @@ export function CombatHud({
                         : 'bg-[#713f12]/90 border-[#fbbf24] text-[#fef3c7]'
                     }`}
                   >
-                    {hud.boss.telegraphKind === 'crimson' ? '▲ DODGE!' : device.touch ? '◆ COUNTER' : '◆ COUNTER [M/K]'}
+                    {hud.boss.telegraphKind === 'crimson' ? '▲ DODGE!' : device.touchControlsActive ? '◆ COUNTER' : '◆ COUNTER [M/K]'}
                   </span>
                 )}
                 <span className="font-mono text-[#fca5a5] tabular-nums">
@@ -857,7 +859,7 @@ export function CombatHud({
 
         {/* Interactive Combat Training Checklist Overlay (Bellmarch Sparring Yard) */}
         {hud.training && (
-          <div className="pointer-events-none fixed left-3 sm:left-4 top-28 z-20 w-64 sm:w-72 bg-[#14100d]/92 backdrop-blur-md border border-[#5c4832] rounded-xl p-3 space-y-2 shadow-2xl">
+          <div className={`pointer-events-none fixed left-3 sm:left-4 z-20 bg-[#14100d]/92 backdrop-blur-md border border-[#5c4832] rounded-xl space-y-2 shadow-2xl ${mobile ? 'top-16 w-52 p-2' : 'top-28 w-64 sm:w-72 p-3'}`}>
             <div className="flex items-center justify-between border-b border-[#342a21] pb-1.5">
               <span className="font-display text-xs font-bold tracking-wider uppercase text-[#fbbf24]">
                 Combat Drills ({hud.training.drills.filter((d) => d.done).length}/
@@ -887,7 +889,7 @@ export function CombatHud({
                       {d.title}
                     </div>
                     <div className="text-[10px] font-mono text-[#fbbf24] mt-0.5">
-                      {device.touch ? 'On-screen controls' : gp ? d.gpHint : d.kbHint}
+                      {device.touchControlsActive ? 'On-screen controls' : gp ? d.gpHint : d.kbHint}
                     </div>
                   </div>
                 </div>
@@ -903,14 +905,14 @@ export function CombatHud({
 
         {/* Centered Tactical Skill Dock with Artificial Bell Slot Integrated */}
         <div className="flex justify-center">
-          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 bg-[#14100d]/90 backdrop-blur-md border border-[#3a3027] rounded-xl px-2.5 py-1.5 shadow-2xl text-xs">
+          <div data-hud-panel="dock" className={`pointer-events-auto flex flex-wrap items-center justify-center bg-[#14100d]/85 backdrop-blur-md border border-[#3a3027] rounded-xl shadow-2xl ${mobile ? 'gap-1 px-1.5 py-1 text-[11px] scale-90 origin-bottom' : 'gap-1.5 px-2.5 py-1.5 text-xs'}`}>
             <button
               type="button"
               onClick={(e) => {
                 e.currentTarget.blur();
                 onAction('attack');
               }}
-              className="relative px-2.5 py-1.5 bg-[#241d18] hover:bg-[#332922] border border-[#4a3d31] rounded-lg text-[#f5efe6] font-medium whitespace-nowrap"
+              className={`${mobile ? 'hidden' : ''} relative px-2.5 py-1.5 bg-[#241d18] hover:bg-[#332922] border border-[#4a3d31] rounded-lg text-[#f5efe6] font-medium whitespace-nowrap`}
             >
               <span>{activeHero === 'sareth' ? 'Shoot' : 'Attack'}</span>
               {!device.touch && <kbd className="ml-1.5 text-[10px] font-mono text-[#d9a441]">{keyAtk}</kbd>}
@@ -923,7 +925,7 @@ export function CombatHud({
                 onAction('heavy');
               }}
               title={hud.comboBranchHint || 'Heavy Branch Combo (M / G / Y)'}
-              className={`px-2.5 py-1.5 border rounded-lg font-medium whitespace-nowrap transition-colors ${
+              className={`${mobile ? 'hidden' : ''} px-2.5 py-1.5 border rounded-lg font-medium whitespace-nowrap transition-colors ${
                 hud.comboBranchHint
                   ? 'bg-[#3b2713] border-[#f59e0b] text-[#fde047]'
                   : 'bg-[#261d16] hover:bg-[#34281e] border-[#6e5235] text-[#fbbf24]'
@@ -941,7 +943,7 @@ export function CombatHud({
                 e.currentTarget.blur();
                 onAction('skill');
               }}
-              className="px-2.5 py-1.5 bg-[#1a222b] hover:bg-[#232f3b] border border-[#365066] rounded-lg text-[#7dd3fc] font-medium whitespace-nowrap"
+              className={`${mobile ? 'hidden' : ''} px-2.5 py-1.5 bg-[#1a222b] hover:bg-[#232f3b] border border-[#365066] rounded-lg text-[#7dd3fc] font-medium whitespace-nowrap`}
             >
               <span>{activeProfile.skillName.split(' ')[0]}</span>
               {!device.touch && <kbd className="ml-1.5 text-[10px] font-mono opacity-80">{keySkill}</kbd>}
@@ -962,7 +964,7 @@ export function CombatHud({
               }`}
             >
               <Flame className="w-3.5 h-3.5" />
-              <span>{activeProfile.aoeName.split(' ')[0]}</span>
+              <span>{mobile ? 'AOE' : activeProfile.aoeName.split(' ')[0]}</span>
               {!device.touch && <kbd className="ml-0.5 text-[10px] font-mono opacity-80">{keyAoe}</kbd>}
             </button>
 
@@ -1030,7 +1032,7 @@ export function CombatHud({
                   e.currentTarget.blur();
                   onAction('dash');
                 }}
-                className="px-2 py-1.5 bg-[#221c17] hover:bg-[#2f2720] border border-[#45382c] rounded-lg text-[#e5d5bc] whitespace-nowrap"
+                className={`${mobile ? 'hidden' : ''} px-2 py-1.5 bg-[#221c17] hover:bg-[#2f2720] border border-[#45382c] rounded-lg text-[#e5d5bc] whitespace-nowrap`}
               >
                 Dash {!device.touch && <kbd className="text-[10px] font-mono text-[#7dd3fc]">{keyDash}</kbd>}
               </button>
@@ -1041,7 +1043,7 @@ export function CombatHud({
                   e.currentTarget.blur();
                   onAction('link');
                 }}
-                className="px-2 py-1.5 bg-[#292015] hover:bg-[#382b1c] border border-[#735522] rounded-lg text-[#fbbf24] whitespace-nowrap"
+                className={`${mobile ? 'hidden' : ''} px-2 py-1.5 bg-[#292015] hover:bg-[#382b1c] border border-[#735522] rounded-lg text-[#fbbf24] whitespace-nowrap`}
               >
                 Link {!device.touch && <kbd className="text-[10px] font-mono">{keyLink}</kbd>}
               </button>

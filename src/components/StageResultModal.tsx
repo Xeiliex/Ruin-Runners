@@ -4,6 +4,7 @@ import { HeroPixelSprite } from './HeroPixelSprite';
 import { HeroPortrait } from './HeroPortrait';
 import { BrasswrightButton, BrasswrightPanel } from './brasswright/BrasswrightPrimitives';
 import { ResonanceBellGlyph } from './brasswright/BrasswrightIcons';
+import { TouchControlsSetting } from './TouchControlsSetting';
 
 interface PauseModalProps {
   stageName: string;
@@ -29,7 +30,7 @@ export function PauseModal({
       aria-modal="true"
       className="fixed inset-0 z-30 flex items-center justify-center bg-[#0d0a08]/82 backdrop-blur-sm p-4"
     >
-      <BrasswrightPanel className="w-full max-w-md p-6 space-y-5">
+      <BrasswrightPanel className="w-full max-w-md max-h-[92dvh] overflow-y-auto p-6 space-y-5">
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.2em] text-[#c4a15e]">
@@ -82,6 +83,8 @@ export function PauseModal({
             <span className="text-[#faf4ea]">E · F</span>
           </div>
         </div>
+
+        <TouchControlsSetting />
 
         <div className="flex flex-col gap-2">
           <BrasswrightButton

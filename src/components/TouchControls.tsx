@@ -3,21 +3,25 @@ import { touchInput, type ControlAction } from '../game/controls';
 import { useDeviceCapabilities } from '../game/device';
 
 /**
- * On-screen touch controls: left virtual joystick + right action cluster.
+ * On-screen touch controls, slim edition.
  *
- * Writes into `touchInput` (game/controls.ts), which GameEngine and
- * CampEngine poll beside the gamepad — same ControlAction layer, same
- * buffers, no parallel gameplay logic. Menus stay tap-native; this layer
- * only exists during camp/combat and only on touch devices
- * (or ?device=touch). Multi-touch via pointer events with per-pointer
+ * Winter's real-phone verdict on the first version: "Way too much on
+ * screen. Makes enjoying the action difficult." So the always-visible
+ * layer is now only what thumbs need mid-action:
+ *
+ *   Combat: floating joystick (left half, fades when idle) +
+ *           ATK (large; hold = HVY) · DASH · SKL · USE (contextual,
+ *           only when an interact prompt is live)
+ *   Camp:   floating joystick + USE (contextual) 
+ *   ⋯       expandable row for the rest: HVY JMP BELL SWAP HEAL
+ *           (combat) / JMP DASH ATK SWAP (camp). AOE/ULT/cycleBell
+ *           stay on the slim CombatHud dock.
+ *
+ * Visibility is the Auto/On/Off setting (game/device.ts): Auto follows
+ * platform detection, ?device=touch|desktop overrides for testing.
+ * Writes into `touchInput`, the same ControlAction layer keyboard and
+ * gamepad feed. Multi-touch via pointer events with per-pointer
  * capture, so move + attack simultaneously works.
- *
- * Mapping (core actions; the CombatHud dock stays tappable for the rest):
- *   Joystick      moveLeft/Right/Up/Down (analog)
- *   ATK           attack        HVY  heavy        SKL  skill
- *   JMP           jump          DASH dash         USE  interact
- *   BELL          bell (combat) SWAP linkSwap     HEAL heal (combat)
- *   ❚❚ / ☰        pause / directory via callback (App/TownHub own screens)
  */
 
 interface TouchButton {
@@ -29,72 +33,85 @@ interface TouchButton {
   y: number;
   size: number;
   accent?: boolean;
+  /** Only render when an interact prompt is live. */
+  contextual?: boolean;
 }
 
-const COMBAT_BUTTONS: TouchButton[] = [
-  { action: 'attack', label: 'ATK', aria: 'Light attack', x: 64, y: 64, size: 68, accent: true },
-  { action: 'jump', label: 'JMP', aria: 'Jump', x: 140, y: 92, size: 58 },
-  { action: 'dash', label: 'DASH', aria: 'Dash / dodge', x: 8, y: 108, size: 56 },
-  { action: 'heavy', label: 'HVY', aria: 'Heavy attack', x: 92, y: 6, size: 56 },
-  { action: 'skill', label: 'SKL', aria: 'Signature skill', x: 156, y: 28, size: 52 },
-  { action: 'interact', label: 'USE', aria: 'Interact', x: 168, y: 148, size: 52 },
-  { action: 'bell', label: 'BELL', aria: 'Toll artificial bell', x: 28, y: 176, size: 48 },
-  { action: 'linkSwap', label: 'SWAP', aria: 'Link swap companion', x: 92, y: 172, size: 48 },
-  { action: 'heal', label: 'HEAL', aria: 'Use ration', x: -34, y: 52, size: 48 },
+// Cluster box is 176x176, anchored bottom-right above the slim dock.
+const COMBAT_CORE: TouchButton[] = [
+  { action: 'attack', label: 'ATK', aria: 'Light attack (hold for heavy)', x: 96, y: 96, size: 72, accent: true },
+  { action: 'dash', label: 'DASH', aria: 'Dash / dodge', x: 28, y: 116, size: 54 },
+  { action: 'skill', label: 'SKL', aria: 'Signature skill', x: 118, y: 34, size: 52 },
+  { action: 'interact', label: 'USE', aria: 'Interact', x: 44, y: 52, size: 48, contextual: true },
 ];
 
-const CAMP_BUTTONS: TouchButton[] = [
-  { action: 'interact', label: 'USE', aria: 'Talk / open station', x: 84, y: 72, size: 68, accent: true },
-  { action: 'jump', label: 'JMP', aria: 'Jump', x: 152, y: 104, size: 58 },
-  { action: 'dash', label: 'DASH', aria: 'Dash', x: 24, y: 124, size: 56 },
-  { action: 'attack', label: 'ATK', aria: 'Sparring attack', x: 104, y: 8, size: 56 },
-  { action: 'linkSwap', label: 'SWAP', aria: 'Swap lead hero', x: 172, y: 36, size: 52 },
+const CAMP_CORE: TouchButton[] = [
+  { action: 'interact', label: 'USE', aria: 'Talk / open station', x: 96, y: 96, size: 68, accent: true, contextual: true },
 ];
 
-const JOYSTICK_RADIUS = 52;
+const COMBAT_MORE: Array<{ action: ControlAction; label: string; aria: string }> = [
+  { action: 'heavy', label: 'HVY', aria: 'Heavy attack' },
+  { action: 'jump', label: 'JMP', aria: 'Jump' },
+  { action: 'bell', label: 'BELL', aria: 'Toll artificial bell' },
+  { action: 'linkSwap', label: 'SWAP', aria: 'Link swap companion' },
+  { action: 'heal', label: 'HEAL', aria: 'Use ration' },
+];
+
+const CAMP_MORE: Array<{ action: ControlAction; label: string; aria: string }> = [
+  { action: 'jump', label: 'JMP', aria: 'Jump' },
+  { action: 'dash', label: 'DASH', aria: 'Dash' },
+  { action: 'attack', label: 'ATK', aria: 'Sparring attack' },
+  { action: 'linkSwap', label: 'SWAP', aria: 'Swap lead hero' },
+];
+
+const JOYSTICK_RADIUS = 46;
 const DEADZONE = 0.14;
+/** Hold ATK this long to fire HVY (combo-branch friendly, still tappable in ⋯). */
+const HEAVY_HOLD_MS = 280;
 
 export function TouchControls({
   variant,
-  onPause,
+  interactAvailable = false,
 }: {
   variant: 'camp' | 'combat';
-  onPause?: () => void;
+  /** Live interact prompt (combat hud.interactPrompt / camp proximity prompt). */
+  interactAvailable?: boolean;
 }) {
   const device = useDeviceCapabilities();
-  const [knob, setKnob] = useState({ x: 0, y: 0 });
+  const [expanded, setExpanded] = useState(false);
+  const [stick, setStick] = useState<{ cx: number; cy: number; kx: number; ky: number } | null>(null);
   const [pressed, setPressed] = useState<ReadonlySet<ControlAction>>(new Set());
   const stickPointer = useRef<number | null>(null);
-  const stickBase = useRef<HTMLDivElement | null>(null);
+  const stickOrigin = useRef({ x: 0, y: 0 });
   const buttonPointers = useRef(new Map<number, ControlAction>());
+  const heavyTimer = useRef<number | undefined>(undefined);
 
   // Never leave virtual input stuck when unmounting (modal opens, screen change).
   useEffect(() => {
     return () => {
+      window.clearTimeout(heavyTimer.current);
       touchInput.reset();
     };
   }, []);
 
-  if (!device.touch || device.orientation === 'portrait') return null;
+  if (!device.touchControlsActive || device.orientation === 'portrait') return null;
 
-  const buttons = variant === 'combat' ? COMBAT_BUTTONS : CAMP_BUTTONS;
-  // Combat HUD action dock sits along the bottom edge; lift the cluster clear of it.
-  const lift = variant === 'combat' ? 58 : 0;
+  const core = (variant === 'combat' ? COMBAT_CORE : CAMP_CORE).filter(
+    (b) => !b.contextual || interactAvailable
+  );
+  const more = variant === 'combat' ? COMBAT_MORE : CAMP_MORE;
+  // Combat slim dock sits along the bottom edge; lift the cluster clear of it.
+  const lift = variant === 'combat' ? 44 : 10;
 
   const updateStick = (clientX: number, clientY: number) => {
-    const base = stickBase.current;
-    if (!base) return;
-    const rect = base.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    let dx = clientX - cx;
-    let dy = clientY - cy;
+    let dx = clientX - stickOrigin.current.x;
+    let dy = clientY - stickOrigin.current.y;
     const len = Math.hypot(dx, dy);
     if (len > JOYSTICK_RADIUS) {
       dx = (dx / len) * JOYSTICK_RADIUS;
       dy = (dy / len) * JOYSTICK_RADIUS;
     }
-    setKnob({ x: dx, y: dy });
+    setStick({ cx: stickOrigin.current.x, cy: stickOrigin.current.y, kx: dx, ky: dy });
     let mx = dx / JOYSTICK_RADIUS;
     let mz = dy / JOYSTICK_RADIUS;
     if (Math.hypot(mx, mz) < DEADZONE) {
@@ -106,7 +123,7 @@ export function TouchControls({
 
   const endStick = () => {
     stickPointer.current = null;
-    setKnob({ x: 0, y: 0 });
+    setStick(null);
     touchInput.setMove(0, 0);
   };
 
@@ -114,17 +131,36 @@ export function TouchControls({
     buttonPointers.current.set(pointerId, action);
     touchInput.press(action);
     setPressed(new Set(buttonPointers.current.values()));
+    if (action === 'attack' && variant === 'combat') {
+      window.clearTimeout(heavyTimer.current);
+      heavyTimer.current = window.setTimeout(() => {
+        if (Array.from(buttonPointers.current.values()).includes('attack')) {
+          touchInput.press('heavy');
+          touchInput.release('heavy');
+        }
+      }, HEAVY_HOLD_MS);
+    }
   };
 
   const releaseButton = (pointerId: number) => {
     const action = buttonPointers.current.get(pointerId);
     if (!action) return;
     buttonPointers.current.delete(pointerId);
+    if (action === 'attack') window.clearTimeout(heavyTimer.current);
     if (!Array.from(buttonPointers.current.values()).includes(action)) {
       touchInput.release(action);
     }
     setPressed(new Set(buttonPointers.current.values()));
   };
+
+  const buttonClass = (action: ControlAction, accent?: boolean) =>
+    `pointer-events-auto absolute flex items-center justify-center rounded-full border font-display font-bold tracking-wider backdrop-blur-[2px] transition-colors ${
+      pressed.has(action)
+        ? 'border-[#fbbf24] bg-[#d9a441]/55 text-[#fff7e0]'
+        : accent
+          ? 'border-[#d9a441]/70 bg-[#2a2118]/45 text-[#fde68a]'
+          : 'border-[#d9a441]/40 bg-[#14100d]/35 text-[#e8ddcb]'
+    }`;
 
   return (
     <div
@@ -133,25 +169,26 @@ export function TouchControls({
       style={{ touchAction: 'none' }}
       aria-label="Touch controls"
     >
-      {/* Left virtual joystick */}
+      {/* Floating joystick zone: left half, lower two-thirds. The base
+          materializes where the thumb lands; idle it is a faint ghost. */}
       <div
-        ref={stickBase}
-        data-touch-joystick="true"
+        data-touch-joystick-zone="true"
         role="slider"
         aria-label="Move"
         aria-valuetext={`x ${touchInput.moveX.toFixed(2)}, z ${touchInput.moveZ.toFixed(2)}`}
-        className="pointer-events-auto absolute rounded-full border border-[#d9a441]/45 bg-[#14100d]/45 backdrop-blur-[2px]"
+        className="pointer-events-auto absolute left-0"
         style={{
-          left: 'calc(env(safe-area-inset-left, 0px) + 22px)',
-          bottom: `calc(env(safe-area-inset-bottom, 0px) + ${26 + lift}px)`,
-          width: 132,
-          height: 132,
+          width: '44%',
+          bottom: 0,
+          height: '68%',
           touchAction: 'none',
+          WebkitTapHighlightColor: 'transparent',
         }}
         onPointerDown={(e) => {
           e.preventDefault();
           stickPointer.current = e.pointerId;
-          (e.target as HTMLElement).setPointerCapture(e.pointerId);
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          stickOrigin.current = { x: e.clientX, y: e.clientY };
           updateStick(e.clientX, e.clientY);
         }}
         onPointerMove={(e) => {
@@ -164,44 +201,60 @@ export function TouchControls({
           if (stickPointer.current === e.pointerId) endStick();
         }}
         onContextMenu={(e) => e.preventDefault()}
+      />
+      <div
+        data-touch-joystick="true"
+        aria-hidden="true"
+        className="pointer-events-none absolute rounded-full border border-[#d9a441]/50 bg-[#14100d]/35 backdrop-blur-[2px] transition-opacity duration-200"
+        style={
+          stick
+            ? {
+                left: stick.cx - 58,
+                top: stick.cy - 58,
+                width: 116,
+                height: 116,
+                opacity: 0.9,
+              }
+            : {
+                left: 'calc(env(safe-area-inset-left, 0px) + 26px)',
+                bottom: `calc(env(safe-area-inset-bottom, 0px) + ${22 + lift}px)`,
+                width: 104,
+                height: 104,
+                opacity: 0.28,
+              }
+        }
       >
         <div
-          className="absolute rounded-full border border-[#fbbf24]/70 bg-[#2a2118]/80 shadow-[0_0_18px_rgba(217,164,65,0.35)]"
+          className="absolute rounded-full border border-[#fbbf24]/70 bg-[#2a2118]/70"
           style={{
-            width: 56,
-            height: 56,
-            left: `calc(50% - 28px + ${knob.x}px)`,
-            top: `calc(50% - 28px + ${knob.y}px)`,
+            width: 48,
+            height: 48,
+            left: `calc(50% - 24px + ${stick?.kx ?? 0}px)`,
+            top: `calc(50% - 24px + ${stick?.ky ?? 0}px)`,
           }}
         />
       </div>
 
-      {/* Right action cluster */}
+      {/* Right core cluster */}
       <div
         className="absolute"
         style={{
-          right: 'calc(env(safe-area-inset-right, 0px) + 18px)',
-          bottom: `calc(env(safe-area-inset-bottom, 0px) + ${18 + lift}px)`,
-          width: 232,
-          height: 232,
+          right: 'calc(env(safe-area-inset-right, 0px) + 14px)',
+          bottom: `calc(env(safe-area-inset-bottom, 0px) + ${12 + lift}px)`,
+          width: 176,
+          height: 176,
         }}
       >
-        {buttons.map((b) => (
+        {core.map((b) => (
           <button
             key={b.action}
             type="button"
             data-touch-action={b.action}
             aria-label={b.aria}
-            className={`pointer-events-auto absolute flex items-center justify-center rounded-full border font-display font-bold tracking-wider backdrop-blur-[2px] transition-colors ${
-              pressed.has(b.action)
-                ? 'border-[#fbbf24] bg-[#d9a441]/55 text-[#fff7e0]'
-                : b.accent
-                  ? 'border-[#d9a441]/80 bg-[#2a2118]/65 text-[#fde68a]'
-                  : 'border-[#d9a441]/45 bg-[#14100d]/50 text-[#e8ddcb]'
-            }`}
+            className={buttonClass(b.action, b.accent)}
             style={{
-              right: 232 - b.x - b.size,
-              bottom: 232 - b.y - b.size,
+              right: 176 - b.x - b.size,
+              bottom: 176 - b.y - b.size,
               width: b.size,
               height: b.size,
               fontSize: b.size >= 64 ? 14 : 11,
@@ -210,7 +263,7 @@ export function TouchControls({
             }}
             onPointerDown={(e) => {
               e.preventDefault();
-              (e.target as HTMLElement).setPointerCapture(e.pointerId);
+              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
               pressButton(e.pointerId, b.action);
             }}
             onPointerUp={(e) => releaseButton(e.pointerId)}
@@ -220,31 +273,71 @@ export function TouchControls({
             {b.label}
           </button>
         ))}
-      </div>
 
-      {/* Pause / directory — screen state is owned by App/TownHub, not the engine */}
-      {onPause && (
+        {/* Expandable row toggle */}
         <button
           type="button"
-          data-touch-action="pause"
-          aria-label={variant === 'combat' ? 'Pause' : 'Camp directory'}
-          className="pointer-events-auto absolute flex items-center justify-center rounded-full border border-[#d9a441]/55 bg-[#14100d]/60 font-display text-sm font-bold text-[#fde68a] backdrop-blur-[2px]"
+          data-touch-expand="true"
+          aria-label={expanded ? 'Hide extra actions' : 'Show extra actions'}
+          aria-expanded={expanded}
+          className="pointer-events-auto absolute flex items-center justify-center rounded-full border border-[#d9a441]/40 bg-[#14100d]/35 font-display text-base font-bold text-[#e8ddcb] backdrop-blur-[2px]"
           style={{
-            right: 'calc(env(safe-area-inset-right, 0px) + 16px)',
-            top: 'calc(env(safe-area-inset-top, 0px) + 64px)',
-            width: 48,
-            height: 48,
+            right: 176 - 30 - 40,
+            bottom: 176 - 8 - 40,
+            width: 40,
+            height: 40,
             touchAction: 'none',
             WebkitTapHighlightColor: 'transparent',
           }}
           onPointerDown={(e) => {
             e.preventDefault();
-            onPause();
+            setExpanded((v) => !v);
           }}
           onContextMenu={(e) => e.preventDefault()}
         >
-          ❚❚
+          ⋯
         </button>
+      </div>
+
+      {/* Expandable extra actions, one compact row above the cluster */}
+      {expanded && (
+        <div
+          className="pointer-events-auto absolute flex items-center gap-1.5"
+          style={{
+            right: 'calc(env(safe-area-inset-right, 0px) + 14px)',
+            bottom: `calc(env(safe-area-inset-bottom, 0px) + ${196 + lift}px)`,
+          }}
+        >
+          {more.map((b) => (
+            <button
+              key={b.action}
+              type="button"
+              data-touch-action={b.action}
+              aria-label={b.aria}
+              className={`flex items-center justify-center rounded-full border font-display text-[10px] font-bold tracking-wider backdrop-blur-[2px] ${
+                pressed.has(b.action)
+                  ? 'border-[#fbbf24] bg-[#d9a441]/55 text-[#fff7e0]'
+                  : 'border-[#d9a441]/40 bg-[#14100d]/45 text-[#e8ddcb]'
+              }`}
+              style={{
+                width: 46,
+                height: 46,
+                touchAction: 'none',
+                WebkitTapHighlightColor: 'transparent',
+              }}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                pressButton(e.pointerId, b.action);
+              }}
+              onPointerUp={(e) => releaseButton(e.pointerId)}
+              onPointerCancel={(e) => releaseButton(e.pointerId)}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              {b.label}
+            </button>
+          ))}
+        </div>
       )}
     </div>
   );

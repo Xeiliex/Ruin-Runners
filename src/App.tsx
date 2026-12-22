@@ -17,6 +17,7 @@ import {
 import { TitleScreen } from './components/TitleScreen';
 import { RotatePrompt } from './components/RotatePrompt';
 import { TouchControls } from './components/TouchControls';
+import { TouchSettingChip } from './components/TouchControlsSetting';
 import { useDeviceCapabilities } from './game/device';
 import { TownHub } from './components/TownHub';
 import { FORGE_TIERS, playableHeroes, STAGES, TRAINING_STAGE } from './game/data';
@@ -720,7 +721,10 @@ export default function App() {
         )}
 
         {screen === 'PLAYING' && !gearDrawerOpen && !controlsOpen && !activeLoreTablet && !tacticalPauseOpen && (
-          <TouchControls variant="combat" onPause={() => setScreen('PAUSED')} />
+          <>
+            <TouchControls variant="combat" interactAvailable={Boolean(hud?.interactPrompt)} />
+            <TouchSettingChip />
+          </>
         )}
 
         {activeLoreTablet && (
@@ -772,7 +776,7 @@ export default function App() {
         )}
 
         {screen === 'PLAYING' && (
-          <div className="fixed top-3 right-3 z-40 flex items-center gap-2 pointer-events-auto">
+          <div className={`fixed z-40 flex items-center gap-2 pointer-events-auto ${device.mobileUi ? 'top-14 right-2' : 'top-3 right-3'}`}>
             {combatMode === 'turn_based' && engineRef.current && (() => {
               void tacticalRev;
               const sim = engineRef.current.getCombatSimulation();
@@ -789,7 +793,17 @@ export default function App() {
               className="px-2.5 py-1 rounded border border-[#b08d57]/70 bg-[#11161d]/88 text-[10px] font-semibold uppercase tracking-wider text-[#f0e6d2] hover:bg-[#1e2833] transition-colors"
               title={device.touch ? 'Toggle Real-Time / Turn-Based Combat' : 'Toggle Real-Time / Turn-Based Combat (G)'}
             >
-              {device.touch ? (combatMode === 'turn_based' ? 'Turn-Based' : 'Real-Time') : combatMode === 'turn_based' ? 'Turn-Based (G)' : 'Real-Time (G)'}
+              {device.mobileUi
+                ? combatMode === 'turn_based'
+                  ? 'TB'
+                  : 'RT'
+                : device.touch
+                  ? combatMode === 'turn_based'
+                    ? 'Turn-Based'
+                    : 'Real-Time'
+                  : combatMode === 'turn_based'
+                    ? 'Turn-Based (G)'
+                    : 'Real-Time (G)'}
             </button>
             {import.meta.env.DEV && activeStage.id === 'mossbound-tollhouse' && (
               <>

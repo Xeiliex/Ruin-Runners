@@ -54,6 +54,7 @@ import {
 } from '../game/data';
 import { xpForNextLevel } from '../game/save';
 import { TouchControls } from './TouchControls';
+import { TouchSettingChip } from './TouchControlsSetting';
 import { useDeviceCapabilities } from '../game/device';
 import { sound } from '../game/sound';
 import type {
@@ -137,6 +138,7 @@ export function TownHub({
   onBackToTitle,
 }: TownHubProps) {
   const device = useDeviceCapabilities();
+  const mobile = device.mobileUi;
   const [tab, setTab] = useState<TownTab>('chapters');
   const [modalOpen, setModalOpen] = useState(false);
   const [talkingHero, setTalkingHero] = useState<HeroId | null>(null);
@@ -703,13 +705,16 @@ export function TownHub({
       {/* Live Playable 2.5D Salvage Camp Stage with 3D Buildings, Trees, Fog & Weather */}
       <div ref={viewportRef} className="absolute inset-0 w-full h-full cursor-crosshair" />
       {!modalOpen && talkingHero === null && !directoryOpen && (
-        <TouchControls variant="camp" onPause={() => setDirectoryOpen(true)} />
+        <>
+          <TouchControls variant="camp" interactAvailable={Boolean(prompt)} />
+          <TouchSettingChip />
+        </>
       )}
 
       {/* Crisp Uncluttered Top Bar */}
-      <header className="pointer-events-none absolute top-0 left-0 right-0 z-20 p-2.5 sm:p-3.5 flex items-start justify-between gap-2">
+      <header className={`pointer-events-none absolute top-0 left-0 right-0 z-20 flex items-start justify-between gap-2 ${mobile ? 'p-1.5' : 'p-2.5 sm:p-3.5'}`}>
         {/* Top-Left Compact Outpost Pill */}
-        <div className="pointer-events-auto flex items-center gap-2.5 bg-[#14100d]/88 backdrop-blur-md border border-[#3d3228] rounded-lg px-3 py-1.5 shadow-xl">
+        <div data-hud-panel="camp-outpost" className={`pointer-events-auto flex items-center bg-[#14100d]/85 backdrop-blur-md border border-[#3d3228] rounded-lg shadow-xl ${mobile ? 'gap-1.5 px-2 py-1' : 'gap-2.5 px-3 py-1.5'}`}>
           <button
             type="button"
             onClick={onBackToTitle}
@@ -730,7 +735,7 @@ export function TownHub({
 
         {/* Top-Right Compact Controls: Weather Switch, Camp Directory Dropdown & Audio */}
         <div className="pointer-events-auto relative flex items-center gap-1.5">
-          <div className="flex items-center gap-0.5 bg-[#14100d]/88 backdrop-blur-md border border-[#3d3228] rounded-lg p-1 shadow-xl">
+          <div className={`${mobile ? 'hidden' : 'flex'} items-center gap-0.5 bg-[#14100d]/88 backdrop-blur-md border border-[#3d3228] rounded-lg p-1 shadow-xl`}>
             {weatherOptions.map((w) => {
               const WIcon = w.icon;
               const active = hudSync.weather === w.id;
@@ -763,7 +768,7 @@ export function TownHub({
             }`}
           >
             <Compass className="w-3.5 h-3.5 text-[#d9a441]" />
-            <span>Camp Directory</span>
+            <span>{mobile ? 'Directory' : 'Camp Directory'}</span>
             {totalCampBadges > 0 && (
               <span className="px-1.5 py-0.2 text-[10px] font-mono font-bold rounded-full bg-[#d9a441] text-[#140f0b]">
                 {totalCampBadges}
@@ -776,7 +781,7 @@ export function TownHub({
             type="button"
             onClick={onToggleMute}
             aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-            className="p-2 text-[#d6cab8] hover:text-[#d9a441] bg-[#14100d]/88 backdrop-blur-md border border-[#3d3228] rounded-lg shadow-xl transition-colors"
+            className={`${mobile ? 'hidden' : ''} p-2 text-[#d6cab8] hover:text-[#d9a441] bg-[#14100d]/88 backdrop-blur-md border border-[#3d3228] rounded-lg shadow-xl transition-colors`}
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
@@ -898,7 +903,7 @@ export function TownHub({
       </header>
 
       {/* Bottom Camp Dock: Portrait Party Switcher, Proximity Prompt & Subtle Control Whisper */}
-      <footer className="pointer-events-none absolute bottom-0 left-0 right-0 z-20 p-2.5 sm:p-3.5 flex flex-col items-center gap-2">
+      <footer className={`pointer-events-none absolute bottom-0 left-0 right-0 z-20 flex flex-col items-center gap-2 ${mobile ? 'p-1.5' : 'p-2.5 sm:p-3.5'}`}>
         {hudSync.comboCount > 0 && (
           <div className="bg-[#1b140d]/92 border border-[#d9a441]/70 rounded-full px-3.5 py-1 text-xs font-mono text-[#fef3c7] shadow-lg">
             Dummy Practice:{' '}
@@ -909,7 +914,7 @@ export function TownHub({
 
         <div className="w-full flex flex-wrap items-end justify-between gap-2">
           {/* Bottom-Left Compact 4-Hero Portrait Switcher */}
-          <div className="pointer-events-auto flex items-center gap-1.5 bg-[#14100d]/88 backdrop-blur-md border border-[#3d3228] rounded-lg p-1.5 shadow-xl">
+          <div data-hud-panel="camp-party" className={`${mobile ? 'hidden' : 'flex'} pointer-events-auto items-center gap-1.5 bg-[#14100d]/88 backdrop-blur-md border border-[#3d3228] rounded-lg p-1.5 shadow-xl`}>
             {playableHeroes(save).map((hId, idx) => {
               const active = hudSync.activeHero === hId;
               return (
