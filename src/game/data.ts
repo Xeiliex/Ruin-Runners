@@ -1,3 +1,4 @@
+import { assetUrl } from './assetUrl';
 import type {
   ArtificialBellDefinition,
   ArtificialBellId,
@@ -21,12 +22,12 @@ import type {
 } from './types';
 
 export const ASSETS = {
-  tacticsBellSheet: '/assets/aistudio/Gemini_Generated_Image_bu1azsbu1azsbu1a_6aff062f.jpeg',
+  tacticsBellSheet: assetUrl('/assets/aistudio/Gemini_Generated_Image_bu1azsbu1azsbu1a_6aff062f.jpeg'),
   npcPortraits: {
-    smith: '/assets/portraits/npc-smith.png',
-    brasswright: '/assets/portraits/npc-brasswright.png',
-    cook: '/assets/portraits/npc-cook.png',
-    quartermaster: '/assets/portraits/npc-quartermaster.png',
+    smith: assetUrl('/assets/portraits/npc-smith.png'),
+    brasswright: assetUrl('/assets/portraits/npc-brasswright.png'),
+    cook: assetUrl('/assets/portraits/npc-cook.png'),
+    quartermaster: assetUrl('/assets/portraits/npc-quartermaster.png'),
   },
 };
 

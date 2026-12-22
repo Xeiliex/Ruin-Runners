@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { HeroId, EnemyKind } from '../types';
+import { assetUrl } from '../assetUrl';
 
 /**
  * Project Foundry — Art Pass IV: Optional Hero & Creature GLB Registry.
@@ -24,62 +25,62 @@ export interface FoundryActorSpec {
 }
 
 export const FOUNDRY_HERO_SPECS: readonly FoundryActorSpec[] = [
-  { id: 'alina_runner', role: 'hero', heroId: 'alina', armed: false, url: '/assets/foundry/characters/alina_runner.glb', note: 'Unarmed camp/exploration variant' },
-  { id: 'alina_runner_armed', role: 'hero', heroId: 'alina', armed: true, url: '/assets/foundry/characters/alina_runner_armed.glb', note: 'Armed combat variant' },
-  { id: 'garren_knight', role: 'hero', heroId: 'garren', armed: false, url: '/assets/foundry/characters/garren_knight.glb', note: 'Unarmed camp/exploration variant' },
-  { id: 'garren_knight_armed', role: 'hero', heroId: 'garren', armed: true, url: '/assets/foundry/characters/garren_knight_armed.glb', note: 'Armed combat variant' },
-  { id: 'sareth_ranger', role: 'hero', heroId: 'sareth', armed: false, url: '/assets/foundry/characters/sareth_ranger.glb', note: 'Unarmed camp/exploration variant' },
-  { id: 'sareth_ranger_armed', role: 'hero', heroId: 'sareth', armed: true, url: '/assets/foundry/characters/sareth_ranger_armed.glb', note: 'Armed combat variant' },
-  { id: 'vespera_firebinder', role: 'hero', heroId: 'vespera', armed: false, url: '/assets/foundry/characters/vespera_firebinder.glb', note: 'Unarmed camp/exploration variant' },
-  { id: 'vespera_firebinder_armed', role: 'hero', heroId: 'vespera', armed: true, url: '/assets/foundry/characters/vespera_firebinder_armed.glb', note: 'Armed combat variant (Art Pass IV)' },
+  { id: 'alina_runner', role: 'hero', heroId: 'alina', armed: false, url: assetUrl('/assets/foundry/characters/alina_runner.glb'), note: 'Unarmed camp/exploration variant' },
+  { id: 'alina_runner_armed', role: 'hero', heroId: 'alina', armed: true, url: assetUrl('/assets/foundry/characters/alina_runner_armed.glb'), note: 'Armed combat variant' },
+  { id: 'garren_knight', role: 'hero', heroId: 'garren', armed: false, url: assetUrl('/assets/foundry/characters/garren_knight.glb'), note: 'Unarmed camp/exploration variant' },
+  { id: 'garren_knight_armed', role: 'hero', heroId: 'garren', armed: true, url: assetUrl('/assets/foundry/characters/garren_knight_armed.glb'), note: 'Armed combat variant' },
+  { id: 'sareth_ranger', role: 'hero', heroId: 'sareth', armed: false, url: assetUrl('/assets/foundry/characters/sareth_ranger.glb'), note: 'Unarmed camp/exploration variant' },
+  { id: 'sareth_ranger_armed', role: 'hero', heroId: 'sareth', armed: true, url: assetUrl('/assets/foundry/characters/sareth_ranger_armed.glb'), note: 'Armed combat variant' },
+  { id: 'vespera_firebinder', role: 'hero', heroId: 'vespera', armed: false, url: assetUrl('/assets/foundry/characters/vespera_firebinder.glb'), note: 'Unarmed camp/exploration variant' },
+  { id: 'vespera_firebinder_armed', role: 'hero', heroId: 'vespera', armed: true, url: assetUrl('/assets/foundry/characters/vespera_firebinder_armed.glb'), note: 'Armed combat variant (Art Pass IV)' },
   // Art Pass V-A (8-clip animated heroes with signature skills)
-  { id: 'alina_runner_va', role: 'hero', heroId: 'alina', armed: true, url: '/assets/foundry/characters/alina_runner_va.glb', note: 'V-A animated (8 clips incl. CinderLunge, Combo, Guard)' },
-  { id: 'garren_knight_va', role: 'hero', heroId: 'garren', armed: true, url: '/assets/foundry/characters/garren_knight_va.glb', note: 'V-A animated (8 clips incl. ShieldBreakerSlam, Combo, Guard)' },
-  { id: 'sareth_ranger_va', role: 'hero', heroId: 'sareth', armed: true, url: '/assets/foundry/characters/sareth_ranger_va.glb', note: 'V-A animated (8 clips incl. VolleyOfRedgap, Combo, Guard)' },
-  { id: 'vespera_firebinder_va', role: 'hero', heroId: 'vespera', armed: true, url: '/assets/foundry/characters/vespera_firebinder_va.glb', note: 'V-A animated (8 clips incl. EmberBarrage, Combo, Guard)' },
+  { id: 'alina_runner_va', role: 'hero', heroId: 'alina', armed: true, url: assetUrl('/assets/foundry/characters/alina_runner_va.glb'), note: 'V-A animated (8 clips incl. CinderLunge, Combo, Guard)' },
+  { id: 'garren_knight_va', role: 'hero', heroId: 'garren', armed: true, url: assetUrl('/assets/foundry/characters/garren_knight_va.glb'), note: 'V-A animated (8 clips incl. ShieldBreakerSlam, Combo, Guard)' },
+  { id: 'sareth_ranger_va', role: 'hero', heroId: 'sareth', armed: true, url: assetUrl('/assets/foundry/characters/sareth_ranger_va.glb'), note: 'V-A animated (8 clips incl. VolleyOfRedgap, Combo, Guard)' },
+  { id: 'vespera_firebinder_va', role: 'hero', heroId: 'vespera', armed: true, url: assetUrl('/assets/foundry/characters/vespera_firebinder_va.glb'), note: 'V-A animated (8 clips incl. EmberBarrage, Combo, Guard)' },
   // Art Pass V-A2 (refined 8-clip animated heroes)
-  { id: 'alina_runner_va2', role: 'hero', heroId: 'alina', armed: true, url: '/assets/foundry/characters/alina_runner_va2.glb', note: 'V-A2 refined animated (8 clips)' },
-  { id: 'garren_knight_va2', role: 'hero', heroId: 'garren', armed: true, url: '/assets/foundry/characters/garren_knight_va2.glb', note: 'V-A2 refined animated (8 clips)' },
-  { id: 'sareth_ranger_va2', role: 'hero', heroId: 'sareth', armed: true, url: '/assets/foundry/characters/sareth_ranger_va2.glb', note: 'V-A2 refined animated (8 clips)' },
-  { id: 'vespera_firebinder_va2', role: 'hero', heroId: 'vespera', armed: true, url: '/assets/foundry/characters/vespera_firebinder_va2.glb', note: 'V-A2 refined animated (8 clips)' },
+  { id: 'alina_runner_va2', role: 'hero', heroId: 'alina', armed: true, url: assetUrl('/assets/foundry/characters/alina_runner_va2.glb'), note: 'V-A2 refined animated (8 clips)' },
+  { id: 'garren_knight_va2', role: 'hero', heroId: 'garren', armed: true, url: assetUrl('/assets/foundry/characters/garren_knight_va2.glb'), note: 'V-A2 refined animated (8 clips)' },
+  { id: 'sareth_ranger_va2', role: 'hero', heroId: 'sareth', armed: true, url: assetUrl('/assets/foundry/characters/sareth_ranger_va2.glb'), note: 'V-A2 refined animated (8 clips)' },
+  { id: 'vespera_firebinder_va2', role: 'hero', heroId: 'vespera', armed: true, url: assetUrl('/assets/foundry/characters/vespera_firebinder_va2.glb'), note: 'V-A2 refined animated (8 clips)' },
 ];
 
 export const FOUNDRY_ENEMY_SPECS: readonly FoundryActorSpec[] = [
-  { id: 'scavenger_brigand', role: 'enemy', enemyKind: 'brigand', url: '/assets/foundry/creatures/scavenger_brigand.glb', note: 'Baseline brigand GLB' },
-  { id: 'scavenger_brigand_ivb', role: 'enemy', enemyKind: 'brigand', url: '/assets/foundry/creatures/scavenger_brigand_ivb.glb', note: 'Updated IV-B brigand GLB' },
-  { id: 'valen_crossbowman', role: 'enemy', enemyKind: 'crossbowman', url: '/assets/foundry/creatures/valen_crossbowman.glb', note: 'Valen ranged crossbowman' },
-  { id: 'iron_choir_shieldbearer', role: 'enemy', enemyKind: 'shieldbearer', url: '/assets/foundry/creatures/iron_choir_shieldbearer.glb', note: 'Iron Choir heavy shieldbearer' },
-  { id: 'iron_choir_bell_cultist', role: 'enemy', enemyKind: 'bellCultist', url: '/assets/foundry/creatures/iron_choir_bell_cultist.glb', note: 'Iron Choir bell cultist' },
-  { id: 'rogue_collegium_pyromancer', role: 'enemy', enemyKind: 'collegiumAcolyte', url: '/assets/foundry/creatures/rogue_collegium_pyromancer.glb', note: 'Rogue Collegium pyromancer' },
-  { id: 'fen_wisp', role: 'enemy', enemyKind: 'wisp', url: '/assets/foundry/creatures/fen_wisp.glb', note: 'Misty fen wisp' },
+  { id: 'scavenger_brigand', role: 'enemy', enemyKind: 'brigand', url: assetUrl('/assets/foundry/creatures/scavenger_brigand.glb'), note: 'Baseline brigand GLB' },
+  { id: 'scavenger_brigand_ivb', role: 'enemy', enemyKind: 'brigand', url: assetUrl('/assets/foundry/creatures/scavenger_brigand_ivb.glb'), note: 'Updated IV-B brigand GLB' },
+  { id: 'valen_crossbowman', role: 'enemy', enemyKind: 'crossbowman', url: assetUrl('/assets/foundry/creatures/valen_crossbowman.glb'), note: 'Valen ranged crossbowman' },
+  { id: 'iron_choir_shieldbearer', role: 'enemy', enemyKind: 'shieldbearer', url: assetUrl('/assets/foundry/creatures/iron_choir_shieldbearer.glb'), note: 'Iron Choir heavy shieldbearer' },
+  { id: 'iron_choir_bell_cultist', role: 'enemy', enemyKind: 'bellCultist', url: assetUrl('/assets/foundry/creatures/iron_choir_bell_cultist.glb'), note: 'Iron Choir bell cultist' },
+  { id: 'rogue_collegium_pyromancer', role: 'enemy', enemyKind: 'collegiumAcolyte', url: assetUrl('/assets/foundry/creatures/rogue_collegium_pyromancer.glb'), note: 'Rogue Collegium pyromancer' },
+  { id: 'fen_wisp', role: 'enemy', enemyKind: 'wisp', url: assetUrl('/assets/foundry/creatures/fen_wisp.glb'), note: 'Misty fen wisp' },
   // Depths IV-B
-  { id: 'hollow_wraith', role: 'enemy', enemyKind: 'wraith', url: '/assets/foundry/creatures/hollow_wraith.glb', note: 'Hollow wraith (Depths IV-B)' },
-  { id: 'fen_leech', role: 'enemy', enemyKind: 'fenLeech', url: '/assets/foundry/creatures/fen_leech.glb', note: 'Fen leech (Depths IV-B)' },
-  { id: 'foundry_bronze_automaton', role: 'enemy', enemyKind: 'automaton', url: '/assets/foundry/creatures/foundry_bronze_automaton.glb', note: 'Foundry bronze automaton (Depths IV-B)' },
+  { id: 'hollow_wraith', role: 'enemy', enemyKind: 'wraith', url: assetUrl('/assets/foundry/creatures/hollow_wraith.glb'), note: 'Hollow wraith (Depths IV-B)' },
+  { id: 'fen_leech', role: 'enemy', enemyKind: 'fenLeech', url: assetUrl('/assets/foundry/creatures/fen_leech.glb'), note: 'Fen leech (Depths IV-B)' },
+  { id: 'foundry_bronze_automaton', role: 'enemy', enemyKind: 'automaton', url: assetUrl('/assets/foundry/creatures/foundry_bronze_automaton.glb'), note: 'Foundry bronze automaton (Depths IV-B)' },
   // Ruins IV-B
-  { id: 'cellar_ghoul', role: 'enemy', enemyKind: 'ghoul', url: '/assets/foundry/creatures/cellar_ghoul.glb', note: 'Cellar ghoul (Ruins IV-B)' },
-  { id: 'abbey_husk', role: 'enemy', enemyKind: 'husk', url: '/assets/foundry/creatures/abbey_husk.glb', note: 'Abbey husk (Ruins IV-B)' },
-  { id: 'valen_deserter', role: 'enemy', enemyKind: 'deserter', url: '/assets/foundry/creatures/valen_deserter.glb', note: 'Valen deserter (Ruins IV-B)' },
+  { id: 'cellar_ghoul', role: 'enemy', enemyKind: 'ghoul', url: assetUrl('/assets/foundry/creatures/cellar_ghoul.glb'), note: 'Cellar ghoul (Ruins IV-B)' },
+  { id: 'abbey_husk', role: 'enemy', enemyKind: 'husk', url: assetUrl('/assets/foundry/creatures/abbey_husk.glb'), note: 'Abbey husk (Ruins IV-B)' },
+  { id: 'valen_deserter', role: 'enemy', enemyKind: 'deserter', url: assetUrl('/assets/foundry/creatures/valen_deserter.glb'), note: 'Valen deserter (Ruins IV-B)' },
   // Bosses IV-C (stage-specific + named campaign boss eligibility)
-  { id: 'cutthroat_vey', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'mossbound-tollhouse', bossName: 'Cutthroat Vey', url: '/assets/foundry/creatures/cutthroat_vey.glb', note: 'Boss: Cutthroat Vey (Mossbound Tollhouse)' },
-  { id: 'mire_hound_garm', role: 'enemy', enemyKind: 'bossHound', stageId: 'sunken-granary', bossName: 'Mire-Hound Garm', url: '/assets/foundry/creatures/mire_hound_garm.glb', note: 'Boss: Mire-Hound Garm (Sunken Granary)' },
-  { id: 'sergeant_harsk', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'ironback-watchtower', bossName: 'Sergeant Harsk', url: '/assets/foundry/creatures/sergeant_harsk.glb', note: 'Boss: Sergeant Harsk (Ironback Watchtower)' },
+  { id: 'cutthroat_vey', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'mossbound-tollhouse', bossName: 'Cutthroat Vey', url: assetUrl('/assets/foundry/creatures/cutthroat_vey.glb'), note: 'Boss: Cutthroat Vey (Mossbound Tollhouse)' },
+  { id: 'mire_hound_garm', role: 'enemy', enemyKind: 'bossHound', stageId: 'sunken-granary', bossName: 'Mire-Hound Garm', url: assetUrl('/assets/foundry/creatures/mire_hound_garm.glb'), note: 'Boss: Mire-Hound Garm (Sunken Granary)' },
+  { id: 'sergeant_harsk', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'ironback-watchtower', bossName: 'Sergeant Harsk', url: assetUrl('/assets/foundry/creatures/sergeant_harsk.glb'), note: 'Boss: Sergeant Harsk (Ironback Watchtower)' },
   // Rim IV-C (stage-specific bosses)
-  { id: 'envoy_captain_dorel', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'vaelor-highlands', bossName: 'Envoy-Captain Dorel', url: '/assets/foundry/creatures/envoy_captain_dorel.glb', note: 'Boss: Envoy-Captain Dorel (Vaelor Highlands)' },
-  { id: 'fen_reaver_skald', role: 'enemy', enemyKind: 'bossWarden', stageId: 'salt-causeway', bossName: 'Fen-Reaver Skald', url: '/assets/foundry/creatures/fen_reaver_skald.glb', note: 'Boss: Fen-Reaver Skald (Salt Causeway)' },
-  { id: 'foundry_colossus_orin', role: 'enemy', enemyKind: 'bossBrute', stageId: 'scar-outer-rim', bossName: 'Foundry-Colossus Orin', url: '/assets/foundry/creatures/foundry_colossus_orin.glb', note: 'Boss: Foundry-Colossus Orin (Scar Outer Rim)' },
+  { id: 'envoy_captain_dorel', role: 'enemy', enemyKind: 'bossBrigand', stageId: 'vaelor-highlands', bossName: 'Envoy-Captain Dorel', url: assetUrl('/assets/foundry/creatures/envoy_captain_dorel.glb'), note: 'Boss: Envoy-Captain Dorel (Vaelor Highlands)' },
+  { id: 'fen_reaver_skald', role: 'enemy', enemyKind: 'bossWarden', stageId: 'salt-causeway', bossName: 'Fen-Reaver Skald', url: assetUrl('/assets/foundry/creatures/fen_reaver_skald.glb'), note: 'Boss: Fen-Reaver Skald (Salt Causeway)' },
+  { id: 'foundry_colossus_orin', role: 'enemy', enemyKind: 'bossBrute', stageId: 'scar-outer-rim', bossName: 'Foundry-Colossus Orin', url: assetUrl('/assets/foundry/creatures/foundry_colossus_orin.glb'), note: 'Boss: Foundry-Colossus Orin (Scar Outer Rim)' },
   // Wardens IV-C (stage-specific bosses)
-  { id: 'abbey_warden_vael', role: 'enemy', enemyKind: 'bossWarden', stageId: 'drowned-abbey', bossName: 'Abbey Warden Vael', url: '/assets/foundry/creatures/abbey_warden_vael.glb', note: 'Boss: Abbey Warden Vael (Drowned Abbey)' },
-  { id: 'kiln_keeper_brakk', role: 'enemy', enemyKind: 'bossBrute', stageId: 'ashen-kiln', bossName: 'Kiln-Keeper Brakk', url: '/assets/foundry/creatures/kiln_keeper_brakk.glb', note: 'Boss: Kiln-Keeper Brakk (Ashen Kiln)' },
-  { id: 'auditor_inquisitor_mael', role: 'enemy', enemyKind: 'bossInquisitor', stageId: 'oakhaven-cellars', bossName: 'Auditor-Inquisitor Mael', url: '/assets/foundry/creatures/auditor_inquisitor_mael.glb', note: 'Boss: Auditor-Inquisitor Mael (Oakhaven Cellars)' },
+  { id: 'abbey_warden_vael', role: 'enemy', enemyKind: 'bossWarden', stageId: 'drowned-abbey', bossName: 'Abbey Warden Vael', url: assetUrl('/assets/foundry/creatures/abbey_warden_vael.glb'), note: 'Boss: Abbey Warden Vael (Drowned Abbey)' },
+  { id: 'kiln_keeper_brakk', role: 'enemy', enemyKind: 'bossBrute', stageId: 'ashen-kiln', bossName: 'Kiln-Keeper Brakk', url: assetUrl('/assets/foundry/creatures/kiln_keeper_brakk.glb'), note: 'Boss: Kiln-Keeper Brakk (Ashen Kiln)' },
+  { id: 'auditor_inquisitor_mael', role: 'enemy', enemyKind: 'bossInquisitor', stageId: 'oakhaven-cellars', bossName: 'Auditor-Inquisitor Mael', url: assetUrl('/assets/foundry/creatures/auditor_inquisitor_mael.glb'), note: 'Boss: Auditor-Inquisitor Mael (Oakhaven Cellars)' },
   // Finale IV-C (final 3 campaign bosses — 12/12 complete)
-  { id: 'archive_sentinel_vex_echo', role: 'enemy', enemyKind: 'bossInquisitor', stageId: 'bellmarch-archives', bossName: 'Archive Sentinel Vex-Echo', url: '/assets/foundry/creatures/archive_sentinel_vex_echo.glb', note: 'Boss: Archive Sentinel Vex-Echo (Bellmarch Archives)' },
-  { id: 'prelate_marshal_cael', role: 'enemy', enemyKind: 'bossInquisitor', stageId: 'iron-choir-bastion', bossName: 'Prelate-Marshal Cael', url: '/assets/foundry/creatures/prelate_marshal_cael.glb', note: 'Boss: Prelate-Marshal Cael (Iron Choir Bastion)' },
-  { id: 'hollow_ridge_stalker', role: 'enemy', enemyKind: 'bossStalker', stageId: 'alderbrook-ridge', bossName: 'Hollow Ridge-Stalker', url: '/assets/foundry/creatures/hollow_ridge_stalker.glb', note: 'Boss: Hollow Ridge-Stalker (Alderbrook Ridge)' },
+  { id: 'archive_sentinel_vex_echo', role: 'enemy', enemyKind: 'bossInquisitor', stageId: 'bellmarch-archives', bossName: 'Archive Sentinel Vex-Echo', url: assetUrl('/assets/foundry/creatures/archive_sentinel_vex_echo.glb'), note: 'Boss: Archive Sentinel Vex-Echo (Bellmarch Archives)' },
+  { id: 'prelate_marshal_cael', role: 'enemy', enemyKind: 'bossInquisitor', stageId: 'iron-choir-bastion', bossName: 'Prelate-Marshal Cael', url: assetUrl('/assets/foundry/creatures/prelate_marshal_cael.glb'), note: 'Boss: Prelate-Marshal Cael (Iron Choir Bastion)' },
+  { id: 'hollow_ridge_stalker', role: 'enemy', enemyKind: 'bossStalker', stageId: 'alderbrook-ridge', bossName: 'Hollow Ridge-Stalker', url: assetUrl('/assets/foundry/creatures/hollow_ridge_stalker.glb'), note: 'Boss: Hollow Ridge-Stalker (Alderbrook Ridge)' },
   // Art Pass V-B (animated creatures with signature combat clips)
-  { id: 'scavenger_brigand_vb', role: 'enemy', enemyKind: 'brigand', url: '/assets/foundry/creatures/scavenger_brigand_vb.glb', note: 'V-B brigand (6 clips incl. HookAndReturn)' },
-  { id: 'iron_choir_shieldbearer_vb', role: 'enemy', enemyKind: 'shieldbearer', url: '/assets/foundry/creatures/iron_choir_shieldbearer_vb.glb', note: 'V-B shieldbearer (6 clips incl. ShieldBash)' },
-  { id: 'valen_crossbowman_vb', role: 'enemy', enemyKind: 'crossbowman', url: '/assets/foundry/creatures/valen_crossbowman_vb.glb', note: 'V-B crossbowman (6 clips incl. Reload)' },
+  { id: 'scavenger_brigand_vb', role: 'enemy', enemyKind: 'brigand', url: assetUrl('/assets/foundry/creatures/scavenger_brigand_vb.glb'), note: 'V-B brigand (6 clips incl. HookAndReturn)' },
+  { id: 'iron_choir_shieldbearer_vb', role: 'enemy', enemyKind: 'shieldbearer', url: assetUrl('/assets/foundry/creatures/iron_choir_shieldbearer_vb.glb'), note: 'V-B shieldbearer (6 clips incl. ShieldBash)' },
+  { id: 'valen_crossbowman_vb', role: 'enemy', enemyKind: 'crossbowman', url: assetUrl('/assets/foundry/creatures/valen_crossbowman_vb.glb'), note: 'V-B crossbowman (6 clips incl. Reload)' },
 ];
 
 export function resolveHeroFoundrySpec(heroId: HeroId, armed = true, preferLatest = true): FoundryActorSpec | null {

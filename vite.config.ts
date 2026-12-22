@@ -4,8 +4,13 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
   return {
+    // Relative base in production so the build works from a domain root, a
+    // GitHub Pages project subpath (/Ruin-Runners/), and itch.io's iframe
+    // subpath. Runtime asset URLs go through src/game/assetUrl.ts, which
+    // prefixes import.meta.env.BASE_URL. Dev stays at '/' as before.
+    base: command === 'build' ? './' : '/',
     plugins: [
       react(),
       tailwindcss(),

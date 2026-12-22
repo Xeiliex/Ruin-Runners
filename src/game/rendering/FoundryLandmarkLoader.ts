@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { assetUrl } from '../assetUrl';
 
 /**
  * Project Foundry — Art Pass III: Stage-Specific Campaign Landmark Loader.
@@ -25,7 +26,7 @@ export const CAMPAIGN_LANDMARKS: readonly CampaignLandmarkSpec[] = [
   {
     stageId: 'mossbound-tollhouse',
     assetId: 'mossbound_toll_gatehouse',
-    url: '/assets/foundry/architecture/mossbound_toll_gatehouse.glb',
+    url: assetUrl('/assets/foundry/architecture/mossbound_toll_gatehouse.glb'),
     worldXFraction: 0.22,
     worldZ: -4.6,
     scale: 1.0,
@@ -35,7 +36,7 @@ export const CAMPAIGN_LANDMARKS: readonly CampaignLandmarkSpec[] = [
   {
     stageId: 'oakhaven-cellars',
     assetId: 'oakhaven_countinghouse_vault',
-    url: '/assets/foundry/architecture/oakhaven_countinghouse_vault.glb',
+    url: assetUrl('/assets/foundry/architecture/oakhaven_countinghouse_vault.glb'),
     worldXFraction: 0.62,
     worldZ: -6.2,
     scale: 1.0,
@@ -45,7 +46,7 @@ export const CAMPAIGN_LANDMARKS: readonly CampaignLandmarkSpec[] = [
   {
     stageId: 'scar-outer-rim',
     assetId: 'scar_vitrified_fracture',
-    url: '/assets/foundry/architecture/scar_vitrified_fracture.glb',
+    url: assetUrl('/assets/foundry/architecture/scar_vitrified_fracture.glb'),
     worldXFraction: 0.52,
     worldZ: -8.0,
     scale: 1.15,
@@ -55,7 +56,7 @@ export const CAMPAIGN_LANDMARKS: readonly CampaignLandmarkSpec[] = [
   {
     stageId: 'bellmarch-archives',
     assetId: 'bellmarch_archive_resonator',
-    url: '/assets/foundry/architecture/bellmarch_archive_resonator.glb',
+    url: assetUrl('/assets/foundry/architecture/bellmarch_archive_resonator.glb'),
     worldXFraction: 0.55,
     worldZ: -6.4,
     scale: 1.0,
@@ -65,7 +66,7 @@ export const CAMPAIGN_LANDMARKS: readonly CampaignLandmarkSpec[] = [
   {
     stageId: 'iron-choir-bastion',
     assetId: 'iron_choir_siege_arbalest',
-    url: '/assets/foundry/architecture/iron_choir_siege_arbalest.glb',
+    url: assetUrl('/assets/foundry/architecture/iron_choir_siege_arbalest.glb'),
     worldXFraction: 0.48,
     worldZ: -6.8,
     scale: 1.0,
@@ -75,7 +76,7 @@ export const CAMPAIGN_LANDMARKS: readonly CampaignLandmarkSpec[] = [
   {
     stageId: 'alderbrook-ridge',
     assetId: 'alderbrook_cave_entrance',
-    url: '/assets/foundry/architecture/alderbrook_cave_entrance.glb',
+    url: assetUrl('/assets/foundry/architecture/alderbrook_cave_entrance.glb'),
     worldXFraction: 0.91,
     worldZ: -5.4,
     scale: 1.08,

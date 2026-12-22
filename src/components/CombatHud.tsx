@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowRight, CheckCircle2, Flame, Pause, RefreshCw, Shield, Sparkles, Volume2, VolumeX, Zap } from 'lucide-react';
 import {
   ARTIFICIAL_BELLS,
@@ -9,6 +9,7 @@ import {
 } from '../game/data';
 import type { HeroId, HudSnapshot } from '../game/types';
 import { BENCHMARK_SCENARIOS } from '../game/rendering/BenchmarkRecorder';
+import { persistDebugOverlayEnabled, resolveDebugOverlayEnabled } from '../game/debugOverlay';
 import { ArtificialBellSprite } from './HeroPixelSprite';
 import { HeroPortrait } from './HeroPortrait';
 import { BrasswrightAlchemyDrawer } from './brasswright/BrasswrightAlchemyDrawer';
@@ -94,6 +95,22 @@ export function CombatHud({
   onAction,
 }: CombatHudProps) {
   const [alchemyOpen, setAlchemyOpen] = useState(false);
+  // Dev telemetry overlay: on in dev, off in production unless ?debug=1
+  // (persisted) — F6 toggles. See game/debugOverlay.ts.
+  const [devOverlay, setDevOverlay] = useState(resolveDebugOverlayEnabled);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'F6' && !e.repeat) {
+        e.preventDefault();
+        setDevOverlay((prev) => {
+          persistDebugOverlayEnabled(!prev);
+          return !prev;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const activeHero = hud.activeHero;
   const activeProfile = HERO_PROFILES[activeHero];
   const roster = partyRoster ?? playableHeroes(completedFinale);
@@ -315,7 +332,7 @@ export function CombatHud({
       </div>
 
       {/* Contained Phase C Volumetric Benchmark Toggle & Live GPU Telemetry (Mossbound Tollhouse Only) */}
-      {hud.volumetricBenchmark?.available && (
+      {devOverlay && hud.volumetricBenchmark?.available && (
         <div className="flex justify-end mt-1.5">
           <div className="pointer-events-auto flex flex-wrap items-center gap-2 bg-[#14100d]/88 backdrop-blur-md border border-[#45382c] rounded-md px-2.5 py-1 text-[10px] font-mono tabular-nums text-[#d6cab8] shadow-lg">
             <button
@@ -483,7 +500,8 @@ export function CombatHud({
       )}
 
       {/* Volume IV-C (Section 4): Dedicated Character Inspection Studio Panel (F8) — Technical Art Only */}
-      {hud.volumetricBenchmark?.available &&
+      {devOverlay &&
+        hud.volumetricBenchmark?.available &&
         hud.volumetricBenchmark.inspectCamera &&
         onUpdateInspectStudio && (
           <div className="flex justify-end mt-1.5">

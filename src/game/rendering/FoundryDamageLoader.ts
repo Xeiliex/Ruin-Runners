@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { DamageSeverity } from '../PersistentWorldState';
 import { FOUNDRY_DAMAGE_VARIANTS, type FoundryDamageVariantSpec } from './DamageArtwork';
+import { assetUrl } from '../assetUrl';
 
 /**
  * Registry-driven optional GLB loader for the 14 approved environmental destruction variants.
@@ -32,7 +33,7 @@ export interface LoadedDamageAssetResult {
 
 export type DamageFetchFn = (url: string) => Promise<{ ok: boolean; status: number; arrayBuffer: () => Promise<ArrayBuffer> }>;
 
-const BASE_PATH = '/assets/foundry/damage';
+const BASE_PATH = assetUrl('/assets/foundry/damage');
 
 export const ART_PASS_II_FAMILIES = [
   'crystal_prism_fractured',

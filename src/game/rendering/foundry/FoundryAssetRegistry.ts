@@ -3,6 +3,7 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { getMaterialDef } from '../voxel/MaterialRegistry';
 import { VoxelMaterialId, type VoxelMaterialDef } from '../voxel/VoxelTypes';
+import { assetUrl } from '../../assetUrl';
 
 /**
  * Project Foundry — Phase 4: Shared Three.js Asset Registry & Cached GLB Loader.
@@ -113,28 +114,28 @@ export const BUILTIN_FOUNDRY_ASSETS: Record<string, FoundryAssetDescriptor> = {
   alina_hero: {
     assetId: 'alina_hero',
     category: 'characters',
-    url: '/assets/foundry/characters/AlinaCombatV2.glb',
-    metaUrl: '/assets/foundry/characters/alina_hero.meta.json',
-    fallbackUrl: '/assets/foundry/characters/alina_hero.glb',
+    url: assetUrl('/assets/foundry/characters/AlinaCombatV2.glb'),
+    metaUrl: assetUrl('/assets/foundry/characters/alina_hero.meta.json'),
+    fallbackUrl: assetUrl('/assets/foundry/characters/alina_hero.glb'),
   },
   scavenger_brigand: {
     assetId: 'scavenger_brigand',
     category: 'creatures',
-    url: '/assets/foundry/creatures/scavenger_brigand_ivb.glb',
-    metaUrl: '/assets/foundry/creatures/scavenger_brigand.meta.json',
-    fallbackUrl: '/assets/foundry/creatures/scavenger_brigand.glb',
+    url: assetUrl('/assets/foundry/creatures/scavenger_brigand_ivb.glb'),
+    metaUrl: assetUrl('/assets/foundry/creatures/scavenger_brigand.meta.json'),
+    fallbackUrl: assetUrl('/assets/foundry/creatures/scavenger_brigand.glb'),
   },
   tollhouse_waystone_arch: {
     assetId: 'tollhouse_waystone_arch',
     category: 'architecture',
-    url: '/assets/foundry/architecture/tollhouse_waystone_arch.glb',
-    metaUrl: '/assets/foundry/architecture/tollhouse_waystone_arch.meta.json',
+    url: assetUrl('/assets/foundry/architecture/tollhouse_waystone_arch.glb'),
+    metaUrl: assetUrl('/assets/foundry/architecture/tollhouse_waystone_arch.meta.json'),
   },
   mossbound_cypress_pine: {
     assetId: 'mossbound_cypress_pine',
     category: 'vegetation',
-    url: '/assets/foundry/vegetation/mossbound_cypress_pine.glb',
-    metaUrl: '/assets/foundry/vegetation/mossbound_cypress_pine.meta.json',
+    url: assetUrl('/assets/foundry/vegetation/mossbound_cypress_pine.glb'),
+    metaUrl: assetUrl('/assets/foundry/vegetation/mossbound_cypress_pine.meta.json'),
   },
 };
 

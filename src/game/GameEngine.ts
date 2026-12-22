@@ -61,6 +61,7 @@ import {
 import { getStageLoreTablets, getLoreTabletById, type WorldLoreTablet } from './lore';
 import { computeHeroStats, getActiveSlot, xpForNextLevel } from './save';
 import { sound } from './sound';
+import { resolveDebugOverlayEnabled } from './debugOverlay';
 import type {
   Afterimage,
   ArtificialBellId,
@@ -974,25 +975,25 @@ export class GameEngine {
       return;
     }
 
-    if (code === 'F7') {
+    if (code === 'F7' && resolveDebugOverlayEnabled()) {
       e.preventDefault();
       if (!e.repeat) this.toggleGroundingDebug();
       return;
     }
 
-    if (code === 'F8') {
+    if (code === 'F8' && resolveDebugOverlayEnabled()) {
       e.preventDefault();
       if (!e.repeat) this.toggleInspectCamera();
       return;
     }
 
-    if (code === 'F9') {
+    if (code === 'F9' && resolveDebugOverlayEnabled()) {
       e.preventDefault();
       if (!e.repeat) this.toggleVolumetricBenchmark();
       return;
     }
 
-    if (code === 'F10') {
+    if (code === 'F10' && resolveDebugOverlayEnabled()) {
       e.preventDefault();
       if (!e.repeat) this.toggleAlinaVoxelComparison();
       return;
