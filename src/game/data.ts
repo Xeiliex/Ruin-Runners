@@ -22,12 +22,12 @@ import type {
 } from './types';
 
 export const ASSETS = {
-  tacticsBellSheet: assetUrl('/assets/aistudio/Gemini_Generated_Image_bu1azsbu1azsbu1a_6aff062f.jpeg'),
+  tacticsBellSheet: assetUrl('/assets/aistudio/tactics-bell-sheet.webp'),
   npcPortraits: {
-    smith: assetUrl('/assets/portraits/npc-smith.png'),
-    brasswright: assetUrl('/assets/portraits/npc-brasswright.png'),
-    cook: assetUrl('/assets/portraits/npc-cook.png'),
-    quartermaster: assetUrl('/assets/portraits/npc-quartermaster.png'),
+    smith: assetUrl('/assets/portraits/npc-smith.webp'),
+    brasswright: assetUrl('/assets/portraits/npc-brasswright.webp'),
+    cook: assetUrl('/assets/portraits/npc-cook.webp'),
+    quartermaster: assetUrl('/assets/portraits/npc-quartermaster.webp'),
   },
 };
 
