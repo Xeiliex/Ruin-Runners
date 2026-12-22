@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig, type Plugin} from 'vite';
+import {APP_ICON_WEBP_BASE64} from './build/app-icon-data';
 
 // Bundle housekeeping (2026-12-22 audit): the NPC portraits and the Tactics
 // Bell sheet are multi-MB PNG/JPEG originals in public/. They are converted
@@ -43,32 +44,41 @@ async function toWebp(sourcePath: string): Promise<Buffer> {
 const OG_IMAGE_SOURCE = 'src/assets/images/backdrop_sunken_ruins_1797013488506.jpg';
 const OG_IMAGE_SERVED = 'og-image.jpg';
 
-// PWA-lite icons (manifest.webmanifest + apple-touch-icon), generated
-// at build time from the Alina reference art so no binaries are
-// committed. Maskable gets the game background padded around a
-// smaller glyph so Android's circular crop cannot eat the edges.
-const ICON_SOURCE = 'alina.jpeg';
-const ICON_BACKGROUND = '#120f0d';
+// PWA-lite icons (manifest.webmanifest + apple-touch-icon + favicon),
+// generated at build time so no icon binaries are committed. Source art
+// is the cracked-bell icon (chosen 2026-12-22), embedded as base64 WebP
+// in build/app-icon-data.ts — see that file for Project Foundry swap
+// instructions. Maskable gets the icon's dark-teal background padded
+// around a smaller glyph so Android's circular crop cannot eat the arch.
+const ICON_SOURCE_FILE: string | null = null; // e.g. 'src/assets/images/app-icon.png'
+const ICON_BACKGROUND = '#01191f'; // sampled from the icon art's edge
 const ICONS: Array<{ served: string; size: number; maskable?: boolean }> = [
   { served: 'icons/icon-192.png', size: 192 },
   { served: 'icons/icon-512.png', size: 512 },
   { served: 'icons/icon-maskable-512.png', size: 512, maskable: true },
   { served: 'icons/apple-touch-icon.png', size: 180 },
+  { served: 'icons/favicon-32.png', size: 32 },
+  { served: 'icons/favicon-16.png', size: 16 },
 ];
 
-async function toIcon(sourcePath: string, size: number, maskable = false): Promise<Buffer> {
+function iconSource(root: string): Buffer | string {
+  return ICON_SOURCE_FILE
+    ? path.resolve(root, ICON_SOURCE_FILE)
+    : Buffer.from(APP_ICON_WEBP_BASE64.replace(/\s/g, ''), 'base64');
+}
+
+async function toIcon(source: Buffer | string, size: number, maskable = false): Promise<Buffer> {
   const { default: sharp } = await import('sharp');
   if (!maskable) {
-    // Source is a 768x1152 portrait; crop from the top so Alina's
-    // face and sword stay in frame.
-    return sharp(sourcePath)
-      .resize(size, size, { fit: 'cover', position: 'top' })
+    // Square, edge-to-edge source; platforms apply their own masks.
+    return sharp(source)
+      .resize(size, size, { fit: 'cover', position: 'centre' })
       .png({ palette: true, quality: 90 })
       .toBuffer();
   }
   const inner = Math.round(size * 0.8);
-  const glyph = await sharp(sourcePath)
-    .resize(inner, inner, { fit: 'cover', position: 'top' })
+  const glyph = await sharp(source)
+    .resize(inner, inner, { fit: 'cover', position: 'centre' })
     .png({ palette: true, quality: 90 })
     .toBuffer();
   const pad = Math.round((size - inner) / 2);
@@ -195,7 +205,7 @@ function bundleHousekeeping(): Plugin {
           try {
             let buf = devCache.get(icon.served);
             if (!buf) {
-              buf = await toIcon(path.resolve(root, ICON_SOURCE), icon.size, icon.maskable);
+              buf = await toIcon(iconSource(root), icon.size, icon.maskable);
               devCache.set(icon.served, buf);
             }
             res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': buf.length });
@@ -262,7 +272,7 @@ function bundleHousekeeping(): Plugin {
       for (const icon of ICONS) {
         const dest = path.resolve(distDir, icon.served);
         fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, await toIcon(path.resolve(root, ICON_SOURCE), icon.size, icon.maskable));
+        fs.writeFileSync(dest, await toIcon(iconSource(root), icon.size, icon.maskable));
       }
       // GLB embedded textures -> WebP, in place in dist (see
       // convertGlbTextures). Per-file fallback: ship the original + warn.
