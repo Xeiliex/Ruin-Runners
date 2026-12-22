@@ -43,6 +43,43 @@ async function toWebp(sourcePath: string): Promise<Buffer> {
 const OG_IMAGE_SOURCE = 'src/assets/images/backdrop_sunken_ruins_1797013488506.jpg';
 const OG_IMAGE_SERVED = 'og-image.jpg';
 
+// PWA-lite icons (manifest.webmanifest + apple-touch-icon), generated
+// at build time from the Alina reference art so no binaries are
+// committed. Maskable gets the game background padded around a
+// smaller glyph so Android's circular crop cannot eat the edges.
+const ICON_SOURCE = 'alina.jpeg';
+const ICON_BACKGROUND = '#120f0d';
+const ICONS: Array<{ served: string; size: number; maskable?: boolean }> = [
+  { served: 'icons/icon-192.png', size: 192 },
+  { served: 'icons/icon-512.png', size: 512 },
+  { served: 'icons/icon-maskable-512.png', size: 512, maskable: true },
+  { served: 'icons/apple-touch-icon.png', size: 180 },
+];
+
+async function toIcon(sourcePath: string, size: number, maskable = false): Promise<Buffer> {
+  const { default: sharp } = await import('sharp');
+  if (!maskable) {
+    // Source is a 768x1152 portrait; crop from the top so Alina's
+    // face and sword stay in frame.
+    return sharp(sourcePath)
+      .resize(size, size, { fit: 'cover', position: 'top' })
+      .png({ palette: true, quality: 90 })
+      .toBuffer();
+  }
+  const inner = Math.round(size * 0.8);
+  const glyph = await sharp(sourcePath)
+    .resize(inner, inner, { fit: 'cover', position: 'top' })
+    .png({ palette: true, quality: 90 })
+    .toBuffer();
+  const pad = Math.round((size - inner) / 2);
+  return sharp({
+    create: { width: size, height: size, channels: 4, background: ICON_BACKGROUND },
+  })
+    .composite([{ input: glyph, left: pad, top: pad }])
+    .png({ palette: true, quality: 90 })
+    .toBuffer();
+}
+
 // GLB embedded textures (2026-12-22 scope, GLB-COMPRESSION-SCOPE.md): the
 // 74 Foundry GLBs in public/ embed ~10 MB of PNG textures that barely gzip
 // (~60% of actual wire bytes; geometry already compresses well). Converting
@@ -153,6 +190,21 @@ function bundleHousekeeping(): Plugin {
           }
           return;
         }
+        const icon = ICONS.find((i) => i.served === url);
+        if (icon) {
+          try {
+            let buf = devCache.get(icon.served);
+            if (!buf) {
+              buf = await toIcon(path.resolve(root, ICON_SOURCE), icon.size, icon.maskable);
+              devCache.set(icon.served, buf);
+            }
+            res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': buf.length });
+            res.end(buf);
+          } catch (err) {
+            next(err as Error);
+          }
+          return;
+        }
         if (url === OG_IMAGE_SERVED) {
           try {
             const buf = await toOgImage(path.resolve(root, OG_IMAGE_SOURCE));
@@ -207,6 +259,11 @@ function bundleHousekeeping(): Plugin {
         path.resolve(distDir, OG_IMAGE_SERVED),
         await toOgImage(path.resolve(root, OG_IMAGE_SOURCE)),
       );
+      for (const icon of ICONS) {
+        const dest = path.resolve(distDir, icon.served);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, await toIcon(path.resolve(root, ICON_SOURCE), icon.size, icon.maskable));
+      }
       // GLB embedded textures -> WebP, in place in dist (see
       // convertGlbTextures). Per-file fallback: ship the original + warn.
       const glbStart = Date.now();

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { RotateCcw, Settings2, Volume2, VolumeX } from 'lucide-react';
+import { RotateCcw, Settings2, Share, Volume2, VolumeX, X } from 'lucide-react';
+import { FullscreenButton } from './FullscreenButton';
+import { dismissIosHint, iosHintDismissed, isIosLike, isStandalone } from '../game/fullscreen';
 import { STAGES } from '../game/data';
 import { sound } from '../game/sound';
 import { createTitleSalute, TITLE_SALUTE_EVENT } from '../game/titleSalute';
@@ -40,6 +42,11 @@ export function TitleScreen({
   const [activeIdx, setActiveIdx] = useState(0);
   const [audioActive, setAudioActive] = useState(() => sound.isAudioActive());
   const [saluteVisible, setSaluteVisible] = useState(false);
+  // iOS has no element fullscreen; Add to Home Screen is the route.
+  // One dismissible hint, persisted, never nags (see fullscreen.ts).
+  const [iosHintVisible, setIosHintVisible] = useState(
+    () => isIosLike() && !isStandalone() && !iosHintDismissed(),
+  );
   const saluteRef = useRef(createTitleSalute());
   const saluteTimer = useRef<number | undefined>(undefined);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -416,7 +423,8 @@ export function TitleScreen({
       />
 
       {/* Minimal Top-Right Utility Controls */}
-      <header className="relative z-10 flex items-center justify-end gap-2 px-5 py-4 sm:px-8 [@media(max-height:500px)]:py-2">
+      <header className="relative z-10 flex items-center justify-end gap-2 px-5 py-4 sm:px-8 [@media(max-height:500px)]:py-2 pr-[max(1.25rem,env(safe-area-inset-right))] pt-[max(1rem,env(safe-area-inset-top))] [@media(max-height:500px)]:pt-[max(0.5rem,env(safe-area-inset-top))]">
+        <FullscreenButton />
         <button
           type="button"
           onClick={() => onOpenControls('saves')}
@@ -564,6 +572,29 @@ export function TitleScreen({
           </div>
         )}
       </div>
+
+      {iosHintVisible && device.touch && (
+        <div className="absolute inset-x-0 bottom-12 z-20 flex justify-center px-4 pointer-events-none">
+          <div className="pointer-events-auto flex items-center gap-2.5 max-w-md rounded border border-[#d9a441]/60 bg-[#15120f]/95 px-3.5 py-2 text-left shadow-[0_0_24px_rgba(217,164,65,0.15)]">
+            <Share className="w-4 h-4 shrink-0 text-[#d9a441]" />
+            <p className="text-[11px] leading-snug text-[#d8cbb5]">
+              For fullscreen, tap <span className="text-[#fef3c7] font-semibold">Share → Add to Home Screen</span>,
+              then launch Ruin Runners from its icon.
+            </p>
+            <button
+              type="button"
+              aria-label="Dismiss fullscreen hint"
+              onClick={() => {
+                dismissIosHint();
+                setIosHintVisible(false);
+              }}
+              className="shrink-0 p-1 text-[#a89b88] hover:text-[#fef3c7] transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Quiet Bottom Whisper */}
       <footer className="relative z-10 flex items-center justify-between gap-4 px-5 py-3.5 sm:px-8 [@media(max-height:500px)]:py-2 text-[11px] font-mono text-[#8f8374]">
