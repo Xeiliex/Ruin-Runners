@@ -11,6 +11,7 @@ import {
   type FoundryAssetMetadata,
 } from '../foundry/FoundryAssetRegistry';
 import type { PlayerEntity } from '../../types';
+import { FoundryMaterialAdapter } from './FoundryMaterialAdapter';
 
 /**
  * Project Foundry — Mode E: Alina Combat Rig (`AlinaCombatV2.glb` — 30 bones, 10 authored clips).
@@ -37,7 +38,7 @@ export class FoundryAlina {
 
   private disposed = false;
   private instance: FoundryAssetInstance | null = null;
-  private clothMat: THREE.MeshStandardMaterial | null = null;
+  private materials = new FoundryMaterialAdapter();
   private sword?: THREE.Object3D;
   private grip = new THREE.Group();
   private mixer: THREE.AnimationMixer | null = null;
@@ -88,17 +89,6 @@ export class FoundryAlina {
         this.sockets.set(o.name, o);
       }
       if (o instanceof THREE.SkinnedMesh) {
-        // Match canonical Blender faceted shading (Front.png / Back.png) without warm-env washout.
-        this.clothMat = new THREE.MeshStandardMaterial({
-          vertexColors: true,
-          color: new THREE.Color(0.95, 0.96, 1.0),
-          roughness: 0.9,
-          metalness: 0.02,
-          envMapIntensity: 0.14,
-          flatShading: true,
-          side: THREE.FrontSide,
-        });
-        o.material = this.clothMat;
         o.castShadow = this.shadows;
         o.receiveShadow = true;
         o.frustumCulled = false;
@@ -108,6 +98,10 @@ export class FoundryAlina {
         );
       }
     });
+
+    // Authored materials (atlas/normal/double-sided cloth) are respected;
+    // material-less COLOR_0 models keep the exact legacy faceted look.
+    this.materials.adapt(scene);
 
     if (!this.stats.meshCount || boneCount < 20) {
       throw new Error(`Incomplete Alina skeleton (bones=${boneCount})`);
@@ -230,11 +224,9 @@ export class FoundryAlina {
   }
 
   updateSurfaceState(s: Partial<CharacterSurfaceState>, _dt: number) {
-    if (!this.clothMat) return;
-    const tone = 1 - 0.22 * (s.moisture ?? 0) - 0.26 * (s.soot ?? 0);
-    // Preserve slight cool-neutral balance so warm camp/torch lights don't shift copper/teal toward yellow.
-    this.clothMat.color.setRGB(tone * 0.95, tone * 0.96, tone * 1.0);
-    this.clothMat.roughness = 0.9 - 0.36 * (s.moisture ?? 0);
+    // Moisture/soot weathering relative to each material's authored base;
+    // legacy material reproduces the pre-adapter tone/roughness exactly.
+    this.materials.applySurfaceState(s);
   }
 
   update(
@@ -254,6 +246,14 @@ export class FoundryAlina {
       overrideYawRad !== undefined && overrideYawRad !== null
         ? pathYaw + overrideYawRad
         : pathYaw + this.currentFacingYaw;
+
+    // Hurt hit-flash (emissive white, FoundryEnemy mechanism) on authored
+    // and legacy materials alike; decays with the hurt action timer.
+    this.materials.setHitFlash(
+      p.action === 'hurt' && p.actionDuration > 0.02
+        ? THREE.MathUtils.clamp(p.actionTimer / p.actionDuration, 0, 1)
+        : 0
+    );
 
     // Drive authored Blender clips directly — zero bone fighting!
     let slashActive = false;
@@ -322,10 +322,7 @@ export class FoundryAlina {
     this.actions.clear();
     this.instance?.release();
     this.instance = null;
-    if (this.clothMat) {
-      this.clothMat.dispose();
-      this.clothMat = null;
-    }
+    this.materials.dispose();
     this.sockets.clear();
     this.root.removeFromParent();
   }
