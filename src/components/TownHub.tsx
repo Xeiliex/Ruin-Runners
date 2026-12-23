@@ -114,6 +114,10 @@ const THEME_GRADIENTS: Record<StageTheme, { bg: string; accent: string }> = {
     bg: 'linear-gradient(135deg, #190d0b 0%, #4d1f13 55%, #8a3418 100%)',
     accent: '#f97316',
   },
+  scar: {
+    bg: 'linear-gradient(135deg, #171114 0%, #3a2320 55%, #6e3a24 100%)',
+    accent: '#f59e0b',
+  },
   caveApproach: {
     bg: 'linear-gradient(135deg, #090e1a 0%, #17253d 55%, #1f3338 100%)',
     accent: '#e2e8f0',

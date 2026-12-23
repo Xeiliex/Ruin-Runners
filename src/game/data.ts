@@ -1115,7 +1115,7 @@ export const STAGES: StageConfig[] = [
     region: 'Vitrified Ashen Crater',
     recommendedLevel: 18,
     length: 6450,
-    theme: 'kiln',
+    theme: 'scar',
     description:
       'Glassed basalt arches overlooking the crater carved by the ancient Bell war. Siege automatons, fire-binders, and Choir zealots defend Cassian Vane’s outer foundry line.',
     storyExcerpt:

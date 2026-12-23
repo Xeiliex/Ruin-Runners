@@ -72,6 +72,15 @@ const BIOME_PROFILES: Record<StageTheme, BiomeWildlifeProfile> = {
     insectCount: 16,
     insectSize: 0.04,
   },
+  scar: {
+    birdColor: 0x241a16,
+    birdCount: 2,
+    lizardColor: 0x55483c,
+    lizardMax: 4,
+    insectColor: 0xf59e0b,
+    insectCount: 14,
+    insectSize: 0.04,
+  },
   caveApproach: {
     birdColor: 0x1c2230,
     birdCount: 4,

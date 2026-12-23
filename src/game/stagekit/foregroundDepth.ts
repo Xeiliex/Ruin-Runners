@@ -75,10 +75,14 @@ export function buildForegroundDepth(
     list.push({ pos: tmp.clone(), yaw: f.yaw + yawOff, tiltX, tiltZ, scale, color });
   };
 
-  const MOSS = [0x264222, 0x2e4f28, 0x1f3820, 0x38582c, 0x2a4630, 0x416636];
+  // Scar crater: ash/basalt/vitrified-crystal foreground, not moss/oak.
+  const ash = spec.theme === 'scar';
+  const MOSS = ash
+    ? [0x2c2624, 0x3a2f2a, 0x241f22, 0x4a382c, 0x33291f, 0x54402e]
+    : [0x264222, 0x2e4f28, 0x1f3820, 0x38582c, 0x2a4630, 0x416636];
   // Near-white warm tints: they multiply the shared masonry texture.
-  const STONE = [0xb8ab98, 0xa79a86, 0xc4b8a4, 0x978a76];
-  const OAK = [0x2e1e13, 0x3d2817, 0x4a3421];
+  const STONE = ash ? [0x9a8878, 0x8a7666, 0xa89480, 0x7a6656] : [0xb8ab98, 0xa79a86, 0xc4b8a4, 0x978a76];
+  const OAK = ash ? [0x1f1a18, 0x2c211c, 0x3a2a20] : [0x2e1e13, 0x3d2817, 0x4a3421];
   const pick = (arr: number[]) => arr[Math.floor(rnd() * arr.length)];
 
   const addBlob = (s: number, lat: number, r: number) => {

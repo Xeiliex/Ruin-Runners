@@ -76,6 +76,7 @@ export function resolveDefaultWeatherForTheme(theme: StageTheme): WeatherKind {
     case 'abbey':
       return 'mist';
     case 'kiln':
+    case 'scar':
       return 'embers';
     case 'caveApproach':
       return 'rain';

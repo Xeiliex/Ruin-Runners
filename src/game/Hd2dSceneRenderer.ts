@@ -473,6 +473,33 @@ const THEME_ATMOSPHERES: Record<StageTheme, ThemeAtmosphere> = {
     warmTint: [1.12, 0.98, 0.88],
     shadowTint: [0.95, 0.88, 0.92],
   },
+  scar: {
+    // Outdoor vitrified crater: ash sky, ember drift, crystal accents.
+    // Fixes Scar running the indoor kiln theme (stage audit 2026-12-23).
+    skyTop: '#1c1418',
+    skyMid: '#4a2c26',
+    skyHor: '#b06a3c',
+    fogColor: 0x5a4038,
+    fogDensity: 0.014,
+    sunColor: 0xffb36b,
+    sunIntensity: 2.5,
+    sunDir: [-10, 16, 10],
+    hemiSky: 0xc9a189,
+    hemiGround: 0x2e211c,
+    hemiIntensity: 0.85,
+    torchColor: 0xff8c2e,
+    runeColor: 0xf59e0b,
+    rayColor: 'rgba(255, 170, 90, 0.18)',
+    // Ash / basalt / vitrified crystal, not moss.
+    foliageColors: [0x3a3230, 0x55453c, 0x2c2a30, 0x6e5638],
+    mountainColor: 0x3d2f2c,
+    particleColor: 0xfbbf24,
+    isRain: false,
+    isIndoor: false,
+    defaultWeather: 'embers',
+    warmTint: [1.1, 0.99, 0.9],
+    shadowTint: [0.93, 0.9, 0.96],
+  },
   caveApproach: {
     // Rain-swept Alderbrook Ridge approaching the Stillbell cave mouth
     skyTop: '#0b1324',
@@ -1678,7 +1705,7 @@ export class Hd2dSceneRenderer {
       metalness: 0.06,
     });
     const trimStoneMat = new THREE.MeshStandardMaterial({
-      color: theme === 'abbey' ? 0x5d7a78 : theme === 'kiln' ? 0x6b473a : 0x857a6b,
+      color: theme === 'abbey' ? 0x5d7a78 : theme === 'kiln' || theme === 'scar' ? 0x6b473a : 0x857a6b,
       roughness: 0.78,
       metalness: 0.08,
     });
@@ -1689,7 +1716,7 @@ export class Hd2dSceneRenderer {
       // meadow (multiplies the lawn-green ground texture toward the
       // WORLD_ART_DIRECTION moss range) so the foreground stops reading as
       // a flat bright lawn and heroes/telegraphs pop against it.
-      color: stageSpec && theme === 'tollhouse' ? 0x687a5e : 0xffffff,
+      color: stageSpec && theme === 'tollhouse' ? 0x687a5e : theme === 'scar' ? 0x77604e : 0xffffff,
       roughness: 0.94,
       metalness: 0.02,
     });
@@ -6976,8 +7003,8 @@ export class Hd2dSceneRenderer {
     const tintHex =
       theme === 'abbey'
         ? 0xd6e6e8
-        : theme === 'kiln'
-          ? 0xecd4c6
+        : theme === 'kiln' || theme === 'scar'
+          ? 0xe8d0bc
           : theme === 'granary'
             ? 0xe0e8d8
             : theme === 'caveApproach'

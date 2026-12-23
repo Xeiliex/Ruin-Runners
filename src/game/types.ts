@@ -220,6 +220,7 @@ export type StageTheme =
   | 'watchtower'
   | 'abbey'
   | 'kiln'
+  | 'scar'
   | 'caveApproach';
 
 export type WeatherKind = 'breeze' | 'rain' | 'snow' | 'mist' | 'embers';

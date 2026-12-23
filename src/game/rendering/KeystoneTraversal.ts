@@ -26,6 +26,7 @@ const PROFILES: Record<Exclude<StageTheme, 'camp'>, {
   watchtower: { styles: ['buttress', 'arcade', 'buttress'], decking: 0x777d83, timber: 0x594a3a, accent: 0x9c9a91, moss: 0x535c46, rearHeight: 0.95 },
   abbey: { styles: ['arcade', 'buttress', 'arcade'], decking: 0x8b9790, timber: 0x554c3e, accent: 0xa3afa3, moss: 0x435b44, rearHeight: 1.45 },
   kiln: { styles: ['buttress', 'timber', 'buttress'], decking: 0x78594a, timber: 0x62412b, accent: 0x8d6c55, moss: 0x5e5041, rearHeight: 0.82 },
+  scar: { styles: ['buttress', 'arcade', 'buttress'], decking: 0x6e5a4c, timber: 0x4a3428, accent: 0x9a7a52, moss: 0x4c4038, rearHeight: 0.9 },
   caveApproach: { styles: ['buttress', 'arcade', 'buttress'], decking: 0x737875, timber: 0x514434, accent: 0x8d9086, moss: 0x4c5846, rearHeight: 0.76 },
 };
 
