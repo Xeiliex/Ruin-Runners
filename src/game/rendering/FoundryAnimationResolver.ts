@@ -21,6 +21,7 @@ export type SemanticAnimState =
   | 'heavyAttack'
   | 'combo'
   | 'guard'
+  | 'bellCast'
   | 'signatureSkill'
   | 'volley'
   | 'shockwave'
@@ -72,6 +73,24 @@ export interface ResolvedAnimationClip {
   readonly markers: readonly AnimEventMarker[];
 }
 
+/**
+ * Signature-skill clip chain, shared by `signatureSkill` and as the
+ * `bellCast` fallback so ringing a bell keeps today's animation until a
+ * dedicated BellCast clip ships in the hero GLBs.
+ */
+const SIGNATURE_SKILL_CHAIN: readonly string[] = [
+  'cinderlunge',
+  'shieldbreakerslam',
+  'volleyofredgap',
+  'emberbarrage',
+  'hookandreturn',
+  'shieldbash',
+  'reload',
+  'attack',
+  'slash',
+  'idle',
+];
+
 const DEFAULT_FALLBACKS: Record<SemanticAnimState, readonly string[]> = {
   idle: ['idle'],
   walk: ['walk', 'run', 'idle'],
@@ -81,13 +100,16 @@ const DEFAULT_FALLBACKS: Record<SemanticAnimState, readonly string[]> = {
   heavyAttack: ['combo', 'heavyattack', 'heavy', 'attack', 'slash', 'idle'],
   combo: ['combo', 'attack', 'slash', 'idle'],
   guard: ['guard', 'idle'],
-  signatureSkill: ['cinderlunge', 'shieldbreakerslam', 'volleyofredgap', 'emberbarrage', 'hookandreturn', 'shieldbash', 'reload', 'attack', 'slash', 'idle'],
+  // Exact clip name `BellCast` (aliases `BellRing` / `RingBell`); matching is
+  // case-insensitive but otherwise exact — `Bell Cast` will not match.
+  bellCast: ['bellcast', 'bellring', 'ringbell', ...SIGNATURE_SKILL_CHAIN],
+  signatureSkill: SIGNATURE_SKILL_CHAIN,
   volley: ['volley', 'attack', 'slash', 'idle'],
   shockwave: ['shockwave', 'volley', 'attack', 'idle'],
   dash: ['dash', 'bellstep', 'run', 'walk', 'idle'],
   hurt: ['hurt', 'idle'],
   stagger: ['stagger', 'hurt', 'idle'],
-  cast: ['cast', 'bellcast', 'attack', 'slash', 'idle'],
+  cast: ['cast', 'bellcast', 'bellring', 'ringbell', 'attack', 'slash', 'idle'],
   bellStep: ['bellstep', 'dash', 'run', 'idle'],
   dead: ['dead', 'hurt', 'idle'],
 };
@@ -175,6 +197,27 @@ const DEFAULT_POLICY: Record<string, ClipPlaybackPolicy> = {
     ],
   },
   guard: { loop: true, clampWhenFinished: false, fadeInSec: 0.08, fadeOutSec: 0.1 },
+  bellcast: {
+    loop: false,
+    clampWhenFinished: true,
+    fadeInSec: 0.05,
+    fadeOutSec: 0.12,
+    markers: [{ at: 0.36, kind: 'castRelease' }],
+  },
+  bellring: {
+    loop: false,
+    clampWhenFinished: true,
+    fadeInSec: 0.05,
+    fadeOutSec: 0.12,
+    markers: [{ at: 0.36, kind: 'castRelease' }],
+  },
+  ringbell: {
+    loop: false,
+    clampWhenFinished: true,
+    fadeInSec: 0.05,
+    fadeOutSec: 0.12,
+    markers: [{ at: 0.36, kind: 'castRelease' }],
+  },
   cinderlunge: {
     loop: false,
     clampWhenFinished: true,

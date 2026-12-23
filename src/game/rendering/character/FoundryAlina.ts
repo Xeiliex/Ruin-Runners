@@ -32,6 +32,8 @@ export class FoundryAlina {
   readonly sockets = new Map<string, THREE.Object3D>();
   ready = false;
   metadata: FoundryAssetMetadata | null = null;
+  /** Bell-Step counter window open: hold Guard stance when idle (set by renderer). */
+  counterReady = false;
 
   private disposed = false;
   private instance: FoundryAssetInstance | null = null;
@@ -129,6 +131,9 @@ export class FoundryAlina {
       'CinderCyclone',
       'SunburstExecution',
       'Slash',
+      'BellCast',
+      'BellRing',
+      'RingBell',
     ]);
 
     for (const clip of clips) {
@@ -169,15 +174,32 @@ export class FoundryAlina {
       case 'heavyFinisher':
       case 'ultCast':
         return { clip: pick('SunburstExecution'), oneShot: true };
+      case 'bellCast':
+        // Dedicated BellCast clip when AlinaCombatV2 ships one (aliases
+        // BellRing/RingBell); Slash fallback keeps today's animation.
+        return {
+          clip: this.actions.has('BellCast')
+            ? 'BellCast'
+            : this.actions.has('BellRing')
+              ? 'BellRing'
+              : this.actions.has('RingBell')
+                ? 'RingBell'
+                : pick('Slash'),
+          oneShot: true,
+        };
       case 'dashAttack':
       case 'counterStrike':
       case 'launcher':
       case 'airAttack':
       case 'plunge':
       case 'skill':
-      case 'bellCast':
         return { clip: pick('Slash'), oneShot: true };
       default:
+        // Counter-ready stance holds Guard when the clip exists
+        // (AlinaCombatV2 has none yet — Idle until Foundry ships it).
+        if (this.counterReady && p.grounded && p.action === 'idle' && this.actions.has('Guard')) {
+          return { clip: 'Guard', oneShot: false };
+        }
         return { clip: 'Idle', oneShot: false };
     }
   }

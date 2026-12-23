@@ -7188,6 +7188,7 @@ export class GameEngine {
       envState: this.envState,
       heroEquipment: resolveEquipmentVisualFromSave(this.save, this.player.hero, auraColor),
       simulationFrozen: this.paused || this.tacticalPaused || this.combatSim.isPaused(),
+      counterReady: this.counterReadyTimer > 0,
     });
   }
 }

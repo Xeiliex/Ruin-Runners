@@ -170,6 +170,8 @@ export interface Hd2dRenderState {
   envState?: EnvironmentalState;
   heroEquipment?: CharacterEquipmentVisual;
   simulationFrozen?: boolean;
+  /** Bell-Step counter window open (perfect dodge): hero holds Guard stance. */
+  counterReady?: boolean;
   indoorBlend?: number;
   indoorFocusX?: number;
   indoorShopIndex?: number;
@@ -5147,6 +5149,9 @@ export class Hd2dSceneRenderer {
               key === 'shieldbreakerslam' ||
               key === 'volleyofredgap' ||
               key === 'emberbarrage' ||
+              key === 'bellcast' ||
+              key === 'bellring' ||
+              key === 'ringbell' ||
               key === 'windup' ||
               key === 'dash'
             ) {
@@ -5190,7 +5195,11 @@ export class Hd2dSceneRenderer {
         let semState: SemanticAnimState = 'idle';
         if (p.action === 'hurt') {
           semState = 'hurt';
-        } else if (p.action === 'skill' || p.action === 'aoeCast' || p.action === 'ultCast' || p.action === 'bellCast') {
+        } else if (p.action === 'bellCast') {
+          // Dedicated BellCast clip when the GLB ships one; resolver falls
+          // back to the signature skill, so today this is unchanged.
+          semState = 'bellCast';
+        } else if (p.action === 'skill' || p.action === 'aoeCast' || p.action === 'ultCast') {
           semState = 'signatureSkill';
         } else if (p.action === 'heavy1' || p.action === 'heavy2' || p.action === 'heavyFinisher' || p.action === 'plunge' || p.action === 'launcher') {
           semState = 'combo';
@@ -5207,6 +5216,11 @@ export class Hd2dSceneRenderer {
           semState = 'dash';
         } else if (Math.hypot(p.vx || 0, p.vz || 0) > 16) {
           semState = 'run';
+        } else if (state.counterReady && p.grounded && p.action === 'idle') {
+          // No player guard button exists; the Bell-Step counter window is
+          // the hero's defensive stance, so it holds the Guard clip (loop)
+          // until the riposte, movement, or expiry. Animation only.
+          semState = 'guard';
         }
         const availableClips = Array.from(activeHeroGlb.actions.keys());
         const resolved = resolveFoundryAnimationClip(semState, availableClips, FOUNDRY_HERO_ANIM_PROFILE);
@@ -5251,6 +5265,7 @@ export class Hd2dSceneRenderer {
     const useHybridAlina =
       this.alinaMode === 'hybrid' && p.hero === 'alina' && Boolean(this.alinaHybridRig) && !activeHeroGlb;
     const useFoundry = this.alinaMode === 'foundry' && p.hero === 'alina' && !!this.foundry?.ready && !activeHeroGlb;
+    if (this.foundry) this.foundry.counterReady = Boolean(state.counterReady);
     if (this.foundry) this.foundry.root.visible = useFoundry && !blinkHide;
     const useAlina3d = useFoundry || useVoxelAlina || useHybridAlina || Boolean(activeHeroGlb);
     const activeRig = useFoundry ? this.foundry : useHybridAlina
@@ -5986,6 +6001,10 @@ export class Hd2dSceneRenderer {
             } else {
               desiredClip = entry.foundryActions.has('attack') ? 'attack' : 'idle';
             }
+          } else if (e.shielded && !moving && entry.foundryActions.has('guard')) {
+            // Shielded enemies are in guard stance; plays once a creature
+            // GLB ships a Guard clip (none do yet — falls through to idle).
+            desiredClip = 'guard';
           } else if (moving && entry.foundryActions.has('walk')) {
             desiredClip = 'walk';
           }
