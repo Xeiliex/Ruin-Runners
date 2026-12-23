@@ -672,11 +672,23 @@ export class Hd2dSceneRenderer {
     windSpeed: number;
     baseOpacity: number;
   }[] = [];
-  private swayingTrees: {
-    group: THREE.Group;
+  // Forest instancing: tree parts batched per geometry/material/shadow-flag;
+  // per-tree wind sway is applied by recomposing instance matrices each frame.
+  private forestTrees: {
+    pos: THREE.Vector3;
+    rotY: number;
+    scale: number;
     phase: number;
     amp: number;
   }[] = [];
+  private forestBatches: {
+    mesh: THREE.InstancedMesh;
+    base: THREE.Matrix4[];
+    treeIdx: number[];
+    snow: boolean;
+  }[] = [];
+  private forestDummy = new THREE.Object3D();
+  private forestTmpM = new THREE.Matrix4();
   private grassInst: THREE.InstancedMesh | null = null;
   private grassSeeds: { x: number; y: number; z: number; scale: number; phase: number }[] = [];
   private grassDummy = new THREE.Object3D();
@@ -1413,6 +1425,9 @@ export class Hd2dSceneRenderer {
     }
     for (let i = 0; i < this.snowCapMeshes.length; i++) {
       this.snowCapMeshes[i].visible = isSnow;
+    }
+    for (const batch of this.forestBatches) {
+      if (batch.snow) batch.mesh.visible = isSnow;
     }
 
     if (this.rainInst) {
@@ -3603,6 +3618,30 @@ export class Hd2dSceneRenderer {
     return geo;
   }
 
+  private updateForestSway(t: number, windBoost: number) {
+    if (this.forestBatches.length === 0) return;
+    const treeMats: THREE.Matrix4[] = new Array(this.forestTrees.length);
+    for (let i = 0; i < this.forestTrees.length; i++) {
+      const tr = this.forestTrees[i];
+      this.forestDummy.position.copy(tr.pos);
+      this.forestDummy.rotation.set(
+        Math.cos(t * 1.05 + tr.phase * 0.7) * tr.amp * 0.5,
+        tr.rotY,
+        Math.sin(t * 1.45 * windBoost + tr.phase) * tr.amp * windBoost
+      );
+      this.forestDummy.scale.setScalar(tr.scale);
+      this.forestDummy.updateMatrix();
+      treeMats[i] = this.forestDummy.matrix.clone();
+    }
+    for (const batch of this.forestBatches) {
+      for (let i = 0; i < batch.base.length; i++) {
+        this.forestTmpM.multiplyMatrices(treeMats[batch.treeIdx[i]], batch.base[i]);
+        batch.mesh.setMatrixAt(i, this.forestTmpM);
+      }
+      batch.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
   private buildNaturalForest(
     len: number,
     foliagePalette: number[],
@@ -3704,21 +3743,63 @@ export class Hd2dSceneRenderer {
       { ang: 5.05, tilt: 0.62, y: 2.14, sc: 0.86 },
     ];
 
+    // Collect every tree part into instanced buckets keyed by
+    // geometry + material + shadow flags + snow visibility. Transforms are
+    // tree-local; updateForestSway applies the per-tree transform per frame.
+    type ForestBucket = {
+      geo: THREE.BufferGeometry;
+      mat: THREE.Material;
+      cast: boolean;
+      receive: boolean;
+      snow: boolean;
+      base: THREE.Matrix4[];
+      treeIdx: number[];
+    };
+    const buckets = new Map<string, ForestBucket>();
+    const partDummy = new THREE.Object3D();
+    const addPart = (
+      treeIdx: number,
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      px: number, py: number, pz: number,
+      rx: number, ry: number, rz: number,
+      sx: number, sy: number, sz: number,
+      cast: boolean, receive: boolean,
+      snow = false,
+      parent?: THREE.Matrix4
+    ) => {
+      partDummy.position.set(px, py, pz);
+      partDummy.rotation.set(rx, ry, rz);
+      partDummy.scale.set(sx, sy, sz);
+      partDummy.updateMatrix();
+      const local = parent
+        ? new THREE.Matrix4().multiplyMatrices(parent, partDummy.matrix)
+        : partDummy.matrix.clone();
+      const key = `${geo.uuid}|${mat.uuid}|${cast ? 1 : 0}${receive ? 1 : 0}${snow ? 1 : 0}`;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = { geo, mat, cast, receive, snow, base: [], treeIdx: [] };
+        buckets.set(key, bucket);
+      }
+      bucket.base.push(local);
+      bucket.treeIdx.push(treeIdx);
+    };
+    const shadow = !this.isSoftwareGl;
+
     for (let i = 0; i < treeSpots.length; i++) {
       const s = treeSpots[i];
       const fSet = foliageSets[i % foliageSets.length];
-      const treeGroup = new THREE.Group();
       const tp = this.pathPos(s.x, s.yOff, s.z);
-      treeGroup.position.set(tp.x, tp.y, tp.z);
-      treeGroup.scale.setScalar(s.scale);
-      treeGroup.rotation.y = (i * 1.61) % (Math.PI * 2);
+      this.forestTrees.push({
+        pos: new THREE.Vector3(tp.x, tp.y, tp.z),
+        rotY: (i * 1.61) % (Math.PI * 2),
+        scale: s.scale,
+        phase: s.x * 0.42 + i * 0.71,
+        amp: 0.028 + (i % 4) * 0.009,
+      });
 
       if (s.isConifer) {
-        const trunk = new THREE.Mesh(coniferTrunkGeo, barkMat);
-        trunk.position.y = 1.92;
-        trunk.rotation.z = Math.sin(i * 1.9) * 0.035;
-        trunk.castShadow = !this.isSoftwareGl;
-        treeGroup.add(trunk);
+        addPart(i, coniferTrunkGeo, barkMat, 0, 1.92, 0, 0, 0, Math.sin(i * 1.9) * 0.035, 1, 1, 1, shadow, false);
 
         // 5 irregular drooping bough tiers tapering into a natural pine crown
         const tierCount = 5;
@@ -3731,111 +3812,63 @@ export class Hd2dSceneRenderer {
 
           for (let f = 0; f < frondCount; f++) {
             const ang = (f * Math.PI * 2) / frondCount + tIdx * 0.7;
-            const frond = new THREE.Mesh(pinePadGeo, boughMat);
-            frond.position.set(
-              Math.cos(ang) * tierRad * 0.62,
-              tierY,
-              Math.sin(ang) * tierRad * 0.62
+            addPart(
+              i, pinePadGeo, boughMat,
+              Math.cos(ang) * tierRad * 0.62, tierY, Math.sin(ang) * tierRad * 0.62,
+              Math.sin(ang) * 0.38, -ang, -Math.cos(ang) * 0.38,
+              tierRad * 1.15, 0.85, tierRad * 1.15,
+              shadow, shadow
             );
-            frond.rotation.set(
-              Math.sin(ang) * 0.38,
-              -ang,
-              -Math.cos(ang) * 0.38
-            );
-            frond.scale.set(tierRad * 1.15, 0.85, tierRad * 1.15);
-            frond.castShadow = !this.isSoftwareGl;
-            frond.receiveShadow = !this.isSoftwareGl;
-            treeGroup.add(frond);
           }
 
           if (tIdx >= 2) {
-            const tierSnow = new THREE.Mesh(snowPatchGeo, snowCapMat);
-            tierSnow.position.set(0, tierY + 0.16, 0);
-            tierSnow.scale.set(tierRad * 0.88, 0.48, tierRad * 0.88);
-            tierSnow.visible = this.weather === 'snow';
-            treeGroup.add(tierSnow);
-            this.snowCapMeshes.push(tierSnow);
+            addPart(i, snowPatchGeo, snowCapMat, 0, tierY + 0.16, 0, 0, 0, 0,
+              tierRad * 0.88, 0.48, tierRad * 0.88, false, false, true);
           }
         }
 
-        const spire = new THREE.Mesh(pinePadGeo, fSet.sun);
-        spire.position.set(0, 4.18, 0);
-        spire.scale.set(0.55, 1.35, 0.55);
-        treeGroup.add(spire);
+        addPart(i, pinePadGeo, fSet.sun, 0, 4.18, 0, 0, 0, 0, 0.55, 1.35, 0.55, false, false);
       } else {
-        const trunk = new THREE.Mesh(trunkGeo, barkMat);
-        trunk.position.y = 1.34;
-        trunk.rotation.z = Math.sin(i * 2.1) * 0.06;
-        trunk.castShadow = !this.isSoftwareGl;
-        trunk.receiveShadow = !this.isSoftwareGl;
-        treeGroup.add(trunk);
+        addPart(i, trunkGeo, barkMat, 0, 1.34, 0, 0, 0, Math.sin(i * 2.1) * 0.06, 1, 1, 1, shadow, shadow);
 
         // Multi-tiered spreading broadleaf canopy
-        const crownCore = new THREE.Mesh(oakLeafGeoA, fSet.sun);
-        crownCore.position.set(0, 3.28, 0);
-        crownCore.scale.set(1.24, 0.78, 1.18);
-        crownCore.castShadow = !this.isSoftwareGl;
-        treeGroup.add(crownCore);
-
-        const crownUnder = new THREE.Mesh(oakLeafGeoB, fSet.shadow);
-        crownUnder.position.set(0.18, 2.75, 0.12);
-        crownUnder.scale.set(1.15, 0.65, 1.12);
-        treeGroup.add(crownUnder);
-
-        const crownSnow = new THREE.Mesh(snowPatchGeo, snowCapMat);
-        crownSnow.position.set(0, 3.52, 0);
-        crownSnow.scale.set(1.14, 0.58, 1.1);
-        crownSnow.visible = this.weather === 'snow';
-        treeGroup.add(crownSnow);
-        this.snowCapMeshes.push(crownSnow);
+        addPart(i, oakLeafGeoA, fSet.sun, 0, 3.28, 0, 0, 0, 0, 1.24, 0.78, 1.18, shadow, false);
+        addPart(i, oakLeafGeoB, fSet.shadow, 0.18, 2.75, 0.12, 0, 0, 0, 1.15, 0.65, 1.12, false, false);
+        addPart(i, snowPatchGeo, snowCapMat, 0, 3.52, 0, 0, 0, 0, 1.14, 0.58, 1.1, false, false, true);
 
         for (let b = 0; b < oakLimbs.length; b++) {
           const bo = oakLimbs[b];
-          const limbPivot = new THREE.Group();
-          limbPivot.position.set(0, bo.y, 0);
-          limbPivot.rotation.y = bo.ang + (i % 3) * 0.22;
+          partDummy.position.set(0, bo.y, 0);
+          partDummy.rotation.set(0, bo.ang + (i % 3) * 0.22, 0);
+          partDummy.scale.set(1, 1, 1);
+          partDummy.updateMatrix();
+          const pivot = partDummy.matrix.clone();
 
-          const limb = new THREE.Mesh(boughGeo, barkMat);
-          limb.position.set(0.55, 0.44, 0);
-          limb.rotation.z = -bo.tilt;
-          limb.castShadow = !this.isSoftwareGl;
-          limbPivot.add(limb);
-
-          const twig = new THREE.Mesh(twigGeo, barkMat);
-          twig.position.set(1.02, 0.94, 0.18);
-          twig.rotation.set(0.22, 0, -0.45);
-          limbPivot.add(twig);
-
-          const mainLeaf = new THREE.Mesh(b % 2 === 0 ? oakLeafGeoA : oakLeafGeoB, fSet.mid);
-          mainLeaf.position.set(1.18, 0.98, 0);
-          mainLeaf.scale.set(1.02 * bo.sc, 0.68 * bo.sc, 0.96 * bo.sc);
-          mainLeaf.castShadow = !this.isSoftwareGl;
-          mainLeaf.receiveShadow = !this.isSoftwareGl;
-          limbPivot.add(mainLeaf);
-
-          const subLeaf = new THREE.Mesh(oakLeafGeoB, b % 2 === 0 ? fSet.sun : fSet.mid);
-          subLeaf.position.set(1.42, 1.24, 0.34);
-          subLeaf.scale.set(0.76 * bo.sc, 0.56 * bo.sc, 0.76 * bo.sc);
-          limbPivot.add(subLeaf);
-
-          const bSnow = new THREE.Mesh(snowPatchGeo, snowCapMat);
-          bSnow.position.set(1.18, 1.22, 0);
-          bSnow.scale.set(0.84 * bo.sc, 0.46 * bo.sc, 0.8 * bo.sc);
-          bSnow.visible = this.weather === 'snow';
-          limbPivot.add(bSnow);
-          this.snowCapMeshes.push(bSnow);
-
-          treeGroup.add(limbPivot);
+          addPart(i, boughGeo, barkMat, 0.55, 0.44, 0, 0, 0, -bo.tilt, 1, 1, 1, shadow, false, false, pivot);
+          addPart(i, twigGeo, barkMat, 1.02, 0.94, 0.18, 0.22, 0, -0.45, 1, 1, 1, false, false, false, pivot);
+          addPart(i, b % 2 === 0 ? oakLeafGeoA : oakLeafGeoB, fSet.mid,
+            1.18, 0.98, 0, 0, 0, 0, 1.02 * bo.sc, 0.68 * bo.sc, 0.96 * bo.sc, shadow, shadow, false, pivot);
+          addPart(i, oakLeafGeoB, b % 2 === 0 ? fSet.sun : fSet.mid,
+            1.42, 1.24, 0.34, 0, 0, 0, 0.76 * bo.sc, 0.56 * bo.sc, 0.76 * bo.sc, false, false, false, pivot);
+          addPart(i, snowPatchGeo, snowCapMat, 1.18, 1.22, 0, 0, 0, 0,
+            0.84 * bo.sc, 0.46 * bo.sc, 0.8 * bo.sc, false, false, true, pivot);
         }
       }
-
-      this.scene.add(treeGroup);
-      this.swayingTrees.push({
-        group: treeGroup,
-        phase: s.x * 0.42 + i * 0.71,
-        amp: 0.028 + (i % 4) * 0.009,
-      });
     }
+
+    let batchIdx = 0;
+    for (const bucket of buckets.values()) {
+      const inst = new THREE.InstancedMesh(bucket.geo, bucket.mat, bucket.base.length);
+      inst.name = `Forest_batch${batchIdx++}`;
+      inst.castShadow = bucket.cast;
+      inst.receiveShadow = bucket.receive;
+      inst.frustumCulled = false;
+      inst.visible = !bucket.snow || this.weather === 'snow';
+      inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.scene.add(inst);
+      this.forestBatches.push({ mesh: inst, base: bucket.base, treeIdx: bucket.treeIdx, snow: bucket.snow });
+    }
+    this.updateForestSway(0, 1);
 
     // Lush 5-Blade Arched Grass Clumps (Foreground Courtyard Verge + Near-Camera Foreground Framing + Rear Curb)
     const grassClumpGeo = this.createGrassClumpGeometry();
@@ -4959,11 +4992,7 @@ export class Hd2dSceneRenderer {
 
     // 2b. Animate Wind-Swaying Trees, Meadow Grass & 3-Layer Parallax Drifting Fog
     const windBoost = this.weather === 'rain' ? 1.55 : this.weather === 'snow' ? 1.25 : 1.0;
-    for (let i = 0; i < this.swayingTrees.length; i++) {
-      const tr = this.swayingTrees[i];
-      tr.group.rotation.z = Math.sin(t * 1.45 * windBoost + tr.phase) * tr.amp * windBoost;
-      tr.group.rotation.x = Math.cos(t * 1.05 + tr.phase * 0.7) * tr.amp * 0.5;
-    }
+    this.updateForestSway(t, windBoost);
     if (this.grassInst && this.grassSeeds.length > 0) {
       const heroW = this.simToWorld(state.player.x, state.player.y, state.player.z, this.tmpPathPos2);
       const heroMoveBoost = state.player.action === 'dash' ? 1.0 : state.player.action === 'run' ? 0.65 : 0.2;
