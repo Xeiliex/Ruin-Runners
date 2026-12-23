@@ -8,7 +8,7 @@ import {
 
 /**
  * Automated Verification Suite — Project Foundry Art Pass III Campaign Landmarks.
- * Validates all 6 real staged landmark GLB binaries on disk + exact stage mapping.
+ * Validates all 12 real staged landmark GLB binaries on disk + exact stage mapping.
  * Run with: npx tsx src/game/verifyFoundryLandmarks.ts
  */
 
@@ -36,13 +36,13 @@ function inspectGlb(buf: Buffer) {
   };
 }
 
-// 1. Exact 6 campaign landmarks registered
+// 1. Exact 12 campaign landmarks registered (6 Foundry + 6 Meshy world-item integration 2026-12-23)
 assert(
-  CAMPAIGN_LANDMARKS.length === 6,
-  `1. CAMPAIGN_LANDMARKS registers exactly 6 campaign landmarks (${CAMPAIGN_LANDMARKS.length})`
+  CAMPAIGN_LANDMARKS.length === 12,
+  `1. CAMPAIGN_LANDMARKS registers exactly 12 campaign landmarks (${CAMPAIGN_LANDMARKS.length})`
 );
 
-// 2. All 6 staged GLBs exist and parse as valid glTF v2 with meshes & materials
+// 2. All 12 staged GLBs exist and parse as valid glTF v2 with meshes & materials
 let valid = 0;
 let totalBytes = 0;
 for (const l of CAMPAIGN_LANDMARKS) {
@@ -54,8 +54,8 @@ for (const l of CAMPAIGN_LANDMARKS) {
   if (gltf && (gltf.meshes?.length ?? 0) > 0 && (gltf.materials?.length ?? 0) > 0) valid++;
 }
 assert(
-  valid === 6,
-  `2. All 6/6 staged landmark GLBs valid glTF v2 with meshes & materials (${(totalBytes / (1024 * 1024)).toFixed(2)} MB total)`
+  valid === 12,
+  `2. All 12/12 staged landmark GLBs valid glTF v2 with meshes & materials (${(totalBytes / (1024 * 1024)).toFixed(2)} MB total)`
 );
 
 // 3. Stage-specific lookup (zero global preload, null for non-landmark stages)
@@ -66,8 +66,14 @@ assert(
     getLandmarkForStage('bellmarch-archives')?.assetId === 'bellmarch_archive_resonator' &&
     getLandmarkForStage('iron-choir-bastion')?.assetId === 'iron_choir_siege_arbalest' &&
     getLandmarkForStage('alderbrook-ridge')?.assetId === 'alderbrook_cave_entrance' &&
-    getLandmarkForStage('sunken-granary') === null,
-  '3. Stage-specific lookup resolves all 6 landmark stages and returns null for others'
+    getLandmarkForStage('sunken-granary')?.assetId === 'sunken_granary_vault' &&
+    getLandmarkForStage('ironback-watchtower')?.assetId === 'ironback_watchtower' &&
+    getLandmarkForStage('drowned-abbey')?.assetId === 'drowned_abbey_facade' &&
+    getLandmarkForStage('ashen-kiln')?.assetId === 'ashen_kiln_furnace' &&
+    getLandmarkForStage('vaelor-highlands')?.assetId === 'vaelor_gatehouse' &&
+    getLandmarkForStage('salt-causeway')?.assetId === 'salt_causeway_shrine' &&
+    getLandmarkForStage('training-grounds') === null,
+  '3. Stage-specific lookup resolves all 12 landmark stages and returns null for others'
 );
 
 // 4. Alderbrook cave entrance sits cleanly behind the finale transition trigger in background Z

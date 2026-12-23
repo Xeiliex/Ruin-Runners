@@ -7,6 +7,7 @@ import {
   resolveStructuralVariant,
 } from './rendering/FoundryDamageLoader';
 import { FoundryLandmarkLoader } from './rendering/FoundryLandmarkLoader';
+import { FoundryPropLoader } from './rendering/FoundryPropLoader';
 import {
   buildKeystoneAssembly,
   resolveTollhouseKeystoneSpec,
@@ -818,6 +819,8 @@ export class Hd2dSceneRenderer {
   private damageArtwork = new SharedDamageArtworkPool();
   private foundryDamageLoader = new FoundryDamageLoader();
   private foundryLandmarkLoader = new FoundryLandmarkLoader();
+  private foundryPropLoader = new FoundryPropLoader();
+  private activeWorldPropGroup: THREE.Group | null = null;
   private foundryActorLoader = new FoundryActorLoader();
   private heroFoundryInstances = new Map<
     string,
@@ -1614,6 +1617,7 @@ export class Hd2dSceneRenderer {
   // ==================== BUILD 3D TEXTURED LOW-POLY SECRET OF MANA WORLD ====================
   private build3dEnvironment(platforms: PlatformRect[]) {
     const len = this.worldLen3d;
+    this.loadWorldDressing(len);
     const pad = 28;
     const totalW = len + pad * 2;
     const centerX = len * 0.5;
@@ -6663,6 +6667,53 @@ export class Hd2dSceneRenderer {
    * 5 distinct handcrafted landmarks, plus 4 localized destructible pillars and live
    * Alina Approach A (Hi-Bit Sprite) vs Approach C (Voxel Rig) comparison (`F10`).
    */
+  /**
+   * Lazy stage landmark + Meshy world-prop dressing for every stage.
+   * Previously landmark loading lived inside the Tollhouse volumetric benchmark,
+   * so non-Tollhouse landmarks never loaded in their own stages (fixed 2026-12-23).
+   */
+  private loadWorldDressing(len: number) {
+    // Project Foundry Art Pass III: lazy stage-specific static landmark placed ON the bending stagePath!
+    void this.foundryLandmarkLoader.loadForStage(this.stage.id).then((loaded) => {
+      if (!loaded || this.disposed) return;
+      if (this.activeLandmarkGroup) this.scene.remove(this.activeLandmarkGroup);
+      const { spec, scene: g } = loaded;
+      const s = len * spec.worldXFraction;
+      const f = this.stagePath.sample(s);
+      const wp = this.pathPos(s, 0, spec.worldZ);
+      const rawBox = new THREE.Box3().setFromObject(g);
+      const baseY = Number.isFinite(rawBox.min.y) ? -rawBox.min.y * spec.scale : 0;
+      g.name = `Landmark_${spec.assetId}`;
+      g.position.set(wp.x, baseY, wp.z);
+      g.rotation.y = f.yaw + spec.rotationY;
+      g.scale.setScalar(spec.scale);
+      this.activeLandmarkGroup = g;
+      this.scene.add(g);
+    });
+    // Meshy world-item dressing (camp props / vegetation), presentation only.
+    void this.foundryPropLoader.loadForStage(this.stage.id).then((loaded) => {
+      if (this.disposed || loaded.length === 0) return;
+      if (this.activeWorldPropGroup) this.scene.remove(this.activeWorldPropGroup);
+      const group = new THREE.Group();
+      group.name = 'WorldPropDressing';
+      for (const { spec, scene: g } of loaded) {
+        const s = len * spec.worldXFraction;
+        const f = this.stagePath.sample(s);
+        const wp = this.pathPos(s, 0, spec.worldZ);
+        const rawBox = new THREE.Box3().setFromObject(g);
+        const baseY = Number.isFinite(rawBox.min.y) ? -rawBox.min.y * spec.scale : 0;
+        g.name = `WorldProp_${spec.assetId}`;
+        g.position.set(wp.x, baseY, wp.z);
+        g.rotation.y = f.yaw + spec.rotationY;
+        g.scale.setScalar(spec.scale);
+        group.add(g);
+      }
+      this.activeWorldPropGroup = group;
+      this.scene.add(group);
+    });
+
+  }
+
   private buildTollhouseVolumetricBenchmark() {
     const lib = getTollhouseVoxelLibrary();
     const arch = getTollhouseArchitectureKit();
@@ -6834,24 +6885,6 @@ export class Hd2dSceneRenderer {
 
     // Project Foundry (Phase 6): Coexisting Blender Architecture & Vegetation Benchmarks
     this.loadTollhouseFoundryBenchmarks(len, cast, recv);
-    // Project Foundry Art Pass III: lazy stage-specific static landmark placed ON the bending stagePath!
-    void this.foundryLandmarkLoader.loadForStage(this.stage.id).then((loaded) => {
-      if (!loaded || this.disposed) return;
-      if (this.activeLandmarkGroup) this.scene.remove(this.activeLandmarkGroup);
-      const { spec, scene: g } = loaded;
-      const s = len * spec.worldXFraction;
-      const f = this.stagePath.sample(s);
-      const wp = this.pathPos(s, 0, spec.worldZ);
-      const rawBox = new THREE.Box3().setFromObject(g);
-      const baseY = Number.isFinite(rawBox.min.y) ? -rawBox.min.y * spec.scale : 0;
-      g.name = `Landmark_${spec.assetId}`;
-      g.position.set(wp.x, baseY, wp.z);
-      g.rotation.y = f.yaw + spec.rotationY;
-      g.scale.setScalar(spec.scale);
-      this.activeLandmarkGroup = g;
-      this.scene.add(g);
-    });
-
     this.volumetricBenchmarkAvailable = true;
     this.setVolumetricBenchmark(resolveInitialVolumetricEnabled(), false);
 
@@ -7705,6 +7738,8 @@ export class Hd2dSceneRenderer {
       this.activeLandmarkGroup = null;
     }
     this.foundryLandmarkLoader.dispose();
+    if (this.activeWorldPropGroup) { this.scene.remove(this.activeWorldPropGroup); this.activeWorldPropGroup = null; }
+    this.foundryPropLoader.dispose();
     for (const entry of this.enemyMeshes.values()) {
       if (entry.foundryMixer) {
         entry.foundryMixer.stopAllAction();

@@ -6,6 +6,9 @@ import { assetUrl } from '../assetUrl';
  * Project Foundry — Art Pass III: Stage-Specific Campaign Landmark Loader.
  *
  * Strictly static presentation assets — NEVER generates collision boxes or alters gameplay.
+ * NON-DESTRUCTIBLE by design (2026-12-23): landmarks sit behind the combat lane
+ * (worldZ <= -5); destructible environments remain the voxel pillar/prop system
+ * with FoundryDamageLoader variants. Damage variants for landmarks = REVISIT follow-up.
  * Loads ONLY the active stage's landmark on demand (zero global preloading!).
  */
 
@@ -72,6 +75,68 @@ export const CAMPAIGN_LANDMARKS: readonly CampaignLandmarkSpec[] = [
     scale: 1.0,
     rotationY: -0.35,
     note: 'Static siege arbalest & crimson standards; no new projectile mechanics.',
+  },
+  // Meshy world-item integration 2026-12-23: six previously unlandmarked stages.
+  // Winners rescaled to existing landmark band (4.0-5.9 m); see WORLD_ART_DIRECTION.md.
+  {
+    stageId: 'sunken-granary',
+    assetId: 'sunken_granary_vault',
+    url: assetUrl('/assets/foundry/architecture/sunken_granary_vault.glb'),
+    worldXFraction: 0.45,
+    worldZ: -5.6,
+    scale: 1.0,
+    rotationY: 0,
+    note: 'Flooded granary vault + broken silo dome behind combat lane (Meshy v1 winner).',
+  },
+  {
+    stageId: 'ironback-watchtower',
+    assetId: 'ironback_watchtower',
+    url: assetUrl('/assets/foundry/architecture/ironback_watchtower.glb'),
+    worldXFraction: 0.50,
+    worldZ: -5.8,
+    scale: 1.0,
+    rotationY: 0,
+    note: 'Leaning timber-hoarded watchtower (Meshy v2 winner, rescaled 10 m -> 6 m).',
+  },
+  {
+    stageId: 'drowned-abbey',
+    assetId: 'drowned_abbey_facade',
+    url: assetUrl('/assets/foundry/architecture/drowned_abbey_facade.glb'),
+    worldXFraction: 0.50,
+    worldZ: -6.4,
+    scale: 1.0,
+    rotationY: 0,
+    note: 'Drowned abbey facade, empty bell opening (Meshy v1 winner, rescaled 15 m -> 6 m).',
+  },
+  {
+    stageId: 'ashen-kiln',
+    assetId: 'ashen_kiln_furnace',
+    url: assetUrl('/assets/foundry/architecture/ashen_kiln_furnace.glb'),
+    worldXFraction: 0.48,
+    worldZ: -5.4,
+    scale: 1.0,
+    rotationY: 0,
+    note: 'Brick kiln furnace, ember cracks. REVISIT: brick saturation vs palette.',
+  },
+  {
+    stageId: 'vaelor-highlands',
+    assetId: 'vaelor_gatehouse',
+    url: assetUrl('/assets/foundry/architecture/vaelor_gatehouse.glb'),
+    worldXFraction: 0.52,
+    worldZ: -6.0,
+    scale: 1.0,
+    rotationY: 0,
+    note: 'Highland gatehouse arch (rescaled 12 m -> 5.5 m; 19.9k tris, heaviest landmark).',
+  },
+  {
+    stageId: 'salt-causeway',
+    assetId: 'salt_causeway_shrine',
+    url: assetUrl('/assets/foundry/architecture/salt_causeway_shrine.glb'),
+    worldXFraction: 0.50,
+    worldZ: -5.2,
+    scale: 1.0,
+    rotationY: 0,
+    note: 'Salt-crusted causeway shrine. REVISIT: ornament density vs ruin restraint.',
   },
   {
     stageId: 'alderbrook-ridge',
