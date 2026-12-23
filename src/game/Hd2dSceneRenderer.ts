@@ -6,7 +6,10 @@ import {
   resolveDebrisVariant,
   resolveStructuralVariant,
 } from './rendering/FoundryDamageLoader';
-import { FoundryLandmarkLoader } from './rendering/FoundryLandmarkLoader';
+import {
+  FoundryLandmarkLoader,
+  getLandmarkForStage,
+} from './rendering/FoundryLandmarkLoader';
 import { FoundryPropLoader } from './rendering/FoundryPropLoader';
 import {
   buildKeystoneAssembly,
@@ -2397,11 +2400,15 @@ export class Hd2dSceneRenderer {
         flameMat
       );
     } else {
-      if (theme === 'tollhouse') {
-        this.classicBenchmarkGroup = new THREE.Group();
-        this.classicBenchmarkGroup.name = 'MossboundClassicBenchmarkZone';
-        this.scene.add(this.classicBenchmarkGroup);
-      }
+      // Audit step 1 (2026-12-23): classic primitive archway colonnade is
+      // suppressed wherever the voxel rollout/benchmark runs (Tollhouse
+      // pattern generalized). Archways live in the classic group, shown only
+      // when volumetric is toggled off; torches below stay in-scene so
+      // lighting anchors are unchanged. Destructibles untouched.
+      this.classicBenchmarkGroup = new THREE.Group();
+      this.classicBenchmarkGroup.name =
+        theme === 'tollhouse' ? 'MossboundClassicBenchmarkZone' : 'ClassicArchwayColonnade';
+      this.scene.add(this.classicBenchmarkGroup);
 
       const archSpacing = 9.2;
       let archIdx = 0;
@@ -2508,7 +2515,7 @@ export class Hd2dSceneRenderer {
         const ap = this.pathPos(ax, 0, -4.35);
         archGroup.position.set(ap.x, 0, ap.z);
         archGroup.rotation.y = af.yaw;
-        if (theme === 'tollhouse' && this.classicBenchmarkGroup) {
+        if (this.classicBenchmarkGroup) {
           this.classicBenchmarkGroup.add(archGroup);
         } else {
           this.scene.add(archGroup);
@@ -2520,6 +2527,11 @@ export class Hd2dSceneRenderer {
         this.buildTollhouseVolumetricBenchmark();
       } else {
         this.buildStageVolumetricRollout(theme);
+        // Rollout forces volumetric on; hide classic archways to match.
+        // Toggling volumetric off (setVolumetricBenchmark) restores them.
+        if (this.classicBenchmarkGroup) {
+          this.classicBenchmarkGroup.visible = !this.volumetricBenchmarkEnabled;
+        }
       }
     }
 
@@ -2668,53 +2680,9 @@ export class Hd2dSceneRenderer {
       this.scene.add(this.fireflyPoints);
     }
 
-    // 11. Stage 6 Final Landmark: Composite 3D Alderbrook Hillside Cave Mouth (Before the Stillbell!)
-    if (this.stage.isFinalApproach) {
-      const caveX = this.to3dX(this.worldLength - 135);
-      const caveGroup = new THREE.Group();
-
-      const hillGeo = new THREE.DodecahedronGeometry(4.6, 1);
-      const hillMat = new THREE.MeshStandardMaterial({
-        color: 0x333c38,
-        roughness: 0.94,
-        flatShading: true,
-      });
-      const tunnelGeo = new THREE.CylinderGeometry(1.85, 2.0, 2.8, 10, 1, false, 0, Math.PI);
-      const tunnelMat = new THREE.MeshBasicMaterial({ color: 0x05070b, side: THREE.DoubleSide });
-      const timberGeo = new THREE.BoxGeometry(4.2, 0.34, 0.42);
-      const timberMat = new THREE.MeshStandardMaterial({ color: 0x4a2f1d, roughness: 0.9 });
-      this.disposableGeos.push(hillGeo, tunnelGeo, timberGeo);
-      this.disposableMats.push(hillMat, tunnelMat, timberMat);
-
-      const hillMain = new THREE.Mesh(hillGeo, hillMat);
-      hillMain.scale.set(1.35, 1.05, 0.9);
-      hillMain.position.set(1.2, 2.6, -2.8);
-      caveGroup.add(hillMain);
-
-      const tunnel = new THREE.Mesh(tunnelGeo, tunnelMat);
-      tunnel.rotation.z = Math.PI / 2;
-      tunnel.rotation.y = Math.PI / 2;
-      tunnel.position.set(0.2, 1.2, -1.35);
-      caveGroup.add(tunnel);
-
-      const beam = new THREE.Mesh(timberGeo, timberMat);
-      beam.position.set(0.2, 3.25, -0.8);
-      caveGroup.add(beam);
-
-      const caveFlame = new THREE.Mesh(flameGeo, flameMat);
-      caveFlame.position.set(-1.6, 2.1, -0.7);
-      caveGroup.add(caveFlame);
-      this.torchAnchors.push({
-        x: caveX - 1.6,
-        y: 2.2,
-        z: -0.7,
-        phase: 0.5,
-        flameMesh: caveFlame,
-      });
-
-      caveGroup.position.set(caveX, 0, 0);
-      this.scene.add(caveGroup);
-    }
+    // 11. Alderbrook finale threshold is carried by the alderbrook_cave_entrance
+    // landmark GLB (fraction 0.91); the older composite primitive cave that
+    // duplicated it was removed in audit step 1 (2026-12-23).
   }
 
   private buildCampBuildings(
@@ -7042,8 +7010,21 @@ export class Hd2dSceneRenderer {
       }
     }
 
-    if (placements.length > 0) {
-      vr.populate(placements);
+    // Audit step 1 vista gap: drop rollout walls/pillars/props whose center
+    // falls within 7 m of the stage landmark so the GLB reads unobstructed.
+    // Destructible pillars (added below) are explicitly not filtered.
+    const landmarkSpec = getLandmarkForStage(this.stage.id);
+    const vistaPlacements = landmarkSpec
+      ? placements.filter((p) => {
+          const lp = this.pathPos(len * landmarkSpec.worldXFraction, 0, rearLat);
+          const dx = p.position[0] - lp.x;
+          const dz = p.position[2] - lp.z;
+          return dx * dx + dz * dz > 49;
+        })
+      : placements;
+
+    if (vistaPlacements.length > 0) {
+      vr.populate(vistaPlacements);
       this.applyVoxelThemePalette(vr.root, theme);
       this.scene.add(vr.root);
       this.volumetricBenchmarkRenderer = vr;

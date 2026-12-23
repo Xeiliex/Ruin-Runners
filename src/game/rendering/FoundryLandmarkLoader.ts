@@ -22,6 +22,8 @@ export interface CampaignLandmarkSpec {
   worldZ: number;
   scale: number;
   rotationY: number;
+  /** Material color multiplier (>1 brightens dark Meshy textures in situ). */
+  brightness?: number;
   note: string;
 }
 
@@ -78,64 +80,73 @@ export const CAMPAIGN_LANDMARKS: readonly CampaignLandmarkSpec[] = [
   },
   // Meshy world-item integration 2026-12-23: six previously unlandmarked stages.
   // Winners rescaled to existing landmark band (4.0-5.9 m); see WORLD_ART_DIRECTION.md.
+  // Placement pass 2026-12-23: in-situ check found all six occluded by foreground
+  // bridge pillars and reading dark; fractions shifted off mid-stage, Z brought
+  // forward, scale 1.15-1.3, material brightness raised. Destructibles untouched.
   {
     stageId: 'sunken-granary',
     assetId: 'sunken_granary_vault',
     url: assetUrl('/assets/foundry/architecture/sunken_granary_vault.glb'),
-    worldXFraction: 0.45,
-    worldZ: -5.6,
-    scale: 1.0,
+    worldXFraction: 0.38,
+    worldZ: -5.0,
+    scale: 1.15,
     rotationY: 0,
+    brightness: 1.25,
     note: 'Flooded granary vault + broken silo dome behind combat lane (Meshy v1 winner).',
   },
   {
     stageId: 'ironback-watchtower',
     assetId: 'ironback_watchtower',
     url: assetUrl('/assets/foundry/architecture/ironback_watchtower.glb'),
-    worldXFraction: 0.50,
-    worldZ: -5.8,
-    scale: 1.0,
+    worldXFraction: 0.42,
+    worldZ: -4.8,
+    scale: 1.3,
     rotationY: 0,
+    brightness: 1.45,
     note: 'Leaning timber-hoarded watchtower (Meshy v2 winner, rescaled 10 m -> 6 m).',
   },
   {
     stageId: 'drowned-abbey',
     assetId: 'drowned_abbey_facade',
     url: assetUrl('/assets/foundry/architecture/drowned_abbey_facade.glb'),
-    worldXFraction: 0.50,
-    worldZ: -6.4,
-    scale: 1.0,
+    worldXFraction: 0.58,
+    worldZ: -5.6,
+    scale: 1.2,
     rotationY: 0,
+    brightness: 1.3,
     note: 'Drowned abbey facade, empty bell opening (Meshy v1 winner, rescaled 15 m -> 6 m).',
   },
   {
     stageId: 'ashen-kiln',
     assetId: 'ashen_kiln_furnace',
     url: assetUrl('/assets/foundry/architecture/ashen_kiln_furnace.glb'),
-    worldXFraction: 0.48,
-    worldZ: -5.4,
-    scale: 1.0,
+    worldXFraction: 0.4,
+    worldZ: -4.8,
+    scale: 1.2,
     rotationY: 0,
+    brightness: 1.4,
     note: 'Brick kiln furnace, ember cracks. REVISIT: brick saturation vs palette.',
   },
   {
     stageId: 'vaelor-highlands',
     assetId: 'vaelor_gatehouse',
     url: assetUrl('/assets/foundry/architecture/vaelor_gatehouse.glb'),
-    worldXFraction: 0.52,
-    worldZ: -6.0,
-    scale: 1.0,
+    worldXFraction: 0.44,
+    worldZ: -5.2,
+    scale: 1.3,
     rotationY: 0,
+    brightness: 1.45,
     note: 'Highland gatehouse arch (rescaled 12 m -> 5.5 m; 19.9k tris, heaviest landmark).',
   },
   {
     stageId: 'salt-causeway',
     assetId: 'salt_causeway_shrine',
     url: assetUrl('/assets/foundry/architecture/salt_causeway_shrine.glb'),
-    worldXFraction: 0.50,
-    worldZ: -5.2,
-    scale: 1.0,
+    worldXFraction: 0.58,
+    worldZ: -4.6,
+    scale: 1.25,
     rotationY: 0,
+    brightness: 1.4,
     note: 'Salt-crusted causeway shrine. REVISIT: ornament density vs ruin restraint.',
   },
   {
@@ -189,6 +200,17 @@ export class FoundryLandmarkLoader {
             g.traverse((obj) => {
               if (obj instanceof THREE.Mesh && obj.geometry && obj.material) {
                 meshes++;
+                if (spec.brightness && spec.brightness !== 1) {
+                  const brighten = (m: THREE.Material) => {
+                    const c = m.clone() as THREE.MeshStandardMaterial;
+                    if (c.color) c.color.multiplyScalar(spec.brightness!);
+                    if ('envMapIntensity' in c) c.envMapIntensity = 1.35;
+                    return c;
+                  };
+                  obj.material = Array.isArray(obj.material)
+                    ? obj.material.map(brighten)
+                    : brighten(obj.material);
+                }
                 obj.castShadow = true;
                 obj.receiveShadow = true;
                 obj.frustumCulled = true;
