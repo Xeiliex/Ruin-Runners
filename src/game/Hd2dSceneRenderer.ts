@@ -89,6 +89,7 @@ import type {
 } from './rendering/character/ModularCharacter';
 import { getStageSpec } from './stagespecs/stageSpec';
 import { buildKitPieces, type KitRenderResult } from './stagekit/kitRenderer';
+import { buildForegroundDepth } from './stagekit/foregroundDepth';
 import type { EnvironmentalState } from './rendering/EnvironmentalState';
 import {
   resolveInitialVolumetricEnabled,
@@ -881,6 +882,18 @@ export class Hd2dSceneRenderer {
     this.worldLength = worldLength;
     this.worldLen3d = worldLength * WORLD_SCALE;
     this.atm = THEME_ATMOSPHERES[stage.theme];
+    // Foliage palette pass (Rising depth, held): StageSpec tollhouse stages
+    // retune canopy/tuft/vine foliage from lawn green (0x57ad46 family) into
+    // the WORLD_ART_DIRECTION moss range (#264222-#689143), matching the
+    // emerald backdrop and the darkened meadow. Cloned atmosphere, so other
+    // tollhouse-theme stages keep the theme palette unchanged.
+    if (stage.theme === 'tollhouse' && getStageSpec(stage.id)) {
+      this.atm = {
+        ...this.atm,
+        foliageColors: [0x33512e, 0x46683a, 0x264222, 0x5a7f43],
+        hemiGround: 0x2e4426,
+      };
+    }
     this.weather = this.atm.defaultWeather;
     const profT0 = performance.now();
     this.isSoftwareGl = detectSoftwareWebGL();
@@ -1451,7 +1464,10 @@ export class Hd2dSceneRenderer {
 
     if (this.scene.fog instanceof THREE.FogExp2) {
       const fogBoost = isMist ? 1.45 : isSnow ? 1.18 : isRain ? 1.25 : 1.0;
-      this.scene.fog.density = this.atm.fogDensity * fogBoost;
+      // Rising depth pass: spec stages push the background a touch further
+      // into haze so the dark foreground separates from it.
+      const specHaze = getStageSpec(this.stage.id) ? 1.14 : 1.0;
+      this.scene.fog.density = this.atm.fogDensity * fogBoost * specHaze;
     }
 
     for (let i = 0; i < this.fogRibbons.length; i++) {
@@ -1651,8 +1667,14 @@ export class Hd2dSceneRenderer {
       roughness: 0.78,
       metalness: 0.08,
     });
+    const stageSpec = getStageSpec(this.stage.id);
     const groundMat = new THREE.MeshStandardMaterial({
       map: this.textures.groundMap,
+      // Rising depth pass: StageSpec stages get a darker, desaturated moss
+      // meadow (multiplies the lawn-green ground texture toward the
+      // WORLD_ART_DIRECTION moss range) so the foreground stops reading as
+      // a flat bright lawn and heroes/telegraphs pop against it.
+      color: stageSpec && theme === 'tollhouse' ? 0x687a5e : 0xffffff,
       roughness: 0.94,
       metalness: 0.02,
     });
@@ -1676,7 +1698,6 @@ export class Hd2dSceneRenderer {
     // StageSpec kit rendering: editor-authored ruin pieces aligned to rects.
     // When a spec exists it owns platform visuals — timber/Keystone facades
     // and voxel platform dressing below are suppressed for this stage.
-    const stageSpec = getStageSpec(this.stage.id);
     if (stageSpec) {
       this.kitRender = buildKitPieces({
         spec: stageSpec,
@@ -1691,6 +1712,13 @@ export class Hd2dSceneRenderer {
       this.disposableGeos.push(...this.kitRender.geometries);
       this.disposableMats.push(...this.kitRender.materials);
       this.scene.add(this.kitRender.group);
+      // Rising depth pass: near-camera foreground framing clusters in front
+      // of the lane (4 instanced meshes). Spec stages only; non-spec stages
+      // are untouched.
+      const fgDepth = buildForegroundDepth(stageSpec, len, this.stagePath, masonryMat);
+      this.disposableGeos.push(...fgDepth.geometries);
+      this.disposableMats.push(...fgDepth.materials);
+      this.scene.add(fgDepth.group);
     }
 
     // 1. Custom GLSL Atmospheric Sky Shader (follows curved stage camera yaw cleanly!)
