@@ -87,6 +87,8 @@ import type {
   CharacterEquipmentVisual,
   CharacterRenderMode,
 } from './rendering/character/ModularCharacter';
+import { getStageSpec } from './stagespecs/stageSpec';
+import { buildKitPieces, type KitRenderResult } from './stagekit/kitRenderer';
 import type { EnvironmentalState } from './rendering/EnvironmentalState';
 import {
   resolveInitialVolumetricEnabled,
@@ -824,6 +826,7 @@ export class Hd2dSceneRenderer {
   private foundryLandmarkLoader = new FoundryLandmarkLoader();
   private foundryPropLoader = new FoundryPropLoader();
   private activeWorldPropGroup: THREE.Group | null = null;
+  private kitRender: KitRenderResult | null = null;
   private foundryActorLoader = new FoundryActorLoader();
   private heroFoundryInstances = new Map<
     string,
@@ -931,7 +934,7 @@ export class Hd2dSceneRenderer {
     // 4. Curvilinear Stage Spine + Tilted Isometric-Style Diorama Camera (16:9 widescreen, exact 1120px sim span at z = 0)
     this.stagePath = new StagePathCurve(
       this.worldLen3d,
-      getStageBendControls(stage.theme, this.atm.isIndoor)
+      getStageSpec(stage.id)?.bends ?? getStageBendControls(stage.theme, this.atm.isIndoor)
     );
     this.camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.5, 180);
     this.camera.position.set(10.8, 5.4, 19.5);
@@ -1670,6 +1673,26 @@ export class Hd2dSceneRenderer {
 
     this.disposableMats.push(cobbleMat, masonryMat, trimStoneMat, groundMat, cliffMat, ironMat, flameMat);
 
+    // StageSpec kit rendering: editor-authored ruin pieces aligned to rects.
+    // When a spec exists it owns platform visuals — timber/Keystone facades
+    // and voxel platform dressing below are suppressed for this stage.
+    const stageSpec = getStageSpec(this.stage.id);
+    if (stageSpec) {
+      this.kitRender = buildKitPieces({
+        spec: stageSpec,
+        worldLen3d: len,
+        stagePath: this.stagePath,
+        masonryMat,
+        trimMat: trimStoneMat,
+        castShadow: !this.isSoftwareGl,
+        receiveShadow: !this.isSoftwareGl,
+        isAlive: () => !this.disposed,
+      });
+      this.disposableGeos.push(...this.kitRender.geometries);
+      this.disposableMats.push(...this.kitRender.materials);
+      this.scene.add(this.kitRender.group);
+    }
+
     // 1. Custom GLSL Atmospheric Sky Shader (follows curved stage camera yaw cleanly!)
     this.skyBackdropGroup = new THREE.Group();
     this.skyBackdropGroup.name = 'SkyBackdropGroup';
@@ -2036,6 +2059,8 @@ export class Hd2dSceneRenderer {
     const corbelGeo = new THREE.BoxGeometry(0.5, 0.72, 1.3);
     this.disposableGeos.push(corbelGeo);
     platforms.forEach((plat, idx) => {
+      // StageSpec stages: kit pieces render the platforms (see above).
+      if (stageSpec) return;
       const pw = plat.w * WORLD_SCALE;
       const px = (plat.x + plat.w * 0.5) * WORLD_SCALE;
       const topY = this.to3dY(plat.y);
@@ -2232,7 +2257,7 @@ export class Hd2dSceneRenderer {
     });
 
     // 5b. Project Volumetric — Integrate elevated platforms into real voxel architecture & story dressing
-    if (platforms.length > 0) {
+    if (platforms.length > 0 && !stageSpec) {
       const arch = getTollhouseArchitectureKit();
       const story = getTollhouseStoryProps();
       const pvr = new VoxelRenderer('PlatformVoxelStructure');
@@ -7721,6 +7746,7 @@ export class Hd2dSceneRenderer {
     this.foundryLandmarkLoader.dispose();
     if (this.activeWorldPropGroup) { this.scene.remove(this.activeWorldPropGroup); this.activeWorldPropGroup = null; }
     this.foundryPropLoader.dispose();
+    if (this.kitRender) { this.kitRender.disposeGlbs(); this.scene.remove(this.kitRender.group); this.kitRender = null; }
     for (const entry of this.enemyMeshes.values()) {
       if (entry.foundryMixer) {
         entry.foundryMixer.stopAllAction();

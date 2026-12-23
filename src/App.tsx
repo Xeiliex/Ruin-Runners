@@ -15,6 +15,7 @@ import {
   StageResultModal,
 } from './components/StageResultModal';
 import { TitleScreen } from './components/TitleScreen';
+import { StageEditor, editorEnabled } from './components/StageEditor';
 import { RotatePrompt } from './components/RotatePrompt';
 import { TouchControls } from './components/TouchControls';
 import { TouchSettingChip } from './components/TouchControlsSetting';
@@ -628,6 +629,7 @@ export default function App() {
     engineRef.current?.swapToHero(heroId);
   }, []);
 
+  if (editorEnabled()) return <StageEditor />;
   if (screen === 'TITLE') {
     return (
       <>
@@ -680,6 +682,7 @@ export default function App() {
     );
   }
 
+  if (editorEnabled()) return <StageEditor />;
   return (
     <div className="relative w-screen h-dvh overflow-hidden bg-[#0c0907] select-none">
       <RotatePrompt />

@@ -62,6 +62,7 @@ import { getStageLoreTablets, getLoreTabletById, type WorldLoreTablet } from './
 import { computeHeroStats, getActiveSlot, xpForNextLevel } from './save';
 import { sound } from './sound';
 import { resolveDebugOverlayEnabled } from './debugOverlay';
+import { getStageSpec, specPlatforms } from './stagespecs/stageSpec';
 import type {
   Afterimage,
   ArtificialBellId,
@@ -1379,6 +1380,11 @@ export class GameEngine {
     if (secretRoomCount >= 3) {
       this.platforms.push({ x: xCryptSky, y: 342, w: 230 });
     }
+    // StageSpec (editor-authored) overrides platform rects; absent spec
+    // keeps the hardcoded layout above byte-identical. Zones/props/quest
+    // IDs remain engine-owned in prototype.
+    const spec = getStageSpec(this.stage.id);
+    if (spec) this.platforms = specPlatforms(spec, len);
 
     const z0 = Math.round(len * 0.14);
     const z1 = Math.round(len * 0.3);

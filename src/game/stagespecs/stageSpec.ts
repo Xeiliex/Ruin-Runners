@@ -1,0 +1,69 @@
+import { kitById } from '../stagekit/kitRegistry';
+import tollhouse from './mossbound-tollhouse.json';
+
+export interface SpecPiece { instanceId: string; pieceId: string; s: number; lat: number; y?: number; rotY: number; scale: number; mutable?: { family: string; persistent: boolean } }
+export interface StageSpec {
+  specVersion: 1; stageId: string; theme: string;
+  bends: { t: number; headingDeg: number }[];
+  pieces: SpecPiece[];
+  rects: { x: number; y: number; w: number }[];
+  zones: { triggerX: number; banner: string }[];
+  landmark?: { assetId: string; worldXFraction: number; worldZ: number; scale: number };
+}
+const SPECS: Record<string, StageSpec> = { 'mossbound-tollhouse': tollhouse as StageSpec };
+export const DRAFT_KEY = (id: string) => `ruin_runners_editor_draft_${id}_v1`;
+
+/** Spec for a stage, or undefined => hardcoded fallback (byte-identical). */
+export function getStageSpec(stageId: string): StageSpec | undefined {
+  try {
+    const draft = localStorage.getItem(DRAFT_KEY(stageId));
+    if (draft && new URLSearchParams(location.search).get('editorDraft') === '1') {
+      const parsed = JSON.parse(draft) as StageSpec;
+      if (parsed.stageId === stageId) return parsed;
+    }
+  } catch { /* storage unavailable */ }
+  return SPECS[stageId];
+}
+/** Gameplay rects derived from kit pieces + free rects. */
+export function specPlatforms(spec: StageSpec, worldLength: number) {
+  const out: { x: number; y: number; w: number }[] = [];
+  for (const p of spec.pieces) {
+    const kit = kitById(p.pieceId); if (!kit) continue;
+    const baseX = Math.round(p.s * worldLength);
+    for (const r of kit.rects) out.push({ x: Math.round(baseX + r.dx * p.scale), y: p.y ?? r.y, w: Math.round(r.w * p.scale) });
+  }
+  return [...out, ...spec.rects].sort((a, b) => a.x - b.x);
+}
+export interface Validation { errors: string[]; warnings: string[]; drawCalls: number; reachable: number; totalRects: number }
+export function validateSpec(spec: StageSpec, worldLength: number): Validation {
+  const errors: string[] = [], warnings: string[] = [];
+  const ids = new Set<string>();
+  for (const p of spec.pieces) {
+    if (ids.has(p.instanceId)) errors.push(`duplicate instanceId ${p.instanceId}`);
+    ids.add(p.instanceId);
+    if (!kitById(p.pieceId)) errors.push(`unknown piece ${p.pieceId}`);
+    const kit = kitById(p.pieceId);
+    if (kit && kit.rects.length === 0 && Math.abs(p.lat) < 2.7 && kit.solids.length === 0)
+      warnings.push(`${p.instanceId}: dressing in combat lane without contract`);
+    if (spec.landmark && Math.abs(p.s - spec.landmark.worldXFraction) * worldLength < 364)
+      warnings.push(`${p.instanceId}: within 7m vista gap of landmark`);
+  }
+  const rects = specPlatforms(spec, worldLength);
+  // Reachability: ground (y=584, full length) + rects; edge if rise <=320 (double jump) and gap ok.
+  const nodes = [{ x: 0, y: 584, w: worldLength }, ...rects];
+  const seen = new Set([0]); const queue = [0];
+  while (queue.length) {
+    const i = queue.pop()!; const a = nodes[i];
+    nodes.forEach((b, j) => {
+      if (seen.has(j)) return;
+      const rise = a.y - b.y; const gap = Math.max(0, b.x - (a.x + a.w), a.x - (b.x + b.w));
+      if (rise <= 320 && gap <= (rise > 170 ? 260 : 340)) { seen.add(j); queue.push(j); }
+    });
+  }
+  const unreachable = rects.length - (seen.size - 1);
+  if (unreachable > 0) errors.push(`${unreachable} rect(s) unreachable by jump`);
+  const dc = spec.pieces.reduce((n, p) => n + (kitById(p.pieceId)?.dc ?? 0), 0) + 300;
+  if (dc > 450) errors.push(`draw-call estimate ${dc} > 450`);
+  else if (dc > 350) warnings.push(`draw-call estimate ${dc} > 350 target`);
+  return { errors, warnings, drawCalls: dc, reachable: seen.size - 1, totalRects: rects.length };
+}
