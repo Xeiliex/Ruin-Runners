@@ -52,9 +52,17 @@ interface BoxInst {
 // Existing GLB per pieceId. url + how to fit: 'rectTop' scales width to the
 // standable rect and aligns bbox top to rect topY; 'footprint' scales to
 // kit footprint width, sole on ground; 'tower' sole on ground behind deck.
-const GLB_PIECES: Record<string, { url: string; fit: 'rectTop' | 'footprint' | 'tower'; latOff: number }> = {
+const GLB_PIECES: Record<string, { url: string; fit: 'rectTop' | 'footprint' | 'tower'; latOff: number; rotY?: number }> = {
+  // Meshy kit session 2026-12-23 (art-direction gated winners); procedural
+  // stonework below remains the fallback if a GLB fails to load.
+  'broken-bridge-span': { url: assetUrl('/assets/foundry/kit/broken_bridge_span.glb'), fit: 'rectTop', latOff: -0.7 },
+  'arch-bridge-span': { url: assetUrl('/assets/foundry/kit/arch_bridge_span.glb'), fit: 'rectTop', latOff: -0.7 },
+  'stone-stair-flight': { url: assetUrl('/assets/foundry/kit/stone_stair_flight.glb'), fit: 'footprint', latOff: -0.4, rotY: Math.PI / 2 },
+  'terrace-wall-top': { url: assetUrl('/assets/foundry/kit/terrace_wall_segment.glb'), fit: 'rectTop', latOff: -1.2 },
+  'rear-wall-walk': { url: assetUrl('/assets/foundry/kit/terrace_wall_segment.glb'), fit: 'rectTop', latOff: -1.2 },
+  'collapsed-arch-ledge': { url: assetUrl('/assets/foundry/kit/collapsed_arch_ledge.glb'), fit: 'footprint', latOff: -0.7 },
   'waystone-arch-top': { url: assetUrl('/assets/foundry/architecture/tollhouse_waystone_arch.glb'), fit: 'rectTop', latOff: 0 },
-  'gatehouse-balcony': { url: assetUrl('/assets/foundry/architecture/mossbound_toll_gatehouse.glb'), fit: 'tower', latOff: -1.5 },
+  'gatehouse-balcony': { url: assetUrl('/assets/foundry/kit/balcony_tower.glb'), fit: 'tower', latOff: -1.5 },
   'bramble-arch': { url: assetUrl('/assets/foundry/vegetation/bramble_arch.glb'), fit: 'footprint', latOff: 0 },
   'root-arch-road': { url: assetUrl('/assets/foundry/vegetation/dead_twisted_tree.glb'), fit: 'footprint', latOff: 0 },
   'crate-stack': { url: assetUrl('/assets/foundry/props/crates_sacks.glb'), fit: 'footprint', latOff: 0 },
@@ -299,7 +307,8 @@ export function buildKitPieces(ctx: KitRenderContext): KitRenderResult {
             sc = (w0 / Math.max(0.1, size.x)) * 1.0;
             baseY = topY - size.y * sc - box.min.y * sc;
           } else if (glb.fit === 'footprint') {
-            sc = (kit.footprint[0] * piece.scale) / Math.max(0.1, size.x);
+            const fitDim = glb.rotY ? size.z : size.x;
+            sc = (kit.footprint[0] * piece.scale) / Math.max(0.1, fitDim);
             baseY = -box.min.y * sc;
           } else if (glb.fit === 'tower') {
             sc = ((topY + 1.6) / Math.max(0.1, size.y)) * piece.scale;
@@ -309,7 +318,7 @@ export function buildKitPieces(ctx: KitRenderContext): KitRenderResult {
           const f = stagePath.sample(s);
           stagePath.mapPoint(s, 0, piece.lat + glb.latOff, tmp);
           c.position.set(tmp.x, baseY, tmp.z);
-          c.rotation.y = f.yaw + piece.rotY;
+          c.rotation.y = f.yaw + piece.rotY + (glb.rotY ?? 0);
           c.scale.setScalar(sc);
           if (piece.pieceId === 'crate-stack') {
             c.name = `KitPiece_${piece.instanceId}`;
