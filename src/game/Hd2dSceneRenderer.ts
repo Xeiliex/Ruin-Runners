@@ -90,6 +90,7 @@ import type {
 import { getStageSpec } from './stagespecs/stageSpec';
 import { buildKitPieces, type KitRenderResult } from './stagekit/kitRenderer';
 import { buildForegroundDepth } from './stagekit/foregroundDepth';
+import { buildTollhouseArchitecture } from './stagekit/tollhouseArchitecture';
 import type { EnvironmentalState } from './rendering/EnvironmentalState';
 import {
   resolveInitialVolumetricEnabled,
@@ -1805,6 +1806,14 @@ export class Hd2dSceneRenderer {
       this.disposableGeos.push(...fgDepth.geometries);
       this.disposableMats.push(...fgDepth.materials);
       this.scene.add(fgDepth.group);
+      // Christmas Push Section 3: Tollhouse-only architectural presentation
+      // layer (visual only, reversible — remove this block + the module).
+      if (stageSpec.stageId === 'mossbound-tollhouse') {
+        const arch = buildTollhouseArchitecture(stageSpec, len, this.stagePath, masonryMat);
+        this.disposableGeos.push(...arch.geometries);
+        this.disposableMats.push(...arch.materials);
+        this.scene.add(arch.group);
+      }
     }
 
     // 1. Custom GLSL Atmospheric Sky Shader (follows curved stage camera yaw cleanly!)
