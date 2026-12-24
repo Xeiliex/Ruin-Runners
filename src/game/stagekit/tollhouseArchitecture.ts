@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from '../rendering/meshoptLoader';
 import { assetUrl } from '../assetUrl';
 import type { StageSpec } from '../stagespecs/stageSpec';
 import { kitById } from './kitRegistry';
@@ -67,7 +67,7 @@ const ARCADE_HALF_W = 2.55; // 2.4 m half-width + margin, metres along spine
 let arcadeCache: Promise<THREE.Group | null> | null = null;
 function loadArcade(): Promise<THREE.Group | null> {
   if (!arcadeCache) {
-    const loader = new GLTFLoader();
+    const loader = createGltfLoader();
     arcadeCache = fetch(assetUrl('/assets/foundry/kit/tollhouse_arcade_return.glb'))
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((buf) => new Promise<THREE.Group | null>((resolve) => {

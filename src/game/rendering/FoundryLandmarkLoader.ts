@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from './meshoptLoader';
 import { assetUrl } from '../assetUrl';
 
 /**
@@ -167,7 +167,7 @@ export function getLandmarkForStage(stageId: string): CampaignLandmarkSpec | nul
 
 export class FoundryLandmarkLoader {
   private readonly parsedCache = new Map<string, THREE.Group>();
-  private readonly gltfLoader = new GLTFLoader();
+  private readonly gltfLoader = createGltfLoader();
   private generation = 0;
 
   public async loadForStage(stageId: string): Promise<{ spec: CampaignLandmarkSpec; scene: THREE.Group } | null> {

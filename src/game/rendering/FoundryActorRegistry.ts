@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from './meshoptLoader';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { HeroId, EnemyKind } from '../types';
 import { assetUrl } from '../assetUrl';
@@ -140,7 +140,7 @@ export function disposeFoundryActorInstance(root: THREE.Object3D): void {
 export class FoundryActorLoader {
   private readonly parsedCache = new Map<string, Omit<LoadedFoundryActor, 'materials'>>();
   private readonly inFlight = new Map<string, Promise<Omit<LoadedFoundryActor, 'materials'> | null>>();
-  private readonly gltfLoader = new GLTFLoader();
+  private readonly gltfLoader = createGltfLoader();
   private generation = 0;
 
   public getCacheSize(): number {

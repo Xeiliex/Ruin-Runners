@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from '../rendering/meshoptLoader';
 import { assetUrl } from '../assetUrl';
 import { kitById, type KitPiece } from './kitRegistry';
 import type { StageSpec, SpecPiece } from '../stagespecs/stageSpec';
@@ -94,7 +94,7 @@ const GLB_PIECES: Record<string, { url: string; fit: 'rectTop' | 'footprint' | '
 };
 
 const glbCache = new Map<string, Promise<THREE.Group | null>>();
-const gltfLoader = new GLTFLoader();
+const gltfLoader = createGltfLoader();
 function loadGlb(url: string): Promise<THREE.Group | null> {
   let p = glbCache.get(url);
   if (!p) {

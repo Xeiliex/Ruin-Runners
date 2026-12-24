@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from '../meshoptLoader';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { getMaterialDef } from '../voxel/MaterialRegistry';
 import { VoxelMaterialId, type VoxelMaterialDef } from '../voxel/VoxelTypes';
@@ -197,7 +198,7 @@ function measureScene(root: THREE.Object3D): { meshCount: number; triangleCount:
 }
 
 export class FoundryAssetRegistry {
-  private readonly loader = new GLTFLoader();
+  private readonly loader = createGltfLoader();
   private readonly descriptors = new Map<string, FoundryAssetDescriptor>();
   private readonly inflight = new Map<string, Promise<CachedEntry>>();
   private readonly cache = new Map<string, CachedEntry>();

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from './meshoptLoader';
 import type { DamageSeverity } from '../PersistentWorldState';
 import { FOUNDRY_DAMAGE_VARIANTS, type FoundryDamageVariantSpec } from './DamageArtwork';
 import { assetUrl } from '../assetUrl';
@@ -125,7 +125,7 @@ export class FoundryDamageLoader {
   private readonly parsedCache = new Map<string, THREE.Group>();
   private readonly inFlight = new Map<string, Promise<LoadedDamageAssetResult>>();
   private readonly parsedInFlight = new Map<string, Promise<THREE.Group | null>>();
-  private readonly gltfLoader = new GLTFLoader();
+  private readonly gltfLoader = createGltfLoader();
   private readonly fetchFn: DamageFetchFn;
   private generation = 0;
 

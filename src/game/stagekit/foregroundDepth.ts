@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from '../rendering/meshoptLoader';
 import { assetUrl } from '../assetUrl';
 import type { StageSpec } from '../stagespecs/stageSpec';
 import type { StagePathCurve } from '../rendering/StagePathCurve';
@@ -59,7 +59,7 @@ const trioCache = new Map<string, Promise<THREE.Group | null>>();
 function loadTrio(url: string): Promise<THREE.Group | null> {
   let p = trioCache.get(url);
   if (!p) {
-    const loader = new GLTFLoader();
+    const loader = createGltfLoader();
     p = fetch(url)
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((buf) => new Promise<THREE.Group | null>((resolve) => {

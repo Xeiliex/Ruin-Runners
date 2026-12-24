@@ -97,9 +97,9 @@ async function toIcon(source: Buffer | string, size: number, maskable = false): 
 // time cuts GLB wire bytes ~55% with zero runtime changes — Three.js handles
 // EXT_texture_webp natively and browsers decode WebP themselves. Source GLBs
 // stay canonical in the repo; any GLB dropped into public/ converts
-// automatically, no per-file list. Meshopt geometry compression is deferred
-// (needs decoder wiring + skin-split QA). Files with no convertible textures
-// ship byte-identical; a file that fails conversion ships as the original
+// automatically, no per-file list. Meshopt geometry compression added 2026-12-24 (decoder wired in
+// meshoptLoader.ts, skin-split QA in MESHOOPT.md). A file that fails
+// conversion ships as the original
 // with a warning rather than failing the deploy.
 const GLB_TEXTURE_QUALITY = 85;
 
@@ -110,9 +110,14 @@ function glbIo(): Promise<import('@gltf-transform/core').NodeIO> {
   glbIoPromise ??= (async () => {
     const { NodeIO } = await import('@gltf-transform/core');
     const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
+    const { MeshoptEncoder, MeshoptDecoder } = await import('meshoptimizer');
+    await MeshoptEncoder.ready;
+    await MeshoptDecoder.ready;
     // Register every known extension so existing ones (e.g.
     // KHR_materials_emissive_strength) survive the round-trip untouched.
-    return new NodeIO().registerExtensions(ALL_EXTENSIONS);
+    return new NodeIO()
+      .registerExtensions(ALL_EXTENSIONS)
+      .registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder });
   })();
   return glbIoPromise;
 }
@@ -122,14 +127,19 @@ async function convertGlbTextures(input: Buffer<ArrayBuffer>): Promise<GlbConver
   const doc = await io.readBinary(new Uint8Array(input));
   const textures = doc.getRoot().listTextures();
   const convertible = textures.filter((t) => /image\/(png|jpeg)/.test(t.getMimeType()));
-  if (convertible.length === 0) {
-    return { buf: input, texturesConverted: 0, texturesTotal: textures.length };
-  }
   const { default: sharp } = await import('sharp');
-  const { textureCompress } = await import('@gltf-transform/functions');
-  await doc.transform(
-    textureCompress({ encoder: sharp, targetFormat: 'webp', quality: GLB_TEXTURE_QUALITY }),
-  );
+  const { textureCompress, meshopt } = await import('@gltf-transform/functions');
+  const { MeshoptEncoder } = await import('meshoptimizer');
+  await MeshoptEncoder.ready;
+  // Meshopt geometry+animation compression (EXT_meshopt_compression +
+  // KHR_mesh_quantization) layered on WebP textures; runtime loaders wire
+  // three's MeshoptDecoder via src/game/rendering/meshoptLoader.ts.
+  const transforms = [];
+  if (convertible.length > 0) {
+    transforms.push(textureCompress({ encoder: sharp, targetFormat: 'webp', quality: GLB_TEXTURE_QUALITY }));
+  }
+  transforms.push(meshopt({ encoder: MeshoptEncoder, level: 'high' }));
+  await doc.transform(...transforms);
   const out = Buffer.from(await io.writeBinary(doc));
   // Never ship a conversion that grew the file.
   if (out.length >= input.length) {
