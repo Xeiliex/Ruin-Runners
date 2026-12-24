@@ -943,6 +943,17 @@ export class Hd2dSceneRenderer {
         hemiGround: 0x3a4656,
       };
     }
+    // Granary sinks: first indoor spec — retune foliage from granary-theme
+    // green into silt-olive so rear dressing reads as damp silt growth in
+    // torchlight, not lawn. Cloned atmosphere, so non-spec granary-theme
+    // stages (Oakhaven, Archives, contracts) keep the theme palette.
+    if (stage.theme === 'granary' && getStageSpec(stage.id)) {
+      this.atm = {
+        ...this.atm,
+        foliageColors: [0x2f3620, 0x3a3d24, 0x272e1c, 0x46422a],
+        hemiGround: 0x2e2116,
+      };
+    }
     this.weather = this.atm.defaultWeather;
     const profT0 = performance.now();
     this.isSoftwareGl = detectSoftwareWebGL();
@@ -1726,7 +1737,7 @@ export class Hd2dSceneRenderer {
       // meadow (multiplies the lawn-green ground texture toward the
       // WORLD_ART_DIRECTION moss range) so the foreground stops reading as
       // a flat bright lawn and heroes/telegraphs pop against it.
-      color: stageSpec && theme === 'tollhouse' ? 0x687a5e : stageSpec && theme === 'watchtower' ? 0x8fa8bc : theme === 'scar' ? 0x77604e : 0xffffff,
+      color: stageSpec && theme === 'tollhouse' ? 0x687a5e : stageSpec && theme === 'watchtower' ? 0x8fa8bc : stageSpec && theme === 'granary' ? 0xa88a68 : theme === 'scar' ? 0x77604e : 0xffffff,
       roughness: 0.94,
       metalness: 0.02,
     });

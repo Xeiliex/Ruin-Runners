@@ -82,22 +82,34 @@ export function buildForegroundDepth(
   // the twilight ridge), scrub is slate-pine, never moss green. Shared by
   // future watchtower-theme specs (Vaelor, Iron Choir) when they land.
   const snow = spec.theme === 'watchtower';
+  // Indoor vaults (Granary sinks, first indoor spec): dark river-silt
+  // mounds, broken brick/stone slabs and fallen timber silhouettes in
+  // torchlight — no moss, no fronds, nothing that grew here. Keyed by
+  // theme so future indoor specs inherit it (Oakhaven/Archives on
+  // 'granary', Kiln on 'kiln'); spec stages only, as with every branch.
+  const indoor = spec.theme === 'granary' || spec.theme === 'kiln';
   const MOSS = ash
     ? [0x2c2624, 0x3a2f2a, 0x241f22, 0x4a382c, 0x33291f, 0x54402e]
     : snow
       ? [0x8fa3b8, 0x7d92a8, 0xa8bccb, 0x2c3e46, 0x6e8299, 0x36494f]
-      : [0x264222, 0x2e4f28, 0x1f3820, 0x38582c, 0x2a4630, 0x416636];
-  // Near-white tints: they multiply the shared masonry texture (cold in snow).
+      : indoor
+        ? [0x2e2118, 0x3a2a1c, 0x241a12, 0x463322, 0x332619, 0x4f3a26]
+        : [0x264222, 0x2e4f28, 0x1f3820, 0x38582c, 0x2a4630, 0x416636];
+  // Near-white tints: they multiply the shared masonry texture (cold in
+  // snow, warm brick-brown indoors).
   const STONE = ash ? [0x9a8878, 0x8a7666, 0xa89480, 0x7a6656]
     : snow ? [0xaebac4, 0x9fadb9, 0xbcc8d2, 0x8d9dab]
+    : indoor ? [0xa88a70, 0x96785e, 0xb89a7c, 0x86684f]
     : [0xb8ab98, 0xa79a86, 0xc4b8a4, 0x978a76];
   const OAK = ash ? [0x1f1a18, 0x2c211c, 0x3a2a20]
     : snow ? [0x2a2320, 0x372c26, 0x211c1a]
+    : indoor ? [0x241812, 0x322218, 0x1c130e]
     : [0x2e1e13, 0x3d2817, 0x4a3421];
   const pick = (arr: number[]) => arr[Math.floor(rnd() * arr.length)];
 
   const addBlob = (s: number, lat: number, r: number) => {
-    const squash = 0.42 + rnd() * 0.24;
+    // Indoor blobs are silt mounds: flatter, settled, half-buried.
+    const squash = indoor ? 0.26 + rnd() * 0.16 : 0.42 + rnd() * 0.24;
     const top = Math.min(MEADOW_Y + r * squash * 2 * 0.82, topCap(lat));
     const cy = top - r * squash;
     place(foliage, s, lat, cy, [r * (0.9 + rnd() * 0.5), r * squash, r * (0.8 + rnd() * 0.4)],
@@ -105,6 +117,8 @@ export function buildForegroundDepth(
   };
 
   const addFronds = (s: number, lat: number, n: number, big: number) => {
+    // Nothing grows in the vaults: frond slots become extra silt mounds.
+    if (indoor) { addBlob(s, Math.max(4.6, lat), 0.55 * big); return; }
     for (let i = 0; i < n; i++) {
       const fs = s + (rnd() - 0.5) * 1.5 * big;
       const flat = lat + (rnd() - 0.5) * 0.9;
