@@ -933,6 +933,16 @@ export class Hd2dSceneRenderer {
         hemiGround: 0x2e4426,
       };
     }
+    // Watchtower climb: spec stages retune canopy from lawn green into
+    // frost-pine slate so snow reads as snow, not moss. Cloned atmosphere,
+    // so other watchtower-theme stages keep the theme palette unchanged.
+    if (stage.theme === 'watchtower' && getStageSpec(stage.id)) {
+      this.atm = {
+        ...this.atm,
+        foliageColors: [0x2c4a44, 0x3a5c52, 0x243e3a, 0x4a6e60],
+        hemiGround: 0x3a4656,
+      };
+    }
     this.weather = this.atm.defaultWeather;
     const profT0 = performance.now();
     this.isSoftwareGl = detectSoftwareWebGL();
@@ -1716,7 +1726,7 @@ export class Hd2dSceneRenderer {
       // meadow (multiplies the lawn-green ground texture toward the
       // WORLD_ART_DIRECTION moss range) so the foreground stops reading as
       // a flat bright lawn and heroes/telegraphs pop against it.
-      color: stageSpec && theme === 'tollhouse' ? 0x687a5e : theme === 'scar' ? 0x77604e : 0xffffff,
+      color: stageSpec && theme === 'tollhouse' ? 0x687a5e : stageSpec && theme === 'watchtower' ? 0x8fa8bc : theme === 'scar' ? 0x77604e : 0xffffff,
       roughness: 0.94,
       metalness: 0.02,
     });

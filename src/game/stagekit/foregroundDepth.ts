@@ -77,12 +77,23 @@ export function buildForegroundDepth(
 
   // Scar crater: ash/basalt/vitrified-crystal foreground, not moss/oak.
   const ash = spec.theme === 'scar';
+  // Watchtower climb: snowdrift/frost-scrub foreground — no moss in snow.
+  // Drifts stay blue-grey (darker than the lane snow so heroes pop against
+  // the twilight ridge), scrub is slate-pine, never moss green. Shared by
+  // future watchtower-theme specs (Vaelor, Iron Choir) when they land.
+  const snow = spec.theme === 'watchtower';
   const MOSS = ash
     ? [0x2c2624, 0x3a2f2a, 0x241f22, 0x4a382c, 0x33291f, 0x54402e]
-    : [0x264222, 0x2e4f28, 0x1f3820, 0x38582c, 0x2a4630, 0x416636];
-  // Near-white warm tints: they multiply the shared masonry texture.
-  const STONE = ash ? [0x9a8878, 0x8a7666, 0xa89480, 0x7a6656] : [0xb8ab98, 0xa79a86, 0xc4b8a4, 0x978a76];
-  const OAK = ash ? [0x1f1a18, 0x2c211c, 0x3a2a20] : [0x2e1e13, 0x3d2817, 0x4a3421];
+    : snow
+      ? [0x8fa3b8, 0x7d92a8, 0xa8bccb, 0x2c3e46, 0x6e8299, 0x36494f]
+      : [0x264222, 0x2e4f28, 0x1f3820, 0x38582c, 0x2a4630, 0x416636];
+  // Near-white tints: they multiply the shared masonry texture (cold in snow).
+  const STONE = ash ? [0x9a8878, 0x8a7666, 0xa89480, 0x7a6656]
+    : snow ? [0xaebac4, 0x9fadb9, 0xbcc8d2, 0x8d9dab]
+    : [0xb8ab98, 0xa79a86, 0xc4b8a4, 0x978a76];
+  const OAK = ash ? [0x1f1a18, 0x2c211c, 0x3a2a20]
+    : snow ? [0x2a2320, 0x372c26, 0x211c1a]
+    : [0x2e1e13, 0x3d2817, 0x4a3421];
   const pick = (arr: number[]) => arr[Math.floor(rnd() * arr.length)];
 
   const addBlob = (s: number, lat: number, r: number) => {

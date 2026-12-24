@@ -1,6 +1,7 @@
 import { kitById } from '../stagekit/kitRegistry';
 import tollhouse from './mossbound-tollhouse.json';
 import scar from './scar-outer-rim.json';
+import watchtower from './ironback-watchtower.json';
 
 export interface SpecPiece { instanceId: string; pieceId: string; s: number; lat: number; y?: number; rotY: number; scale: number; mutable?: { family: string; persistent: boolean } }
 export interface StageSpec {
@@ -14,6 +15,7 @@ export interface StageSpec {
 const SPECS: Record<string, StageSpec> = {
   'mossbound-tollhouse': tollhouse as StageSpec,
   'scar-outer-rim': scar as StageSpec,
+  'ironback-watchtower': watchtower as StageSpec,
 };
 export const DRAFT_KEY = (id: string) => `ruin_runners_editor_draft_${id}_v1`;
 
