@@ -1802,14 +1802,14 @@ export class Hd2dSceneRenderer {
       // Rising depth pass: near-camera foreground framing clusters in front
       // of the lane (4 instanced meshes). Spec stages only; non-spec stages
       // are untouched.
-      const fgDepth = buildForegroundDepth(stageSpec, len, this.stagePath, masonryMat);
+      const fgDepth = buildForegroundDepth(stageSpec, len, this.stagePath, masonryMat, () => !this.disposed);
       this.disposableGeos.push(...fgDepth.geometries);
       this.disposableMats.push(...fgDepth.materials);
       this.scene.add(fgDepth.group);
       // Christmas Push Section 3: Tollhouse-only architectural presentation
       // layer (visual only, reversible — remove this block + the module).
       if (stageSpec.stageId === 'mossbound-tollhouse') {
-        const arch = buildTollhouseArchitecture(stageSpec, len, this.stagePath, masonryMat);
+        const arch = buildTollhouseArchitecture(stageSpec, len, this.stagePath, masonryMat, () => !this.disposed);
         this.disposableGeos.push(...arch.geometries);
         this.disposableMats.push(...arch.materials);
         this.scene.add(arch.group);

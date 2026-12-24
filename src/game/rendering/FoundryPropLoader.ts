@@ -6,7 +6,7 @@ import { assetUrl } from '../assetUrl';
  * Meshy world-item integration (2026-12-23): static camp/vegetation/prop dressing.
  * Presentation only — never collision, never gameplay. Lazy per-stage loading,
  * same pattern as FoundryLandmarkLoader. Art direction: WORLD_ART_DIRECTION.md.
- * REVISIT: dummy/coffer rerolls held (off-palette), root-arch + damage-span generations held.
+ * REVISIT: coffer reroll still held (navy again); dummy/root-arch/damage-span closed 2026-12-24.
  * NON-DESTRUCTIBLE by design: background dressing only; destructibles stay in the
  * voxel prop system (DamageArtwork + FoundryDamageLoader, 20 damage GLBs untouched).
  * Damage variants for new props = REVISIT follow-up (generation or Blender).
@@ -40,6 +40,10 @@ export const WORLD_PROPS: readonly WorldPropSpec[] = [
   camp('camp_contract_board', 'camp_contract_board.glb', 0.64, 'Contract board near outpost. Blank parchment reroll 2026-12-23, no baked text.'),
   camp('camp_waystone_lantern', 'camp_waystone_lantern.glb', 0.55, 'Waystone lantern reroll 2026-12-23, replaces held Victorian lamp.'),
   camp('camp_departure_gate', 'camp_departure_gate.glb', 0.94, 'Departure gate dressing. Blank sign reroll 2026-12-23, no baked text.'),
+  // Straw practice dummy (Meshy reroll v1, 2026-12-24) beside the interactive
+  // training dummy (x 2080/2560 = 0.8125): sparring-yard pair, presentation
+  // only — the wobbling gameplay dummy keeps its own mesh and hit reactions.
+  camp('camp_practice_dummy', 'camp_practice_dummy.glb', 0.785, 'Practice dummy dressing beside interactive training dummy.', -3.1, 0.15),
   prop('wayside-salvage-camp', 'crates_sacks', 'props', 'crates_sacks.glb', 0.72, -3.2, 0.4),
   prop('wayside-salvage-camp', 'tipped_barrel', 'props', 'tipped_barrel.glb', 0.76, -3.0, -0.3),
   prop('wayside-salvage-camp', 'waystone_pylon', 'props', 'waystone_pylon.glb', 0.85, -3.3),

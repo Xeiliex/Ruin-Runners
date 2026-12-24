@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { assetUrl } from '../assetUrl';
 import type { StageSpec } from '../stagespecs/stageSpec';
 import type { StagePathCurve } from '../rendering/StagePathCurve';
 
@@ -18,6 +20,18 @@ import type { StagePathCurve } from '../rendering/StagePathCurve';
  *
  * Cost: 4 InstancedMeshes total (foliage / stone / roots / fronds),
  * no shadow casting, procedural geometry only, no new assets.
+ *
+ * Meshy foreground trio (2026-12-24): fern mass / root tangle / broken
+ * masonry GLBs instanced sparsely over the procedural layer (one
+ * InstancedMesh per piece type), replacing a third of the foliage blobs
+ * and half the fronds where vegetation belongs (moss + flood themes;
+ * masonry in every spec theme, theme-tinted). Thinned procedural
+ * instances stay built as fallback meshes, visible until the GLBs load,
+ * so a missing/failed GLB leaves the prior foreground exactly as-is
+ * (M1 arcade pattern). Placement uses its own seeded RNG: procedural
+ * generation and its RNG stream are untouched. Fern is accepted dark
+ * foreground mass, not true fronds; masonry arch is an open passage,
+ * used as a foreground frame below the sightline.
  * Palette stays inside WORLD_ART_DIRECTION.md (moss #264222-#689143 low
  * end, limestone #574f45-#9c907b low-mid, dark oak #2e1e13-#69482e);
  * foreground reads darker than the lane so heroes pop (Rising separation).
@@ -28,6 +42,33 @@ export interface ForegroundDepthResult {
   geometries: THREE.BufferGeometry[];
   materials: THREE.Material[];
   instances: number;
+  /** Resolves true once every trio GLB for this theme is instanced. */
+  trioReady: Promise<boolean>;
+  disposeTrio: () => void;
+}
+
+// Meshy foreground trio assets (processed: baked dims, sole Y=0, PF_*
+// materials, metallic 0, 512px textures). Heights drive the sightline cap.
+const TRIO = {
+  fern: { url: assetUrl('/assets/foundry/vegetation/fg_fern_mass.glb'), name: 'ForegroundTrio_fern', height: 0.58 },
+  root: { url: assetUrl('/assets/foundry/vegetation/fg_root_tangle.glb'), name: 'ForegroundTrio_root', height: 0.70 },
+  masonry: { url: assetUrl('/assets/foundry/props/fg_broken_masonry.glb'), name: 'ForegroundTrio_masonry', height: 0.92 },
+} as const;
+type TrioKind = keyof typeof TRIO;
+const trioCache = new Map<string, Promise<THREE.Group | null>>();
+function loadTrio(url: string): Promise<THREE.Group | null> {
+  let p = trioCache.get(url);
+  if (!p) {
+    const loader = new GLTFLoader();
+    p = fetch(url)
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((buf) => new Promise<THREE.Group | null>((resolve) => {
+        loader.parse(buf, '', (g) => resolve(g.scene), () => resolve(null));
+      }))
+      .catch(() => null);
+    trioCache.set(url, p);
+  }
+  return p;
 }
 
 const MEADOW_Y = -0.32; // surrounding ground plane height in the renderer
@@ -54,6 +95,7 @@ export function buildForegroundDepth(
   worldLen3d: number,
   stagePath: StagePathCurve,
   stoneMaterial?: THREE.Material,
+  isAlive: () => boolean = () => true,
 ): ForegroundDepthResult {
   const rnd = seeded(`fg-depth:${spec.stageId}`);
   const group = new THREE.Group();
@@ -236,6 +278,64 @@ export function buildForegroundDepth(
     ms += 2.3 + rnd() * 1.3;
   }
 
+  // --- Meshy foreground trio placements (own RNG; procedural untouched) ---
+  // Vegetation trio only where things grow: moss (Tollhouse) and flood
+  // (Abbey fen). Snow/ash/indoor/ember keep their theme truth — no moss
+  // in snow, nothing grew in the vaults — and get masonry only, tinted.
+  const vegTrio = !ash && !snow && !indoor && !ember;
+  const trioLists: Record<TrioKind, Inst[]> = { fern: [], root: [], masonry: [] };
+  {
+    const trnd = seeded(`fg-trio:${spec.stageId}`);
+    const MASONRY_TINT: [number, number, number] = ash ? [0.78, 0.70, 0.64]
+      : snow ? [0.80, 0.88, 1.0]
+      : flood ? [0.76, 0.90, 0.88]
+      : ember ? [0.82, 0.68, 0.58]
+      : indoor ? [0.94, 0.84, 0.70]
+      : [0.94, 0.96, 0.88];
+    const VEG_TINT: [number, number, number] = flood ? [0.72, 0.92, 0.88] : [0.88, 0.96, 0.84];
+    // Kind cycle (seed-offset) guarantees fern/root/masonry mix per stage;
+    // pure RNG left Tollhouse with zero ferns.
+    const cycle: TrioKind[] = ['fern', 'root', 'masonry', 'fern', 'root', 'fern'];
+    let cycleAt = Math.floor(trnd() * cycle.length);
+    let ts = -2 + trnd() * 4;
+    while (ts < worldLen3d + 3) {
+      const slot = trnd();
+      // Sparse with combat gaps: ~25% empty slots (55% where masonry-only).
+      if (slot > (vegTrio ? 0.25 : 0.55)) {
+        const band = trnd();
+        const lat = band < 0.34 ? 5.3 + trnd() * 1.0
+          : band < 0.78 ? 6.6 + trnd() * 1.6
+          : 8.8 + trnd() * 2.2;
+        const kind: TrioKind = vegTrio ? cycle[cycleAt++ % cycle.length] : 'masonry';
+        let scale = (band < 0.34 ? 0.78 : band < 0.78 ? 1.02 : 1.38) * (0.88 + trnd() * 0.28);
+        // Height cap: top stays at/below the procedural sightline cap.
+        const maxScale = (topCap(lat) + 0.12 - MEADOW_Y) / TRIO[kind].height;
+        scale = Math.min(scale, maxScale);
+        const f = stagePath.sample(ts);
+        stagePath.mapPoint(ts, MEADOW_Y - 0.04, lat, tmp);
+        const tint = kind === 'masonry' ? MASONRY_TINT : VEG_TINT;
+        const v = 0.86 + trnd() * 0.22;
+        const colHex = new THREE.Color(
+          Math.min(1, tint[0] * v), Math.min(1, tint[1] * v), Math.min(1, tint[2] * v),
+        ).getHex();
+        trioLists[kind].push({
+          pos: tmp.clone(),
+          // Masonry wall faces the lane; fern/root silhouettes yaw freely.
+          yaw: kind === 'masonry' ? f.yaw + (trnd() - 0.5) * 0.7 : trnd() * Math.PI * 2,
+          tiltX: 0, tiltZ: (trnd() - 0.5) * 0.05,
+          scale: [scale, scale, scale], color: colHex,
+        });
+      }
+      ts += 6.5 + trnd() * 4.0;
+    }
+  }
+  // Thin green blobs/fronds where the trio replaces them; thinned instances
+  // become fallback meshes (visible until fern+root load, M1 pattern).
+  const foliageKeep = vegTrio ? foliage.filter((_, i) => i % 3 !== 2) : foliage;
+  const foliageFallback = vegTrio ? foliage.filter((_, i) => i % 3 === 2) : [];
+  const frondsKeep = vegTrio ? fronds.filter((_, i) => i % 2 !== 1) : fronds;
+  const frondsFallback = vegTrio ? fronds.filter((_, i) => i % 2 === 1) : [];
+
   // --- Build the 4 instanced meshes ----------------------------------------
   const blobGeo = new THREE.IcosahedronGeometry(1, 2);
   { // Deterministic radial noise so blobs aren't perfect spheres.
@@ -286,10 +386,62 @@ export function buildForegroundDepth(
     instances += list.length;
   };
 
-  build(foliage, blobGeo, foliageMat, 'ForegroundDepth_foliage');
+  build(foliageKeep, blobGeo, foliageMat, 'ForegroundDepth_foliage');
   build(stone, stoneGeo, stoneMat, 'ForegroundDepth_stone');
   build(roots, rootGeo, rootMat, 'ForegroundDepth_roots');
-  build(fronds, frondGeo, frondMat, 'ForegroundDepth_fronds');
+  build(frondsKeep, frondGeo, frondMat, 'ForegroundDepth_fronds');
+  build(foliageFallback, blobGeo, foliageMat, 'ForegroundDepth_foliageFallback');
+  build(frondsFallback, frondGeo, frondMat, 'ForegroundDepth_frondsFallback');
+  const fallbackMeshes = group.children.filter((c) => c.name.includes('Fallback'));
 
-  return { group, geometries, materials, instances };
+  // Trio GLBs: one InstancedMesh per piece type. Any failure leaves the
+  // procedural foreground (incl. fallback blobs) exactly as before.
+  const trioMeshes: THREE.InstancedMesh[] = [];
+  let trioDisposed = false;
+  const trioReady = Promise.all(
+    (Object.keys(TRIO) as TrioKind[])
+      .filter((kind) => trioLists[kind].length > 0)
+      .map(async (kind) => {
+        const root = await loadTrio(TRIO[kind].url);
+        if (!root || trioDisposed || !isAlive()) return false;
+        root.updateMatrixWorld(true);
+        let src: THREE.Mesh | null = null;
+        root.traverse((o) => { if (!src && o instanceof THREE.Mesh) src = o; });
+        if (!src) return false;
+        const mesh = src as THREE.Mesh;
+        const geo = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+        const list = trioLists[kind];
+        const inst = new THREE.InstancedMesh(geo, mesh.material, list.length);
+        inst.name = TRIO[kind].name;
+        list.forEach((b, i) => {
+          dummy.position.copy(b.pos);
+          dummy.rotation.set(b.tiltX, b.yaw, b.tiltZ);
+          dummy.scale.set(b.scale[0], b.scale[1], b.scale[2]);
+          dummy.updateMatrix();
+          inst.setMatrixAt(i, dummy.matrix);
+          inst.setColorAt(i, col.setHex(b.color));
+        });
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        inst.castShadow = false;
+        inst.receiveShadow = true;
+        group.add(inst);
+        trioMeshes.push(inst);
+        return true;
+      }),
+  ).then((oks) => {
+    const all = oks.every(Boolean);
+    // Hide thinned blobs only once fern+root actually replaced them.
+    if (vegTrio && all && !trioDisposed && isAlive()) {
+      for (const m of fallbackMeshes) m.visible = false;
+    }
+    return all;
+  }).catch(() => false);
+  const disposeTrio = () => {
+    trioDisposed = true;
+    for (const m of trioMeshes) { m.removeFromParent(); m.geometry.dispose(); }
+    trioMeshes.length = 0;
+  };
+
+  return { group, geometries, materials, instances, trioReady, disposeTrio };
 }

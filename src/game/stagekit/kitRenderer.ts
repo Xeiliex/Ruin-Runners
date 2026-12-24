@@ -10,13 +10,22 @@ import type { StagePathCurve } from '../rendering/StagePathCurve';
  * 3D renderer, aligned to their gameplay rects — the ruin IS the platform.
  * Static stonework is collected into 3 InstancedMeshes (masonry / trim /
  * dark timber) across all pieces; GLB-backed pieces (waystone arch, bramble
- * arch, gatehouse balcony tower, root-arch trees, crates) load async from
+ * arch, gatehouse balcony tower, root arch, crates) load async from
  * existing Foundry/Meshy assets, cloned per instance. Destructible/mutable
  * pieces (pillar, crate stack) render as individual named groups carrying
  * their stable instanceId + mutable family so the damage system can
  * hide/swap them without touching instanced batches.
- * No Meshy spend: pieces without a convincing existing asset are procedural
- * stonework for now and listed as generation gaps in KIT-RENDERING.md.
+ *
+ * Meshy foreground queue (2026-12-24): root-arch-road now uses the true
+ * open root-arch GLB; the two-leaning-dead-trees workaround remains the
+ * fallback if it fails to load. broken-bridge-span carries the damage
+ * severity pair (moderate standing, severe breached) as a presentation
+ * contract: named group + userData.setDamageSeverity('moderate'|'severe')
+ * + KitRenderResult.damageSpans. No gameplay trigger calls it yet — the
+ * damage system owns voxel props, not kit pieces, and the severe breach
+ * vs the standable rect is a gameplay call (see FOREGROUND-INTEGRATION.md).
+ * Existing broken_bridge_span.glb remains the fallback if the moderate
+ * GLB fails; procedural deck/piers/arch stay under every variant.
  */
 
 export const KIT_WORLD_SCALE = 1 / 52; // 52 sim px = 1 world unit (matches renderer)
@@ -34,6 +43,14 @@ export interface KitRenderContext {
   isAlive: () => boolean;
 }
 
+export type DamageSpanSeverity = 'moderate' | 'severe';
+export interface DamageSpanHandle {
+  instanceId: string;
+  getSeverity: () => DamageSpanSeverity;
+  /** Presentation swap only; false if that variant GLB never loaded. */
+  setSeverity: (severity: DamageSpanSeverity) => boolean;
+}
+
 export interface KitRenderResult {
   group: THREE.Group;
   geometries: THREE.BufferGeometry[];
@@ -41,7 +58,17 @@ export interface KitRenderResult {
   /** Resolves when async GLB pieces have been added (or failed soft). */
   glbReady: Promise<{ loaded: string[]; failed: string[] }>;
   disposeGlbs: () => void;
+  /** Damage-span presentation handles, keyed by stable instanceId. */
+  damageSpans: DamageSpanHandle[];
 }
+
+const ROOT_ARCH_URL = assetUrl('/assets/foundry/kit/root_arch.glb');
+const ROOT_ARCH_FALLBACK_URL = assetUrl('/assets/foundry/vegetation/dead_twisted_tree.glb');
+const DAMAGE_SPAN_URLS: Record<DamageSpanSeverity, string> = {
+  moderate: assetUrl('/assets/foundry/kit/damage_span_moderate.glb'),
+  severe: assetUrl('/assets/foundry/kit/damage_span_severe.glb'),
+};
+const DAMAGE_SPAN_FALLBACK_URL = assetUrl('/assets/foundry/kit/broken_bridge_span.glb');
 
 type MatKind = 0 | 1 | 2; // masonry, trim, dark
 interface BoxInst {
@@ -55,7 +82,6 @@ interface BoxInst {
 const GLB_PIECES: Record<string, { url: string; fit: 'rectTop' | 'footprint' | 'tower'; latOff: number; rotY?: number }> = {
   // Meshy kit session 2026-12-23 (art-direction gated winners); procedural
   // stonework below remains the fallback if a GLB fails to load.
-  'broken-bridge-span': { url: assetUrl('/assets/foundry/kit/broken_bridge_span.glb'), fit: 'rectTop', latOff: -0.7 },
   'arch-bridge-span': { url: assetUrl('/assets/foundry/kit/arch_bridge_span.glb'), fit: 'rectTop', latOff: -0.7 },
   'stone-stair-flight': { url: assetUrl('/assets/foundry/kit/stone_stair_flight.glb'), fit: 'footprint', latOff: -0.4, rotY: Math.PI / 2 },
   'terrace-wall-top': { url: assetUrl('/assets/foundry/kit/terrace_wall_segment.glb'), fit: 'rectTop', latOff: -1.2 },
@@ -64,7 +90,6 @@ const GLB_PIECES: Record<string, { url: string; fit: 'rectTop' | 'footprint' | '
   'waystone-arch-top': { url: assetUrl('/assets/foundry/architecture/tollhouse_waystone_arch.glb'), fit: 'rectTop', latOff: 0 },
   'gatehouse-balcony': { url: assetUrl('/assets/foundry/kit/balcony_tower.glb'), fit: 'tower', latOff: -1.5 },
   'bramble-arch': { url: assetUrl('/assets/foundry/vegetation/bramble_arch.glb'), fit: 'footprint', latOff: 0 },
-  'root-arch-road': { url: assetUrl('/assets/foundry/vegetation/dead_twisted_tree.glb'), fit: 'footprint', latOff: 0 },
   'crate-stack': { url: assetUrl('/assets/foundry/props/crates_sacks.glb'), fit: 'footprint', latOff: 0 },
 };
 
@@ -102,6 +127,7 @@ export function buildKitPieces(ctx: KitRenderContext): KitRenderResult {
   const boxes: BoxInst[] = [];
   const glbJobs: Promise<{ loaded: string[]; failed: string[] }>[] = [];
   const glbRoots: THREE.Group[] = [];
+  const damageSpans: DamageSpanHandle[] = [];
 
   const tmp = new THREE.Vector3();
   // Add a box in piece-local coords: sOff/latOff in metres along/across the
@@ -277,64 +303,136 @@ export function buildKitPieces(ctx: KitRenderContext): KitRenderResult {
     }
 
     // Async GLB overlay for GLB-backed pieces.
-    const glb = GLB_PIECES[piece.pieceId];
-    if (glb) {
-      glbJobs.push(loadGlb(glb.url).then((root) => {
-        if (!root || !ctx.isAlive()) return { loaded: [], failed: [piece.instanceId] };
-        const clones: THREE.Group[] = [];
-        if (piece.pieceId === 'root-arch-road') {
-          // Two leaning dead trees form the arch over the road.
-          for (const side of [-1, 1]) {
-            const c = root.clone(true);
-            const box = new THREE.Box3().setFromObject(c);
-            const h = Math.max(0.1, box.max.y - box.min.y);
-            const sc = (4.6 * piece.scale) / h;
-            const s = piece.s * worldLen3d + cx0 + side * 1.7 * piece.scale;
-            const f = stagePath.sample(s);
-            stagePath.mapPoint(s, 0, piece.lat + side * 0.4, tmp);
-            c.position.set(tmp.x, -box.min.y * sc, tmp.z);
-            c.rotation.set(0, f.yaw + piece.rotY + side * 0.5, side * -0.32);
-            c.scale.setScalar(sc);
-            clones.push(c);
-          }
-        } else {
-          const c = root.clone(true);
+    const fitClone = (root: THREE.Group, fit: 'rectTop' | 'footprint' | 'tower', latOff: number, rotY = 0) => {
+      const c = root.clone(true);
+      const box = new THREE.Box3().setFromObject(c);
+      const size = new THREE.Vector3(); box.getSize(size);
+      let sc = piece.scale;
+      let baseY = -box.min.y * sc;
+      if (fit === 'rectTop' && rect0) {
+        sc = (w0 / Math.max(0.1, size.x)) * 1.0;
+        baseY = topY - size.y * sc - box.min.y * sc;
+      } else if (fit === 'footprint') {
+        const fitDim = rotY ? size.z : size.x;
+        sc = (kit.footprint[0] * piece.scale) / Math.max(0.1, fitDim);
+        baseY = -box.min.y * sc;
+      } else if (fit === 'tower') {
+        sc = ((topY + 1.6) / Math.max(0.1, size.y)) * piece.scale;
+        baseY = -box.min.y * sc;
+      }
+      const s = piece.s * worldLen3d + cx0;
+      const f = stagePath.sample(s);
+      stagePath.mapPoint(s, 0, piece.lat + latOff, tmp);
+      c.position.set(tmp.x, baseY, tmp.z);
+      c.rotation.y = f.yaw + piece.rotY + rotY;
+      c.scale.setScalar(sc);
+      c.traverse((o) => {
+        if (o instanceof THREE.Mesh) { o.castShadow = ctx.castShadow; o.receiveShadow = ctx.receiveShadow; }
+      });
+      return c;
+    };
+    const addGlbRoot = (c: THREE.Group) => { group.add(c); glbRoots.push(c); };
+
+    if (piece.pieceId === 'root-arch-road') {
+      // True open root arch (Meshy v1); two leaning dead trees remain the
+      // fallback if the GLB fails — prior look preserved, never a hole.
+      glbJobs.push(loadGlb(ROOT_ARCH_URL).then(async (root) => {
+        if (!ctx.isAlive()) return { loaded: [], failed: [piece.instanceId] };
+        if (root) {
+          const c = fitClone(root, 'footprint', 0);
+          c.name = `KitPiece_${piece.instanceId}`;
+          c.userData = { instanceId: piece.instanceId, pieceId: piece.pieceId, mutable: piece.mutable ?? { family: kit.mutable, persistent: true } };
+          addGlbRoot(c);
+          return { loaded: [piece.instanceId], failed: [] };
+        }
+        const tree = await loadGlb(ROOT_ARCH_FALLBACK_URL);
+        if (!tree || !ctx.isAlive()) return { loaded: [], failed: [piece.instanceId] };
+        for (const side of [-1, 1]) {
+          const c = tree.clone(true);
           const box = new THREE.Box3().setFromObject(c);
-          const size = new THREE.Vector3(); box.getSize(size);
-          let sc = piece.scale;
-          let baseY = -box.min.y * sc;
-          if (glb.fit === 'rectTop' && rect0) {
-            sc = (w0 / Math.max(0.1, size.x)) * 1.0;
-            baseY = topY - size.y * sc - box.min.y * sc;
-          } else if (glb.fit === 'footprint') {
-            const fitDim = glb.rotY ? size.z : size.x;
-            sc = (kit.footprint[0] * piece.scale) / Math.max(0.1, fitDim);
-            baseY = -box.min.y * sc;
-          } else if (glb.fit === 'tower') {
-            sc = ((topY + 1.6) / Math.max(0.1, size.y)) * piece.scale;
-            baseY = -box.min.y * sc;
-          }
-          const s = piece.s * worldLen3d + cx0;
+          const h = Math.max(0.1, box.max.y - box.min.y);
+          const sc = (4.6 * piece.scale) / h;
+          const s = piece.s * worldLen3d + cx0 + side * 1.7 * piece.scale;
           const f = stagePath.sample(s);
-          stagePath.mapPoint(s, 0, piece.lat + glb.latOff, tmp);
-          c.position.set(tmp.x, baseY, tmp.z);
-          c.rotation.y = f.yaw + piece.rotY + (glb.rotY ?? 0);
+          stagePath.mapPoint(s, 0, piece.lat + side * 0.4, tmp);
+          c.position.set(tmp.x, -box.min.y * sc, tmp.z);
+          c.rotation.set(0, f.yaw + piece.rotY + side * 0.5, side * -0.32);
           c.scale.setScalar(sc);
+          c.name = `RootArchFallback_${piece.instanceId}`;
+          c.traverse((o) => {
+            if (o instanceof THREE.Mesh) { o.castShadow = ctx.castShadow; o.receiveShadow = ctx.receiveShadow; }
+          });
+          addGlbRoot(c);
+        }
+        return { loaded: [piece.instanceId], failed: [] };
+      }));
+    } else if (piece.pieceId === 'broken-bridge-span') {
+      // Damage severity pair, presentation contract: moderate standing,
+      // severe breached, swap via userData.setDamageSeverity / damageSpans.
+      // No gameplay trigger yet (damage system owns voxel props, not kit
+      // pieces); rects/collision/persistence untouched either way.
+      glbJobs.push(Promise.all([
+        loadGlb(DAMAGE_SPAN_URLS.moderate),
+        loadGlb(DAMAGE_SPAN_URLS.severe),
+      ]).then(async ([moderate, severe]) => {
+        if (!ctx.isAlive()) return { loaded: [], failed: [piece.instanceId] };
+        const sub = new THREE.Group();
+        sub.name = `KitPiece_${piece.instanceId}`;
+        const variants: Partial<Record<DamageSpanSeverity, THREE.Group>> = {};
+        if (moderate) {
+          const c = fitClone(moderate, 'rectTop', -0.7);
+          c.name = 'DamageSpan_moderate';
+          variants.moderate = c; sub.add(c);
+        } else {
+          // Existing span GLB stays the fallback; procedural deck under it.
+          const fallback = await loadGlb(DAMAGE_SPAN_FALLBACK_URL);
+          if (!ctx.isAlive()) return { loaded: [], failed: [piece.instanceId] };
+          if (fallback) {
+            const c = fitClone(fallback, 'rectTop', -0.7);
+            c.name = 'DamageSpan_moderateFallback';
+            variants.moderate = c; sub.add(c);
+          }
+        }
+        if (severe) {
+          const c = fitClone(severe, 'rectTop', -0.7);
+          c.name = 'DamageSpan_severe';
+          c.visible = false;
+          variants.severe = c; sub.add(c);
+        }
+        let severity: DamageSpanSeverity = 'moderate';
+        const setSeverity = (next: DamageSpanSeverity): boolean => {
+          if (!variants[next]) return false;
+          severity = next;
+          if (variants.moderate) variants.moderate.visible = next === 'moderate';
+          if (variants.severe) variants.severe.visible = next === 'severe';
+          sub.userData.damageSeverity = severity;
+          return true;
+        };
+        sub.userData = {
+          instanceId: piece.instanceId, pieceId: piece.pieceId,
+          mutable: piece.mutable ?? { family: kit.mutable, persistent: true },
+          damageSeverity: severity, setDamageSeverity: setSeverity,
+        };
+        damageSpans.push({ instanceId: piece.instanceId, getSeverity: () => severity, setSeverity });
+        addGlbRoot(sub);
+        return variants.moderate
+          ? { loaded: [piece.instanceId], failed: [] }
+          : { loaded: [], failed: [piece.instanceId] };
+      }));
+    } else {
+      const glb = GLB_PIECES[piece.pieceId];
+      if (glb) {
+        glbJobs.push(loadGlb(glb.url).then((root) => {
+          if (!root || !ctx.isAlive()) return { loaded: [], failed: [piece.instanceId] };
+          const c = fitClone(root, glb.fit, glb.latOff, glb.rotY ?? 0);
           if (piece.pieceId === 'crate-stack') {
             c.name = `KitPiece_${piece.instanceId}`;
             c.userData = { instanceId: piece.instanceId, pieceId: piece.pieceId, mutable: piece.mutable ?? { family: kit.mutable, persistent: true } };
           }
-          clones.push(c);
-        }
-        for (const c of clones) {
-          c.traverse((o) => {
-            if (o instanceof THREE.Mesh) { o.castShadow = ctx.castShadow; o.receiveShadow = ctx.receiveShadow; }
-          });
-          group.add(c);
-          glbRoots.push(c);
-        }
-        return { loaded: [piece.instanceId], failed: [] };
-      }));
+          addGlbRoot(c);
+          return { loaded: [piece.instanceId], failed: [] };
+        }));
+      }
     }
   }
 
@@ -379,6 +477,7 @@ export function buildKitPieces(ctx: KitRenderContext): KitRenderResult {
       loaded: rs.flatMap((r) => r.loaded),
       failed: rs.flatMap((r) => r.failed),
     })),
+    damageSpans,
     disposeGlbs: () => {
       // Clones share geometry/materials with the module GLB cache; only
       // detach them. Cache is bounded to the 5 kit GLBs.

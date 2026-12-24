@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { assetUrl } from '../assetUrl';
 import type { StageSpec } from '../stagespecs/stageSpec';
 import { kitById } from './kitRegistry';
 import type { StagePathCurve } from '../rendering/StagePathCurve';
@@ -26,6 +28,15 @@ import type { StagePathCurve } from '../rendering/StagePathCurve';
  *
  * Cost: 3 InstancedMeshes (textured stone / plain stone / timber),
  * no shadow casting, existing materials only, no new assets.
+ *
+ * M1 arcade return (2026-12-24, Christmas Push Section 5): the Foundry
+ * blind-arch connector GLB (4.8 x 3.9 x 1.3 m, sole Y=0, front +Z) replaces
+ * stretches of the procedural rear wall at eight placements as ONE
+ * InstancedMesh. Procedural instances inside those footprints are built
+ * into rear-fallback meshes that stay visible until the GLB loads, so a
+ * missing/failed GLB leaves the current architecture byte-for-byte the
+ * fallback. Visual only: no rects, collision, destructibles, discoveries,
+ * or StageSpec data are touched. Reversible by removing this block.
  */
 
 export interface TollhouseArchitectureResult {
@@ -33,6 +44,38 @@ export interface TollhouseArchitectureResult {
   geometries: THREE.BufferGeometry[];
   materials: THREE.Material[];
   instances: number;
+  /** Resolves true once the M1 arcade GLB is instanced, false on fallback. */
+  arcadeReady: Promise<boolean>;
+  disposeArcade: () => void;
+}
+
+// M1 placements along the route (arc-length fraction, rear lat). Chosen to
+// flank thresholds/landmark and sit behind kit decks: entry, pre-gate,
+// post-gate, crossing, mid-vault approach, courtyard, vault, release.
+const ARCADE_PLACEMENTS: { t: number; lat: number }[] = [
+  { t: 0.065, lat: -3.7 },
+  { t: 0.165, lat: -3.75 },
+  { t: 0.315, lat: -3.7 },
+  { t: 0.435, lat: -3.75 },
+  { t: 0.54, lat: -3.7 },
+  { t: 0.665, lat: -3.75 },
+  { t: 0.795, lat: -3.7 },
+  { t: 0.925, lat: -3.75 },
+];
+const ARCADE_HALF_W = 2.55; // 2.4 m half-width + margin, metres along spine
+
+let arcadeCache: Promise<THREE.Group | null> | null = null;
+function loadArcade(): Promise<THREE.Group | null> {
+  if (!arcadeCache) {
+    const loader = new GLTFLoader();
+    arcadeCache = fetch(assetUrl('/assets/foundry/kit/tollhouse_arcade_return.glb'))
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((buf) => new Promise<THREE.Group | null>((resolve) => {
+        loader.parse(buf, '', (g) => resolve(g.scene), () => resolve(null));
+      }))
+      .catch(() => null);
+  }
+  return arcadeCache;
 }
 
 interface Inst {
@@ -71,6 +114,7 @@ export function buildTollhouseArchitecture(
   worldLen3d: number,
   stagePath: StagePathCurve,
   masonryMaterial?: THREE.Material,
+  isAlive: () => boolean = () => true,
 ): TollhouseArchitectureResult {
   const rnd = seeded('tollhouse-architecture:v1');
   const group = new THREE.Group();
@@ -78,6 +122,14 @@ export function buildTollhouseArchitecture(
   const stone: Inst[] = []; // textured masonry (supports, near architecture)
   const plain: Inst[] = []; // flat limestone (rear wall, background, recesses)
   const timber: Inst[] = []; // beam ends, sockets' timber traces
+  // Rear-wall instances inside M1 footprints: visible until the GLB loads,
+  // then hidden. RNG consumption is identical either way, so the rest of
+  // the layer (and the whole fallback look) is unchanged.
+  const fallbackStone: Inst[] = [];
+  const fallbackPlain: Inst[] = [];
+  const fallbackTimber: Inst[] = [];
+  const inArcade = (t: number) =>
+    ARCADE_PLACEMENTS.some((p) => Math.abs(t - p.t) * worldLen3d < ARCADE_HALF_W);
   const tmp = new THREE.Vector3();
 
   const LIMESTONE = [0x6f6455, 0x5f564a, 0x7a6f5e, 0x554c40, 0x675c4e];
@@ -108,34 +160,37 @@ export function buildTollhouseArchitecture(
     if (rnd() > room.density) continue; // sky/vista gaps, denser at thresholds
     const h = room.wallH * (0.72 + rnd() * 0.45);
     const lat = -3.55 - rnd() * 0.35;
-    box(stone, t, lat, -0.25, h * 0.84, 1.24, 0.85, pick(LIMESTONE));
+    const stoneL = inArcade(t) ? fallbackStone : stone;
+    const plainL = inArcade(t) ? fallbackPlain : plain;
+    box(stoneL, t, lat, -0.25, h * 0.84, 1.24, 0.85, pick(LIMESTONE));
     // Masonry course lines: two thin shadow strips per segment.
     for (const cy of [0.34, 0.67]) {
-      if (h * cy > 0.8) box(plain, t, lat + 0.44, h * cy, 0.07, 1.24, 0.04, pick(DARK));
+      if (h * cy > 0.8) box(plainL, t, lat + 0.44, h * cy, 0.07, 1.24, 0.04, pick(DARK));
     }
     // Broken cornice where the wall survives high.
-    if (h > 3.6 && rnd() < 0.75) box(stone, t, lat + 0.18, h - 0.28, 0.3, 1.3, 1.15, pick(LIMESTONE));
+    if (h > 3.6 && rnd() < 0.75) box(stoneL, t, lat + 0.18, h - 0.28, 0.3, 1.3, 1.15, pick(LIMESTONE));
     // Damp/moss line at the base.
-    box(plain, t, lat + 0.45, -0.05, 0.55 + rnd() * 0.4, 1.24, 0.05, pick(MOSS_DAMP));
+    box(plainL, t, lat + 0.45, -0.05, 0.55 + rnd() * 0.4, 1.24, 0.05, pick(MOSS_DAMP));
     // Repair mortar patches (micro-history).
-    if (rnd() < 0.16) box(plain, t + SEG * 0.2, lat + 0.45, 0.9 + rnd() * 1.8, 0.5 + rnd() * 0.7, 0.55, 0.05, pick(REPAIR));
+    if (rnd() < 0.16) box(plainL, t + SEG * 0.2, lat + 0.45, 0.9 + rnd() * 1.8, 0.5 + rnd() * 0.7, 0.55, 0.05, pick(REPAIR));
     // Recessed blind arch: dark inset with a lintel, depth not doorway.
     if (rnd() < 0.1 && h > 3.2) {
-      box(plain, t, lat + 0.46, 0.25, 2.3, 0.95, 0.06, 0x211d18);
-      box(stone, t, lat + 0.42, 2.55, 0.32, 1.25, 0.22, pick(LIMESTONE));
+      box(plainL, t, lat + 0.46, 0.25, 2.3, 0.95, 0.06, 0x211d18);
+      box(stoneL, t, lat + 0.42, 2.55, 0.32, 1.25, 0.22, pick(LIMESTONE));
     }
   }
   // Buttresses / wall returns tying rear wall toward the lane.
   for (let t = 0.04; t < 1; t += 0.062) {
     const room = roomAt(t);
     const h = room.wallH * (0.8 + rnd() * 0.3);
-    box(stone, t, -3.05, -0.2, h, 0.72, 1.7, pick(LIMESTONE));
-    box(stone, t, -2.95, -0.2, 0.85, 0.95, 2.0, pick(DARK)); // battered footing
-    if (rnd() < 0.6) box(stone, t, -3.0, h - 0.15, 0.34, 0.9, 1.5, pick(LIMESTONE)); // cap
+    const stoneL = inArcade(t) ? fallbackStone : stone;
+    box(stoneL, t, -3.05, -0.2, h, 0.72, 1.7, pick(LIMESTONE));
+    box(stoneL, t, -2.95, -0.2, 0.85, 0.95, 2.0, pick(DARK)); // battered footing
+    if (rnd() < 0.6) box(stoneL, t, -3.0, h - 0.15, 0.34, 0.9, 1.5, pick(LIMESTONE)); // cap
   }
   // Filled arch (courtyard micro-history) + door sockets at thresholds.
-  box(plain, 0.66, -3.08, 0.2, 2.6, 1.15, 0.1, pick(REPAIR));
-  box(stone, 0.66, -3.05, 2.8, 0.34, 1.45, 0.24, pick(LIMESTONE));
+  box(fallbackPlain, 0.66, -3.08, 0.2, 2.6, 1.15, 0.1, pick(REPAIR));
+  box(fallbackStone, 0.66, -3.05, 2.8, 0.34, 1.45, 0.24, pick(LIMESTONE));
   for (const t of [0.24, 0.84]) {
     box(plain, t, -3.06, 0.9, 1.5, 0.34, 0.08, 0x1d1a15);
     box(timber, t, -2.98, 2.35, 0.22, 0.5, 0.16, 0x2e1e13);
@@ -143,7 +198,7 @@ export function buildTollhouseArchitecture(
   // Broken beam ends protruding from the rear wall.
   for (let i = 0; i < 26; i++) {
     const t = 0.03 + rnd() * 0.94;
-    put(timber, t, -2.95, 2.2 + rnd() * 2.4, [1, 0.75 + rnd() * 0.5, 1], 0x3d2817, Math.PI / 2 - 0.12);
+    put(inArcade(t) ? fallbackTimber : timber, t, -2.95, 2.2 + rnd() * 2.4, [1, 0.75 + rnd() * 0.5, 1], 0x3d2817, Math.PI / 2 - 0.12);
   }
 
   // ---- Playable middle: supports under authoritative rects
@@ -247,5 +302,50 @@ export function buildTollhouseArchitecture(
   build(stone, boxGeo, stoneMat, 'TollhouseArchitecture_stone');
   build(plain, boxGeo, plainMat, 'TollhouseArchitecture_plain');
   build(timber, cylGeo, timberMat, 'TollhouseArchitecture_timber');
-  return { group, geometries, materials, instances };
+  build(fallbackStone, boxGeo, stoneMat, 'TollhouseArchitecture_rearFallback_stone');
+  build(fallbackPlain, boxGeo, plainMat, 'TollhouseArchitecture_rearFallback_plain');
+  build(fallbackTimber, cylGeo, timberMat, 'TollhouseArchitecture_rearFallback_timber');
+  const fallbackMeshes = group.children.filter((c) => c.name.includes('_rearFallback_'));
+
+  // M1 arcade return: one InstancedMesh for all placements. On any failure
+  // the rear-fallback meshes simply stay visible (current architecture).
+  let arcadeMesh: THREE.InstancedMesh | null = null;
+  let arcadeDisposed = false;
+  const arcadeReady = loadArcade().then((root) => {
+    if (!root || arcadeDisposed || !isAlive()) return false;
+    root.updateMatrixWorld(true);
+    let src: THREE.Mesh | null = null;
+    root.traverse((o) => { if (!src && o instanceof THREE.Mesh) src = o; });
+    if (!src) return false;
+    const mesh = src as THREE.Mesh;
+    const geo = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+    const inst = new THREE.InstancedMesh(geo, mesh.material, ARCADE_PLACEMENTS.length);
+    inst.name = 'TollhouseArchitecture_arcadeReturn';
+    ARCADE_PLACEMENTS.forEach((p, i) => {
+      const s = p.t * worldLen3d;
+      const f = stagePath.sample(s);
+      stagePath.mapPoint(s, 0, p.lat, tmp);
+      dummy.position.copy(tmp);
+      dummy.rotation.set(0, f.yaw, 0); // GLB +Z front -> camera-side lat
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    inst.castShadow = false;
+    inst.receiveShadow = true;
+    group.add(inst);
+    arcadeMesh = inst;
+    for (const m of fallbackMeshes) m.visible = false;
+    return true;
+  }).catch(() => false);
+  const disposeArcade = () => {
+    arcadeDisposed = true;
+    if (arcadeMesh) {
+      arcadeMesh.removeFromParent();
+      arcadeMesh.geometry.dispose(); // clone owned here; material/textures stay in the bounded cache
+      arcadeMesh = null;
+    }
+  };
+  return { group, geometries, materials, instances, arcadeReady, disposeArcade };
 }
