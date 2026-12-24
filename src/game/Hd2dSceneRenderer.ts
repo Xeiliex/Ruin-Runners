@@ -964,6 +964,19 @@ export class Hd2dSceneRenderer {
         hemiGround: 0x122e2c,
       };
     }
+    // Kiln burns: spec stages restrain the kiln theme's saturated orange
+    // into charcoal, ash, and banked ember — heat as terrain, not lava
+    // theme park (WORLD_ART_DIRECTION). Cloned atmosphere, so non-spec
+    // kiln-theme stages (Shattered Kiln contract) keep the theme palette.
+    if (stage.theme === 'kiln' && getStageSpec(stage.id)) {
+      this.atm = {
+        ...this.atm,
+        skyHor: '#7a2d16',
+        foliageColors: [0x3a2a20, 0x46301f, 0x2e211a, 0x54402a],
+        hemiGround: 0x1f130d,
+        runeColor: 0xd97706,
+      };
+    }
     this.weather = this.atm.defaultWeather;
     const profT0 = performance.now();
     this.isSoftwareGl = detectSoftwareWebGL();
@@ -2111,9 +2124,10 @@ export class Hd2dSceneRenderer {
     if (theme === 'abbey' || theme === 'kiln') {
       const fluidGeo = new THREE.PlaneGeometry(walkW + 24, 18);
       const fluidMat = createFluidSurfaceMaterial({
-        deepColor: theme === 'kiln' ? 0x5c1808 : 0x093b3c,
-        shallowColor: theme === 'kiln' ? 0xc2410c : 0x0f766e,
-        glowColor: theme === 'kiln' ? 0xfbbf24 : 0x5eead4,
+        // Kiln spec stages: banked-ember magma, restrained vs theme lava.
+        deepColor: theme === 'kiln' ? (getStageSpec(this.stage.id) ? 0x2b0d05 : 0x5c1808) : 0x093b3c,
+        shallowColor: theme === 'kiln' ? (getStageSpec(this.stage.id) ? 0x6e2410 : 0xc2410c) : 0x0f766e,
+        glowColor: theme === 'kiln' ? (getStageSpec(this.stage.id) ? 0xa85a14 : 0xfbbf24) : 0x5eead4,
         isMagma: theme === 'kiln',
         opacity: 1.0,
         rainRipples: false,

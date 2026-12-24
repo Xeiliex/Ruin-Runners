@@ -86,8 +86,13 @@ export function buildForegroundDepth(
   // mounds, broken brick/stone slabs and fallen timber silhouettes in
   // torchlight — no moss, no fronds, nothing that grew here. Keyed by
   // theme so future indoor specs inherit it (Oakhaven/Archives on
-  // 'granary', Kiln on 'kiln'); spec stages only, as with every branch.
-  const indoor = spec.theme === 'granary' || spec.theme === 'kiln';
+  // 'granary'); spec stages only, as with every branch.
+  const indoor = spec.theme === 'granary';
+  // Kiln burns: inherits the indoor slab/timber foreground, charred —
+  // charcoal ash mounds, slag slabs, burnt timber silhouettes. Ember is
+  // spent on the magma plane and furnace cracks, not the foreground:
+  // restrained heat, never saturated lava. Spec stages only.
+  const ember = spec.theme === 'kiln';
   // Abbey floods: inherits the indoor silt/slab/timber foreground, drowned
   // in teal — flat silt mounds, wet stone slabs, waterlogged timber, and
   // fronds read as fen reeds at the waterline. Shared by future abbey-theme
@@ -99,7 +104,9 @@ export function buildForegroundDepth(
       ? [0x8fa3b8, 0x7d92a8, 0xa8bccb, 0x2c3e46, 0x6e8299, 0x36494f]
       : flood
         ? [0x173a36, 0x1e4a42, 0x122e2c, 0x27594c, 0x1a4038, 0x2f6650]
-        : indoor
+        : ember
+          ? [0x241a16, 0x2e201a, 0x1c1411, 0x38261c, 0x2a1d17, 0x42301f]
+          : indoor
           ? [0x2e2118, 0x3a2a1c, 0x241a12, 0x463322, 0x332619, 0x4f3a26]
           : [0x264222, 0x2e4f28, 0x1f3820, 0x38582c, 0x2a4630, 0x416636];
   // Near-white tints: they multiply the shared masonry texture (cold in
@@ -107,18 +114,20 @@ export function buildForegroundDepth(
   const STONE = ash ? [0x9a8878, 0x8a7666, 0xa89480, 0x7a6656]
     : snow ? [0xaebac4, 0x9fadb9, 0xbcc8d2, 0x8d9dab]
     : flood ? [0x8fa8a4, 0x7d9894, 0x9db5ae, 0x6e8884]
+    : ember ? [0x8a6a58, 0x77594a, 0x977a66, 0x664c3e]
     : indoor ? [0xa88a70, 0x96785e, 0xb89a7c, 0x86684f]
     : [0xb8ab98, 0xa79a86, 0xc4b8a4, 0x978a76];
   const OAK = ash ? [0x1f1a18, 0x2c211c, 0x3a2a20]
     : snow ? [0x2a2320, 0x372c26, 0x211c1a]
     : flood ? [0x1c2422, 0x26302c, 0x161e1c]
+    : ember ? [0x17100d, 0x201612, 0x120c0a]
     : indoor ? [0x241812, 0x322218, 0x1c130e]
     : [0x2e1e13, 0x3d2817, 0x4a3421];
   const pick = (arr: number[]) => arr[Math.floor(rnd() * arr.length)];
 
   const addBlob = (s: number, lat: number, r: number) => {
     // Indoor blobs are silt mounds: flatter, settled, half-buried.
-    const squash = indoor || flood ? 0.26 + rnd() * 0.16 : 0.42 + rnd() * 0.24;
+    const squash = indoor || flood || ember ? 0.26 + rnd() * 0.16 : 0.42 + rnd() * 0.24;
     const top = Math.min(MEADOW_Y + r * squash * 2 * 0.82, topCap(lat));
     const cy = top - r * squash;
     place(foliage, s, lat, cy, [r * (0.9 + rnd() * 0.5), r * squash, r * (0.8 + rnd() * 0.4)],
@@ -127,7 +136,7 @@ export function buildForegroundDepth(
 
   const addFronds = (s: number, lat: number, n: number, big: number) => {
     // Nothing grows in the vaults: frond slots become extra silt mounds.
-    if (indoor) { addBlob(s, Math.max(4.6, lat), 0.55 * big); return; }
+    if (indoor || ember) { addBlob(s, Math.max(4.6, lat), 0.55 * big); return; }
     for (let i = 0; i < n; i++) {
       const fs = s + (rnd() - 0.5) * 1.5 * big;
       const flat = lat + (rnd() - 0.5) * 0.9;
