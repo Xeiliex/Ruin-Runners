@@ -954,6 +954,16 @@ export class Hd2dSceneRenderer {
         hemiGround: 0x2e2116,
       };
     }
+    // Abbey floods: spec stages retune foliage from emerald into drowned
+    // teal so canopy/reeds sit in the floodwater palette, not lawn. Cloned
+    // atmosphere, so non-spec abbey-theme stages keep the theme palette.
+    if (stage.theme === 'abbey' && getStageSpec(stage.id)) {
+      this.atm = {
+        ...this.atm,
+        foliageColors: [0x1d4a42, 0x27594c, 0x173a36, 0x2f6650],
+        hemiGround: 0x122e2c,
+      };
+    }
     this.weather = this.atm.defaultWeather;
     const profT0 = performance.now();
     this.isSoftwareGl = detectSoftwareWebGL();
@@ -1737,7 +1747,7 @@ export class Hd2dSceneRenderer {
       // meadow (multiplies the lawn-green ground texture toward the
       // WORLD_ART_DIRECTION moss range) so the foreground stops reading as
       // a flat bright lawn and heroes/telegraphs pop against it.
-      color: stageSpec && theme === 'tollhouse' ? 0x687a5e : stageSpec && theme === 'watchtower' ? 0x8fa8bc : stageSpec && theme === 'granary' ? 0xa88a68 : theme === 'scar' ? 0x77604e : 0xffffff,
+      color: stageSpec && theme === 'tollhouse' ? 0x687a5e : stageSpec && theme === 'watchtower' ? 0x8fa8bc : stageSpec && theme === 'granary' ? 0xa88a68 : stageSpec && theme === 'abbey' ? 0x5f7f7a : theme === 'scar' ? 0x77604e : 0xffffff,
       roughness: 0.94,
       metalness: 0.02,
     });

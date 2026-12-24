@@ -88,28 +88,37 @@ export function buildForegroundDepth(
   // theme so future indoor specs inherit it (Oakhaven/Archives on
   // 'granary', Kiln on 'kiln'); spec stages only, as with every branch.
   const indoor = spec.theme === 'granary' || spec.theme === 'kiln';
+  // Abbey floods: inherits the indoor silt/slab/timber foreground, drowned
+  // in teal — flat silt mounds, wet stone slabs, waterlogged timber, and
+  // fronds read as fen reeds at the waterline. Shared by future abbey-theme
+  // specs (Salt Causeway tides) when they land.
+  const flood = spec.theme === 'abbey';
   const MOSS = ash
     ? [0x2c2624, 0x3a2f2a, 0x241f22, 0x4a382c, 0x33291f, 0x54402e]
     : snow
       ? [0x8fa3b8, 0x7d92a8, 0xa8bccb, 0x2c3e46, 0x6e8299, 0x36494f]
-      : indoor
-        ? [0x2e2118, 0x3a2a1c, 0x241a12, 0x463322, 0x332619, 0x4f3a26]
-        : [0x264222, 0x2e4f28, 0x1f3820, 0x38582c, 0x2a4630, 0x416636];
+      : flood
+        ? [0x173a36, 0x1e4a42, 0x122e2c, 0x27594c, 0x1a4038, 0x2f6650]
+        : indoor
+          ? [0x2e2118, 0x3a2a1c, 0x241a12, 0x463322, 0x332619, 0x4f3a26]
+          : [0x264222, 0x2e4f28, 0x1f3820, 0x38582c, 0x2a4630, 0x416636];
   // Near-white tints: they multiply the shared masonry texture (cold in
   // snow, warm brick-brown indoors).
   const STONE = ash ? [0x9a8878, 0x8a7666, 0xa89480, 0x7a6656]
     : snow ? [0xaebac4, 0x9fadb9, 0xbcc8d2, 0x8d9dab]
+    : flood ? [0x8fa8a4, 0x7d9894, 0x9db5ae, 0x6e8884]
     : indoor ? [0xa88a70, 0x96785e, 0xb89a7c, 0x86684f]
     : [0xb8ab98, 0xa79a86, 0xc4b8a4, 0x978a76];
   const OAK = ash ? [0x1f1a18, 0x2c211c, 0x3a2a20]
     : snow ? [0x2a2320, 0x372c26, 0x211c1a]
+    : flood ? [0x1c2422, 0x26302c, 0x161e1c]
     : indoor ? [0x241812, 0x322218, 0x1c130e]
     : [0x2e1e13, 0x3d2817, 0x4a3421];
   const pick = (arr: number[]) => arr[Math.floor(rnd() * arr.length)];
 
   const addBlob = (s: number, lat: number, r: number) => {
     // Indoor blobs are silt mounds: flatter, settled, half-buried.
-    const squash = indoor ? 0.26 + rnd() * 0.16 : 0.42 + rnd() * 0.24;
+    const squash = indoor || flood ? 0.26 + rnd() * 0.16 : 0.42 + rnd() * 0.24;
     const top = Math.min(MEADOW_Y + r * squash * 2 * 0.82, topCap(lat));
     const cy = top - r * squash;
     place(foliage, s, lat, cy, [r * (0.9 + rnd() * 0.5), r * squash, r * (0.8 + rnd() * 0.4)],

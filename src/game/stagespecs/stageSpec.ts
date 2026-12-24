@@ -3,6 +3,7 @@ import tollhouse from './mossbound-tollhouse.json';
 import scar from './scar-outer-rim.json';
 import watchtower from './ironback-watchtower.json';
 import granary from './sunken-granary.json';
+import abbey from './drowned-abbey.json';
 
 export interface SpecPiece { instanceId: string; pieceId: string; s: number; lat: number; y?: number; rotY: number; scale: number; mutable?: { family: string; persistent: boolean } }
 export interface StageSpec {
@@ -18,6 +19,7 @@ const SPECS: Record<string, StageSpec> = {
   'scar-outer-rim': scar as StageSpec,
   'ironback-watchtower': watchtower as StageSpec,
   'sunken-granary': granary as StageSpec,
+  'drowned-abbey': abbey as StageSpec,
 };
 export const DRAFT_KEY = (id: string) => `ruin_runners_editor_draft_${id}_v1`;
 
