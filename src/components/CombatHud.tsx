@@ -9,7 +9,7 @@ import {
 } from '../game/data';
 import type { HeroId, HudSnapshot } from '../game/types';
 import { BENCHMARK_SCENARIOS } from '../game/rendering/BenchmarkRecorder';
-import { persistDebugOverlayEnabled, resolveDebugOverlayEnabled } from '../game/debugOverlay';
+import { DEBUG_OVERLAY_EVENT, persistDebugOverlayEnabled, resolveDebugOverlayEnabled } from '../game/debugOverlay';
 import { useDeviceCapabilities } from '../game/device';
 import { ArtificialBellSprite } from './HeroPixelSprite';
 import { HeroPortrait } from './HeroPortrait';
@@ -110,8 +110,14 @@ export function CombatHud({
         });
       }
     };
+    const onOverlayChange = (e: Event) =>
+      setDevOverlay(Boolean((e as CustomEvent<boolean>).detail));
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener(DEBUG_OVERLAY_EVENT, onOverlayChange);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener(DEBUG_OVERLAY_EVENT, onOverlayChange);
+    };
   }, []);
   const activeHero = hud.activeHero;
   const activeProfile = HERO_PROFILES[activeHero];
@@ -338,7 +344,8 @@ export function CombatHud({
       {/* Contained Phase C Volumetric Benchmark Toggle & Live GPU Telemetry (Mossbound Tollhouse Only) */}
       {devOverlay && hud.volumetricBenchmark?.available && (
         <div className="flex justify-end mt-1.5">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-2 bg-[#14100d]/88 backdrop-blur-md border border-[#45382c] rounded-md px-2.5 py-1 text-[10px] font-mono tabular-nums text-[#d6cab8] shadow-lg">
+          <div data-telemetry-overlay="true" className="pointer-events-auto flex flex-wrap items-center gap-2 bg-[#14100d]/88 backdrop-blur-md border border-[#45382c] rounded-md px-2.5 py-1 text-[10px] font-mono tabular-nums text-[#d6cab8] shadow-lg">
+            {hud.volumetricBenchmark.volumetricAvailable && (
             <button
               type="button"
               onClick={onToggleVolumetric}
@@ -351,6 +358,7 @@ export function CombatHud({
             >
               {hud.volumetricBenchmark.enabled ? 'VOLUMETRIC ON' : 'CLASSIC BASELINE'} [F9]
             </button>
+            )}
             {(onSelectAlinaMode || onToggleAlinaMode) && hud.activeHero === 'alina' && (
               <div
                 className="flex items-center gap-0.5 bg-[#1c1713] border border-[#4a3c2f] rounded p-0.5"
@@ -415,6 +423,11 @@ export function CombatHud({
               </button>
             )}
             <span className="text-[#6ee7b7]">{hud.volumetricBenchmark.fps} FPS</span>
+            <span className="text-[#fde68a]">
+              stage {Math.round(hud.stageProgress * 100)}%
+              {hud.currentRoomName ? ` · ${hud.currentRoomName}` : ''}
+            </span>
+            <span className="text-[#c4b7a5]">{hud.usingGamepad ? '🎮 pad' : '⌨ kb'}</span>
             <span className="text-[#9c8e7b]">
               med {hud.volumetricBenchmark.medianMs}ms / p95 {hud.volumetricBenchmark.p95Ms}ms
             </span>
@@ -442,7 +455,7 @@ export function CombatHud({
                   {hud.volumetricBenchmark.pathBendDeg}°
                 </span>
               )}
-            {onToggleBenchmarkRecord && (
+            {onToggleBenchmarkRecord && hud.volumetricBenchmark.volumetricAvailable && (
               <div className="flex items-center gap-1 pl-1 border-l border-[#45382c]">
                 <select
                   aria-label="Benchmark scenario"

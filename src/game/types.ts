@@ -416,6 +416,7 @@ export interface HudSnapshot {
   usingGamepad?: boolean;
   volumetricBenchmark?: {
     available: boolean;
+    volumetricAvailable?: boolean;
     enabled: boolean;
     fps: number;
     medianMs: number;

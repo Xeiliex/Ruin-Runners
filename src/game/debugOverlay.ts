@@ -15,6 +15,7 @@
  */
 
 const STORAGE_KEY_DEBUG_OVERLAY = 'ruin_runners_debug_overlay_v1';
+export const DEBUG_OVERLAY_EVENT = 'rr-debug-overlay-changed';
 
 /**
  * Resolves whether the dev telemetry overlay is enabled.
@@ -46,6 +47,7 @@ export function resolveDebugOverlayEnabled(): boolean {
 
 export function persistDebugOverlayEnabled(enabled: boolean) {
   if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent<boolean>(DEBUG_OVERLAY_EVENT, { detail: enabled }));
   try {
     if (enabled) {
       window.localStorage.setItem(STORAGE_KEY_DEBUG_OVERLAY, '1');

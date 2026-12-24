@@ -33,6 +33,7 @@ import {
 } from '../game/save';
 import type { SaveData } from '../game/types';
 import { TouchControlsSetting } from './TouchControlsSetting';
+import { TelemetrySetting } from './TelemetrySetting';
 
 interface ControlsModalProps {
   currentSave: SaveData;
@@ -226,6 +227,9 @@ export function ControlsModal({
             <>
               <div className="p-3 rounded-lg bg-[#1b1612] border border-[#45382c]">
                 <TouchControlsSetting />
+              </div>
+              <div className="p-3 rounded-lg bg-[#1b1612] border border-[#45382c]">
+                <TelemetrySetting />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-[#1b1612] border border-[#45382c]">
                 <div className="flex items-center gap-2.5 text-xs">

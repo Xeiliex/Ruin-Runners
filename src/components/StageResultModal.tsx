@@ -5,6 +5,7 @@ import { HeroPortrait } from './HeroPortrait';
 import { BrasswrightButton, BrasswrightPanel } from './brasswright/BrasswrightPrimitives';
 import { ResonanceBellGlyph } from './brasswright/BrasswrightIcons';
 import { TouchControlsSetting } from './TouchControlsSetting';
+import { TelemetrySetting } from './TelemetrySetting';
 import { FullscreenButton } from './FullscreenButton';
 
 interface PauseModalProps {
@@ -86,6 +87,7 @@ export function PauseModal({
         </div>
 
         <TouchControlsSetting />
+        <TelemetrySetting />
         <FullscreenButton variant="row" />
 
         <div className="flex flex-col gap-2">

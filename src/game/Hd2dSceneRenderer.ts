@@ -7444,7 +7444,8 @@ export class Hd2dSceneRenderer {
   }
 
   public getBenchmarkTelemetry() {
-    if (!this.volumetricBenchmarkAvailable) return null;
+    // Playtest telemetry is available in every stage; volumetric-specific
+    // controls are gated separately via volumetricAvailable.
     const samples = this.perfFrameSamples;
     let medianMs = 0;
     let p95Ms = 0;
@@ -7465,6 +7466,7 @@ export class Hd2dSceneRenderer {
           : { triangleCount: 2, meshCount: 1, lastAnimUpdateMs: 0 };
     return {
       available: true,
+      volumetricAvailable: this.volumetricBenchmarkAvailable,
       enabled: this.volumetricBenchmarkEnabled,
       fps,
       medianMs: Math.round(medianMs * 10) / 10,
