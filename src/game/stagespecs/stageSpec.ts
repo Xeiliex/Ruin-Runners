@@ -5,6 +5,7 @@ import watchtower from './ironback-watchtower.json';
 import granary from './sunken-granary.json';
 import abbey from './drowned-abbey.json';
 import kiln from './ashen-kiln.json';
+import oakhaven from './oakhaven-cellars.json';
 
 export interface SpecPiece { instanceId: string; pieceId: string; s: number; lat: number; y?: number; rotY: number; scale: number; mutable?: { family: string; persistent: boolean } }
 export interface StageSpec {
@@ -22,6 +23,7 @@ const SPECS: Record<string, StageSpec> = {
   'sunken-granary': granary as StageSpec,
   'drowned-abbey': abbey as StageSpec,
   'ashen-kiln': kiln as StageSpec,
+  'oakhaven-cellars': oakhaven as StageSpec,
 };
 export const DRAFT_KEY = (id: string) => `ruin_runners_editor_draft_${id}_v1`;
 

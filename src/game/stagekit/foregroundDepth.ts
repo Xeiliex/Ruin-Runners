@@ -140,7 +140,16 @@ export function buildForegroundDepth(
   // fronds read as fen reeds at the waterline. Shared by future abbey-theme
   // specs (Salt Causeway tides) when they land.
   const flood = spec.theme === 'abbey';
-  const MOSS = ash
+  // Oakhaven counts: inherits the indoor silt/slab/timber foreground,
+  // retinted as cellar dust and ledger paper — pale parchment-dust
+  // drifts, ledger-stone slabs, dark counting-desk timber. Keyed by
+  // stageId, not theme: Granary (same 'granary' theme) keeps its
+  // silt palette, and non-spec granary stages get no foreground.
+  // No text, no paper props — dust and stone only.
+  const ledger = spec.stageId === 'oakhaven-cellars';
+  const MOSS = ledger
+    ? [0x3d3428, 0x4a3f30, 0x322a20, 0x574a38, 0x443a2c, 0x63543e]
+    : ash
     ? [0x2c2624, 0x3a2f2a, 0x241f22, 0x4a382c, 0x33291f, 0x54402e]
     : snow
       ? [0x8fa3b8, 0x7d92a8, 0xa8bccb, 0x2c3e46, 0x6e8299, 0x36494f]
@@ -153,13 +162,15 @@ export function buildForegroundDepth(
           : [0x264222, 0x2e4f28, 0x1f3820, 0x38582c, 0x2a4630, 0x416636];
   // Near-white tints: they multiply the shared masonry texture (cold in
   // snow, warm brick-brown indoors).
-  const STONE = ash ? [0x9a8878, 0x8a7666, 0xa89480, 0x7a6656]
+  const STONE = ledger ? [0xbfae94, 0xae9c80, 0xcdbca2, 0x9c8a6e]
+    : ash ? [0x9a8878, 0x8a7666, 0xa89480, 0x7a6656]
     : snow ? [0xaebac4, 0x9fadb9, 0xbcc8d2, 0x8d9dab]
     : flood ? [0x8fa8a4, 0x7d9894, 0x9db5ae, 0x6e8884]
     : ember ? [0x8a6a58, 0x77594a, 0x977a66, 0x664c3e]
     : indoor ? [0xa88a70, 0x96785e, 0xb89a7c, 0x86684f]
     : [0xb8ab98, 0xa79a86, 0xc4b8a4, 0x978a76];
-  const OAK = ash ? [0x1f1a18, 0x2c211c, 0x3a2a20]
+  const OAK = ledger ? [0x2a1e14, 0x382818, 0x20160e]
+    : ash ? [0x1f1a18, 0x2c211c, 0x3a2a20]
     : snow ? [0x2a2320, 0x372c26, 0x211c1a]
     : flood ? [0x1c2422, 0x26302c, 0x161e1c]
     : ember ? [0x17100d, 0x201612, 0x120c0a]
@@ -286,7 +297,8 @@ export function buildForegroundDepth(
   const trioLists: Record<TrioKind, Inst[]> = { fern: [], root: [], masonry: [] };
   {
     const trnd = seeded(`fg-trio:${spec.stageId}`);
-    const MASONRY_TINT: [number, number, number] = ash ? [0.78, 0.70, 0.64]
+    const MASONRY_TINT: [number, number, number] = ledger ? [0.98, 0.90, 0.74]
+      : ash ? [0.78, 0.70, 0.64]
       : snow ? [0.80, 0.88, 1.0]
       : flood ? [0.76, 0.90, 0.88]
       : ember ? [0.82, 0.68, 0.58]
