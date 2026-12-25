@@ -92,6 +92,6 @@ for (const stage of ALL_STAGES) {
 check(benchmarks === 3, `expected 3 untouched benchmarks, got ${benchmarks}`);
 check(resolveKeystoneTraversalSpec('camp',{x:20,y:462,w:220},0,11) === null,'camp rollout unexpectedly enabled');
 check(resolveKeystoneTraversalSpec('abbey',{x:20,y:462,w:220},0,2) === null,'compact chamber rollout unexpectedly enabled');
-check(themes.size === 6, `missing themes: ${Array.from(themes)}`);
+check(themes.size === 7, `expected 7 themes, got ${themes.size}: ${Array.from(themes)}`);
 mat.dispose(); rim.dispose(); snow.dispose();
 console.log(`PASS — ${assemblies} extended assemblies across ${themes.size} themes; ${benchmarks} original benchmarks retained; max ${maxMeshes} mesh batches / ${maxTris} triangles per new assembly. Exact strip endpoints, underside/end faces, collision-lane landing probes, foundations, cutaway, resource tracking and camp/chamber exclusions verified.`);
