@@ -1,4 +1,4 @@
-import { kitById } from '../stagekit/kitRegistry';
+import { kitById, type KitPiece } from '../stagekit/kitRegistry';
 import tollhouse from './mossbound-tollhouse.json';
 import scar from './scar-outer-rim.json';
 import watchtower from './ironback-watchtower.json';
@@ -38,13 +38,25 @@ export function getStageSpec(stageId: string): StageSpec | undefined {
   } catch { /* storage unavailable */ }
   return SPECS[stageId];
 }
+/**
+ * Resolves a kit rect's authoritative sim-px Y given an optional `piece.y` override.
+ * - Single-rect pieces: `piece.y ?? rectY` (absolute override, unchanged).
+ * - Multi-rect pieces (e.g. `stone-stair-flight`): shifts all treads by
+ *   `piece.y - kit.rects[0].y` so tread stepping is preserved while anchoring
+ *   the first tread at `piece.y`. Shared by collision rects and kitRenderer.
+ */
+export function resolveSpecRectY(piece: SpecPiece, kit: KitPiece, rectY: number): number {
+  if (piece.y === undefined) return rectY;
+  if (kit.rects.length <= 1) return piece.y;
+  return rectY + (piece.y - kit.rects[0].y);
+}
 /** Gameplay rects derived from kit pieces + free rects. */
 export function specPlatforms(spec: StageSpec, worldLength: number) {
   const out: { x: number; y: number; w: number }[] = [];
   for (const p of spec.pieces) {
     const kit = kitById(p.pieceId); if (!kit) continue;
     const baseX = Math.round(p.s * worldLength);
-    for (const r of kit.rects) out.push({ x: Math.round(baseX + r.dx * p.scale), y: p.y ?? r.y, w: Math.round(r.w * p.scale) });
+    for (const r of kit.rects) out.push({ x: Math.round(baseX + r.dx * p.scale), y: resolveSpecRectY(p, kit, r.y), w: Math.round(r.w * p.scale) });
   }
   return [...out, ...spec.rects].sort((a, b) => a.x - b.x);
 }

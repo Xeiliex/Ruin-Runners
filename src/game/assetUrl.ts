@@ -8,5 +8,6 @@
  * In dev, BASE_URL is `/` and the result is unchanged.
  */
 export function assetUrl(path: string): string {
-  return `${import.meta.env.BASE_URL}${path.replace(/^\//, '')}`;
+  const base = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/';
+  return `${base}${path.replace(/^\//, '')}`;
 }

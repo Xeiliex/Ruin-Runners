@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createGltfLoader } from '../rendering/meshoptLoader';
 import { assetUrl } from '../assetUrl';
 import { kitById, type KitPiece } from './kitRegistry';
-import type { StageSpec, SpecPiece } from '../stagespecs/stageSpec';
+import { resolveSpecRectY, type StageSpec, type SpecPiece } from '../stagespecs/stageSpec';
 import type { StagePathCurve } from '../rendering/StagePathCurve';
 
 /**
@@ -147,7 +147,7 @@ export function buildKitPieces(ctx: KitRenderContext): KitRenderResult {
     for (const r of kit.rects) {
       const w = r.w * KIT_WORLD_SCALE * piece.scale;
       const cx = (r.dx + r.w / 2) * KIT_WORLD_SCALE * piece.scale;
-      const topY = piece.y !== undefined ? topYOf(piece.y) : topYOf(r.y);
+      const topY = topYOf(resolveSpecRectY(piece, kit, r.y));
       const tilt = broken ? 0.045 : 0;
       // Stone slab + lighter cap whose top face is exactly the rect top.
       addBox(piece, cx, topY - 0.21, 0, [w, 0.3, 2.6], 0, tilt);
@@ -221,7 +221,7 @@ export function buildKitPieces(ctx: KitRenderContext): KitRenderResult {
         for (const r of kit.rects) {
           const w = r.w * KIT_WORLD_SCALE * piece.scale;
           const cx = (r.dx + r.w / 2) * KIT_WORLD_SCALE * piece.scale;
-          const ty = topYOf(r.y);
+          const ty = topYOf(resolveSpecRectY(piece, kit, r.y));
           addBox(piece, cx, ty / 2, -0.4, [w, ty, 2.2], 0); // solid stepped mass
           addBox(piece, cx, ty - 0.05, -0.4, [w + 0.1, 0.1, 2.34], 1);
         }
