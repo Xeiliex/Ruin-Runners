@@ -1,0 +1,44 @@
+# Project Foundry — PF-CHAR-07C: Modular Clothing and Runtime Integration
+
+**Director:** Winter Coker · **Commissioned:** 2026-12-25  
+**Production reference:** Ruin-Runners main `f1b7050b01e005364442ec93a244f813adb4ac75` (refresh and log actual SHA before execution).  
+**Authority:** [Product roadmap](PRODUCT_ROADMAP.md), [Art production roadmap](ART_PRODUCTION_ROADMAP.md), [PF-CHAR-06](PROJECT_FOUNDRY_PF_CHAR_06.md), [Asset contract](FOUNDRY_ASSET_CONTRACT.md), [Choreography](PROJECT_CHOREOGRAPHY_TECHNICAL_PLAN.md). The product roadmap and Tactics Bell lore are unchanged.
+
+## Shared execution boundary
+
+- Independent local Project Foundry workspace on the home Mac (confirm actual location; historical convention `~/Desktop/Project-Foundry/jobs/`). Extract archives beside, never over, earlier jobs. The public repository receives planning text only; no native assets, private references, experimental exports or secrets.
+- Use installed Blender and existing offline inputs; no Meshy credits, paid services, artist engagement, external asset uploads, or Antigravity work unless separately authorized. Avoid resource-heavy parallel builds; execute only one gated job at a time. If manual artistic work is needed, stop and provide precise editable instructions instead of declaring success from automated geometry.
+- Maintain Alina's young-adult determined expression, auburn braid, hybrid stylized human proportions and faceted/organic art direction. Original motion influenced by the existing move reference; no tracing existing costume/animation. Preserve the character identity independent of wardrobe and the reusable other-body pathway.
+- Gameplay owns movement, damage, targeting, action durations, environmental state and saves. Presentation must remain replaceable, including both RTWP and turn-based clocks. No new canon, gear stats, required quests or deployment. No overwrite of approved production asset. No runtime integration into the production repository under these three orders; a separate approved game-worker task follows the lab gate.
+- Return provenance, source and output SHA-256, tool versions, exact test commands/results, deviations and unresolved issues. Render actual motion MP4s, not just stills or automated scores. Report measured results separately from targets; do not silently approve failures. Preserve previous versions and keep an obvious fallback.
+
+**Status:** Queued; blocked until director accepts [07B](PROJECT_FOUNDRY_PF_CHAR_07B.md). Integration means a standalone candidate adapter, not a game repo asset change.  
+**Next:** [PF-CHAR-07D](PROJECT_FOUNDRY_PF_CHAR_07D.md).
+
+## 1. Reconcile the actual contracts
+
+Start from approved 07B blend and immutable 07A/06H native archives, plus the authored 06H modular runtime and 06K lab. Keep a copy of the old GLB and metadata, calculate hashes, inspect clips, rest transforms and sockets directly. Do not confuse the **66-joint Blender candidate**, **34-joint/17-clip 06H standalone runtime**, and production `AlinaCombatV2.glb` (current source describes 30 bones/10 authored clips; measure actual binary and manifest). Production registry `src/game/rendering/foundry/FoundryAssetRegistry.ts` maps `alina_hero` to that file and a fallback; `rendering/character/FoundryAlina.ts` consumes it. Never assume an exported candidate is picked up automatically.
+
+Prepare a joint-by-joint bind/mapping and clip/socket table: original joint names, ancestry, inverse bind, influence count, toe/finger/cloth/morph requirements, optional controls vs deform joints, scale and facing. Compare a full-fidelity export with a lower-joint runtime candidate or documented retarget path; do not arbitrarily discard hands to hit 34 joints. Select a policy using measured quality/cost, with fallback and explicit approval. Keep original 30/34 contracts unchanged.
+
+## 2. Atelier: independently fitted wardrobe
+
+- Use 07B's accepted body/template version; keep naked anatomy editable and review in fitted modesty garments. Author three interchangeable local test outfits: **camp** (shirt/trousers/boots), **travel** (+ wool cloak, belt/pouch), **armed expedition** (+ split waist panels, pauldron, bracers and sword). No item stats or new lore.
+- Keep rigid armor and weapon attachment separated from skinned cloth; preserve `SwordGrip` and all actual `Socket_*` names/transforms. A rigid blade must not distort at any pose. Hair braid and cloak remain independent. Coverage masks reversible and composed only for equipped pieces; certify body version, slot, layer, clearance, requires/excludes, attachment, material family, tested poses and fallback. Never delete the base body or duplicate rigs on swap.
+- Locked cloth direction: medium wool cloak, heavier linen/leather waist panels, hybrid movement, advanced weather response, tactical pause **freeze**. Start with baked skeletal cloth and hair; no live solver requirement. Author phase-delayed drape, recoil/settle, wet material depiction driven only by simulation state. Separate rigid accessories. If optional secondary motion is explored, bound fixed-step cost, reset on teleport/reload/mode/gear switch, no catch-up on resume, deterministic freeze; remain off until specifically approved.
+- Fit every outfit in rest, walk/run, crouch/kneel, jump/land, lunge, strike/recover, reach/inspect. Test both sides, rear view and game camera. Correct seams, penetrating surfaces and boot bends. Record unsupported combinations; not every garment must fit every future species/body.
+
+## 3. Export and standalone bridge
+
+- Export versioned candidate GLB(s), metadata and manifest into local Foundry workspace only. Asset contract: right-handed Y-up, +Z forward, meters, ground-contact pivot y=0. Verify actual roundtrip orientation and sole heights; no magic global offsets or collider inferred from art. Exclude stage/cameras/lights/control-only objects. Bake Blender-only nail conformers, driver-dependent correctives and cloth where needed or supply a documented morph/weight equivalent. Validate linear glTF deformation against Blender including eyes, wrists, fingers, boot folds and garment seams.
+- Use glTF-compatible matte PBR with explicit color-space roles, selective material adaptation, documented texture tier and measured size; preserve material differentiation and avoid blanket replacement. Compare actual triangle, material, draw call, texture/bone/influence budget and load cost against 06H. Set a measured resource budget before tuning; no unmeasured FPS claims.
+- Retain canonical legacy clip names and durations from actual GLBs, target exact zero-ms duration parity and report raw sampling/curve deltas. Preserve contact and socket markers; no root-motion gameplay authority. Retarget/add 07A/07B plus 06H.2/06H.3 reach/grasp/lift/inspect/rotate/store, gaze, curiosity actions on the accepted rig; audit prop mapping/contact and interpolation after export. Legacy clip availability must not depend on optional garment.
+- Copy the standalone viewer into new lab directory and implement one removable character adapter following its existing interface. Expose previous/new candidate toggle and wardrobe swaps using the same actor state and deterministic pose clock; never alter rules or saves to accommodate visuals. Missing/corrupt assets fall back to known 06H character. No production registration. Sample actual GLB in Three.js at start/middle/contact/end, both facings, pause/resume and repeated actions. Freeze cloth and pose exactly with authoritative dt=0; no double advance or duplicate triggers. Separate per-instance animation/material state and release resources.
+
+## 4. Deliver and stop
+
+- `Alina_PF_CHAR_07C.blend`, versioned review GLBs/metadata, joint/clip/socket mapping, wardrobe compatibility manifests, export scripts, actual rendered MP4 of the three outfits swapping and moving, rig/cloth/interaction motion comparisons, local runnable viewer and validation logs.
+- Re-open GLBs and test finite data, normalized weights, actual joint and clip sampling/continuity, rigid sword/socket alignment, planted sole/contact and non-clipping at representative frames; missing asset fallback, single skeleton per actor, repeated swaps, freeze and restart. Preserve earlier hashes. Compare Blender vs runtime images; identify any corrective shapes not supported. Test on Mac browser when available, label unavailable GPU/liveness measurements.
+- Record source version, measured export stats and performance; keep older adapter selectable, no production writes. Propose a separately reviewed production mapping only.
+
+**STOP C:** Winter approves outfit construction, cloth motion and game-scale fidelity plus the runtime policy. If contact, clip parity, fallback or visual acceptance fails, stay in 07C, retain 06H. No production replacement or deployment. Only then execute 07D.
