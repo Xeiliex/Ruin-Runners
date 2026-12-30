@@ -449,6 +449,12 @@ export interface HudSnapshot {
     envActiveCells?: number;
     envScorchedCells?: number;
     sparkBursts?: number;
+    performanceSetting?: 'auto' | 'potato' | 'low' | 'balanced' | 'high';
+    performanceProfile?: 'potato' | 'low' | 'balanced' | 'high';
+    performanceReason?: string;
+    pixelRatio?: number;
+    shadowMapSize?: number;
+    postProcessing?: 'off' | 'bloom' | 'full';
     benchRecording?: boolean;
     benchScenario?: string;
     benchSamples?: number;

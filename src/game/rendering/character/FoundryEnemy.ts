@@ -16,6 +16,8 @@ import {
 export class FoundryEnemy {
   public readonly root = new THREE.Group();
   public ready = false;
+  /** loading: hide sprite fallback; failed: sprite fallback may show. */
+  public loadState: 'loading' | 'ready' | 'failed' = 'loading';
 
   private disposed = false;
   private instance: FoundryAssetInstance | null = null;
@@ -38,53 +40,71 @@ export class FoundryEnemy {
       this.baseTint.setRGB(1.1, 1.04, 0.9);
     }
 
-    foundryAssetRegistry
-      .instantiate('scavenger_brigand', {
-        castShadow: shadows,
-        receiveShadow: true,
-        skinned: true,
-      })
-      .then((inst) => {
-        if (this.disposed) {
-          inst.release();
-          return;
-        }
-        this.instance = inst;
-        inst.scene.traverse((o) => {
-          if (o instanceof THREE.SkinnedMesh) {
-            const srcMat = Array.isArray(o.material) ? o.material[0] : o.material;
-            if (srcMat instanceof THREE.MeshStandardMaterial) {
-              this.mat = srcMat.clone();
-              this.mat.vertexColors = true;
-            } else {
-              this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84 });
-            }
-            this.mat.color.copy(this.baseTint);
-            o.material = this.mat;
-            o.castShadow = shadows;
-            o.receiveShadow = true;
-            o.frustumCulled = false;
+    const opts = { castShadow: shadows, receiveShadow: true, skinned: true };
+    const cached = foundryAssetRegistry.instantiateCached('scavenger_brigand', opts);
+    if (cached) {
+      this.acceptInstance(cached, shadows);
+    } else if (foundryAssetRegistry.getLoadState('scavenger_brigand') === 'failed') {
+      this.loadState = 'failed';
+    } else {
+      foundryAssetRegistry
+        .instantiate('scavenger_brigand', opts)
+        .then((inst) => {
+          if (this.disposed) {
+            inst.release();
+            return;
           }
+          this.acceptInstance(inst, shadows);
+        })
+        .catch(() => {
+          // Only now may the sprite fallback show; while loading it stays
+          // hidden so the old model never flashes on area entry.
+          this.loadState = 'failed';
         });
+    }
+  }
 
-        this.mixer = new THREE.AnimationMixer(inst.scene);
-        for (const clipName of ['Idle', 'Walk', 'Windup', 'Attack', 'Hurt']) {
-          const clip = THREE.AnimationClip.findByName(inst.clips, clipName);
-          if (!clip) continue;
-          const act = this.mixer.clipAction(clip);
-          if (clipName === 'Windup' || clipName === 'Attack' || clipName === 'Hurt') {
-            act.setLoop(THREE.LoopOnce, 1);
-            act.clampWhenFinished = true;
+  private acceptInstance(inst: FoundryAssetInstance, shadows: boolean) {
+    try {
+      this.instance = inst;
+      inst.scene.traverse((o) => {
+        if (o instanceof THREE.SkinnedMesh) {
+          const srcMat = Array.isArray(o.material) ? o.material[0] : o.material;
+          if (srcMat instanceof THREE.MeshStandardMaterial) {
+            this.mat = srcMat.clone();
+            this.mat.vertexColors = true;
+          } else {
+            this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84 });
           }
-          this.actions.set(clipName, act);
+          this.mat.color.copy(this.baseTint);
+          o.material = this.mat;
+          o.castShadow = shadows;
+          o.receiveShadow = true;
+          o.frustumCulled = false;
         }
-        this.switchClip('Idle', 0.01);
-        this.root.add(inst.scene);
-        this.ready = true;
-      })
-      .catch(() => {
-        // Sprite fallback stays visible automatically if GLB cannot load
       });
+
+      this.mixer = new THREE.AnimationMixer(inst.scene);
+      for (const clipName of ['Idle', 'Walk', 'Windup', 'Attack', 'Hurt']) {
+        const clip = THREE.AnimationClip.findByName(inst.clips, clipName);
+        if (!clip) continue;
+        const act = this.mixer.clipAction(clip);
+        if (clipName === 'Windup' || clipName === 'Attack' || clipName === 'Hurt') {
+          act.setLoop(THREE.LoopOnce, 1);
+          act.clampWhenFinished = true;
+        }
+        this.actions.set(clipName, act);
+      }
+      this.switchClip('Idle', 0.01);
+      this.root.add(inst.scene);
+      this.ready = true;
+      this.loadState = 'ready';
+    } catch {
+      this.ready = false;
+      this.loadState = 'failed';
+      this.instance = null;
+      inst.release();
+    }
   }
 
   private switchClip(nextName: string, fadeSec = 0.1) {

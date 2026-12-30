@@ -103,16 +103,20 @@ export class AmbientWildlife {
   private insectsMat: THREE.PointsMaterial;
   private insectPositions: Float32Array;
   private profile: BiomeWildlifeProfile;
+  private density = 1;
 
   constructor(
     private readonly length: number,
     indoors: boolean,
     theme: StageTheme = 'camp',
-    isLowEnd = false
+    density: number | boolean = 1
   ) {
     this.group.name = 'ambient-wildlife';
     this.profile = BIOME_PROFILES[theme] ?? BIOME_PROFILES.camp;
-    const densityMult = isLowEnd ? 0.5 : 1.0;
+    // Build the full set once; profile density thins visibility live so
+    // switching Low -> High in pause restores wildlife without a rebuild.
+    const densityMult = 1.0;
+    this.density = typeof density === 'boolean' ? (density ? 0.5 : 1) : Math.max(0.05, Math.min(1, density));
 
     const birdMaterial = this.material(this.profile.birdColor);
     const bodyGeo = this.geometry(new THREE.SphereGeometry(1, 6, 4));
@@ -187,6 +191,17 @@ export class AmbientWildlife {
     this.insects.name = 'ambient-insects';
     this.insects.frustumCulled = false;
     this.group.add(this.insects);
+    this.setDensity(this.density);
+  }
+
+  public setDensity(density: number) {
+    this.density = Math.max(0.05, Math.min(1, density));
+    const birdVisible = Math.ceil(this.birds.length * this.density);
+    this.birds.forEach((bird, i) => { bird.root.visible = i < birdVisible; });
+    const lizardVisible = Math.ceil(this.lizards.length * this.density);
+    this.lizards.forEach((lizard, i) => { lizard.visible = i < lizardVisible; });
+    const insectFull = this.insectPositions.length / 3;
+    this.insects.geometry.setDrawRange(0, Math.max(1, Math.round(insectFull * this.density)));
   }
 
   addVine(
@@ -241,9 +256,10 @@ export class AmbientWildlife {
       v.group.rotation.z = Math.sin(time * 1.4 * windMult + v.phase) * 0.055 * windMult;
     }
 
+    const birdVisible = Math.ceil(this.birds.length * this.density);
     this.birds.forEach(({ root, leftWing, rightWing }, i) => {
-      root.visible = showBirds;
-      if (!showBirds) return;
+      root.visible = showBirds && i < birdVisible;
+      if (!root.visible) return;
       const phase = time * (0.16 + i * 0.009) + i * 1.55;
       root.position.set(
         this.length * (0.5 + 0.42 * Math.cos(phase)),
@@ -256,9 +272,10 @@ export class AmbientWildlife {
       rightWing.rotation.z = flap;
     });
 
+    const lizardVisible = Math.ceil(this.lizards.length * this.density);
     this.lizards.forEach((lizard, i) => {
-      lizard.visible = showLizards;
-      if (!showLizards) return;
+      lizard.visible = showLizards && i < lizardVisible;
+      if (!lizard.visible) return;
       const cycle = (time * 0.21 + i * 0.37) % 1;
       const phase = Math.floor(time * 0.21 + i * 0.37);
       const direction = phase % 2 ? -1 : 1;
@@ -277,11 +294,12 @@ export class AmbientWildlife {
     const targetOpacity =
       weather === 'snow' ? 0.22 : weather === 'rain' ? 0.25 : weather === 'mist' ? 0.92 : 0.78;
     this.insectsMat.opacity = targetOpacity;
-    const count = this.insectPositions.length / 3;
+    const fullCount = this.insectPositions.length / 3;
+    const count = Math.max(1, Math.round(fullCount * this.density));
     for (let i = 0; i < count; i++) {
       const phase = time * (1.2 + (i % 4) * 0.2) + i * 2.37;
       this.insectPositions[i * 3] =
-        (this.length * (i + 0.75)) / (count + 0.5) + Math.cos(phase) * 0.52;
+        (this.length * (i + 0.75)) / (fullCount + 0.5) + Math.cos(phase) * 0.52;
       this.insectPositions[i * 3 + 1] =
         0.2 + (i % 3) * 0.23 + 0.13 * Math.sin(phase * 1.4) + (weather === 'embers' ? 0.18 : 0);
       this.insectPositions[i * 3 + 2] = (i % 2 ? 2.15 : -2.1) + Math.sin(phase) * 0.38;

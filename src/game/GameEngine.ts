@@ -62,7 +62,7 @@ import { getStageLoreTablets, getLoreTabletById, type WorldLoreTablet } from './
 import { computeHeroStats, getActiveSlot, xpForNextLevel } from './save';
 import { sound } from './sound';
 import { resolveDebugOverlayEnabled } from './debugOverlay';
-import { getStageSpec, specPlatforms } from './stagespecs/stageSpec';
+import { getStageSpec, specPlatforms, specZoneBanner } from './stagespecs/stageSpec';
 import type {
   Afterimage,
   ArtificialBellId,
@@ -1381,8 +1381,9 @@ export class GameEngine {
       this.platforms.push({ x: xCryptSky, y: 342, w: 230 });
     }
     // StageSpec (editor-authored) overrides platform rects; absent spec
-    // keeps the hardcoded layout above byte-identical. Zones/props/quest
-    // IDs remain engine-owned in prototype.
+    // keeps the hardcoded layout above byte-identical. Encounter triggers,
+    // waves, props, and quest IDs remain engine-owned; a spec may author the
+    // zone place-names shown on banners without moving any encounter.
     const spec = getStageSpec(this.stage.id);
     if (spec) this.platforms = specPlatforms(spec, len);
 
@@ -1402,19 +1403,19 @@ export class GameEngine {
         ]
       : isLargeRuin
         ? [
-            { triggerX: z0, banner: 'OUTER RUIN VANGUARD', triggered: false, cleared: false },
+            { triggerX: z0, banner: specZoneBanner(spec, 0, 'OUTER RUIN VANGUARD'), triggered: false, cleared: false },
             {
               triggerX: z1,
-              banner: 'LOWER CLOISTER AMBUSH',
+              banner: specZoneBanner(spec, 1, 'LOWER CLOISTER AMBUSH'),
               triggered: false,
               hasWave2: true,
               wave2Spawned: false,
               cleared: false,
             },
-            { triggerX: z2, banner: 'BELFRY CROSS-BRIDGE', triggered: false, cleared: false },
+            { triggerX: z2, banner: specZoneBanner(spec, 2, 'BELFRY CROSS-BRIDGE'), triggered: false, cleared: false },
             {
               triggerX: z3,
-              banner: 'MID-SANCTUM GAUNTLET',
+              banner: specZoneBanner(spec, 3, 'MID-SANCTUM GAUNTLET'),
               triggered: false,
               hasWave2: lvl >= 3,
               wave2Spawned: false,
@@ -1422,7 +1423,7 @@ export class GameEngine {
             },
             {
               triggerX: z4,
-              banner: 'INNER RELIQUARY ELITE GUARD',
+              banner: specZoneBanner(spec, 4, 'INNER RELIQUARY ELITE GUARD'),
               triggered: false,
               hasWave2: lvl >= 6,
               wave2Spawned: false,

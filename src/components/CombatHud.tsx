@@ -423,6 +423,25 @@ export function CombatHud({
               </button>
             )}
             <span className="text-[#6ee7b7]">{hud.volumetricBenchmark.fps} FPS</span>
+            {hud.volumetricBenchmark.performanceProfile && (
+              <span
+                className="text-[#fbbf24]"
+                data-performance-telemetry={hud.volumetricBenchmark.performanceProfile}
+                title={hud.volumetricBenchmark.performanceReason}
+              >
+                {hud.volumetricBenchmark.performanceSetting === 'auto' ? 'Auto→' : ''}
+                {hud.volumetricBenchmark.performanceProfile}
+                {hud.volumetricBenchmark.pixelRatio
+                  ? ` · ${hud.volumetricBenchmark.pixelRatio.toFixed(2)}×`
+                  : ''}
+                {hud.volumetricBenchmark.shadowMapSize
+                  ? ` · shadow ${hud.volumetricBenchmark.shadowMapSize}`
+                  : ' · no shadow'}
+                {hud.volumetricBenchmark.postProcessing
+                  ? ` · post ${hud.volumetricBenchmark.postProcessing}`
+                  : ''}
+              </span>
+            )}
             <span className="text-[#fde68a]">
               stage {Math.round(hud.stageProgress * 100)}%
               {hud.currentRoomName ? ` · ${hud.currentRoomName}` : ''}
@@ -724,8 +743,12 @@ export function CombatHud({
       {/* Center Banners, Active Buffs, GO Indicator & Style Readout */}
       <div className="relative flex-1 flex items-center justify-center">
         {hud.zoneBanner && (
-          <div className="absolute top-4 px-5 py-2 bg-[#15110e]/92 border border-[#d9a441]/70 rounded-md shadow-xl">
-            <div className="font-display text-sm sm:text-base font-bold text-[#fef3c7] tracking-wide">
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute top-4 max-w-[min(92vw,42rem)] px-4 py-2 sm:px-5 bg-[#15110e]/92 border border-[#d9a441]/70 rounded-md shadow-xl"
+          >
+            <div className="text-center font-display text-sm sm:text-base font-bold text-[#fef3c7] tracking-wide">
               {hud.zoneBanner}
             </div>
           </div>

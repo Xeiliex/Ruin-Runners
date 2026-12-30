@@ -89,12 +89,20 @@ import type {
 } from './rendering/character/ModularCharacter';
 import { getStageSpec } from './stagespecs/stageSpec';
 import { buildKitPieces, type KitRenderResult } from './stagekit/kitRenderer';
-import { buildForegroundDepth } from './stagekit/foregroundDepth';
+import { buildForegroundDepth, type ForegroundDepthResult } from './stagekit/foregroundDepth';
 import { buildTollhouseArchitecture } from './stagekit/tollhouseArchitecture';
 import type { EnvironmentalState } from './rendering/EnvironmentalState';
 import {
-  resolveInitialVolumetricEnabled,
+  PERFORMANCE_PROFILE_EVENT,
+  dispatchPerformanceProfileResolution,
+  loadPerformanceProfileSetting,
   persistVolumetricEnabled,
+  recordAutoStepDown,
+  resolveInitialVolumetricEnabled,
+  resolvePerformanceProfile,
+  stepDownProfile,
+  PERFORMANCE_PROFILES,
+  type PerformanceProfileResolution,
 } from './rendering/RenderQuality';
 import type { BenchmarkRecorder } from './rendering/BenchmarkRecorder';
 import {
@@ -619,6 +627,12 @@ export class Hd2dSceneRenderer {
   private readonly wildlife: AmbientWildlife;
   private atm: ThemeAtmosphere;
   private isSoftwareGl: boolean;
+  private performanceResolution: PerformanceProfileResolution;
+  private performanceFrameCount = 0;
+  private autoStepDownCooldownUntil = 0;
+  private profileChangeHandler: ((event: Event) => void) | null = null;
+  private foregroundDepth: ForegroundDepthResult | null = null;
+  private heroActorLoadFailed = new Set<string>();
 
   private renderer: THREE.WebGLRenderer;
   private overlayCanvas: HTMLCanvasElement;
@@ -626,9 +640,10 @@ export class Hd2dSceneRenderer {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
   private tiltShiftPass: ShaderPass | null = null;
-  private pmremGenerator: THREE.PMREMGenerator;
-  private envRenderTarget: THREE.WebGLRenderTarget;
+  private pmremGenerator: THREE.PMREMGenerator | null = null;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
 
   private hemiLight!: THREE.HemisphereLight;
   private sunLight: THREE.DirectionalLight;
@@ -714,7 +729,9 @@ export class Hd2dSceneRenderer {
     base: THREE.Matrix4[];
     treeIdx: number[];
     snow: boolean;
+    selected: number[];
   }[] = [];
+  private grassSelected: number[] = [];
   private forestDummy = new THREE.Object3D();
   private forestTmpM = new THREE.Matrix4();
   private grassInst: THREE.InstancedMesh | null = null;
@@ -817,6 +834,8 @@ export class Hd2dSceneRenderer {
       foundryActions?: Map<string, THREE.AnimationAction>;
       foundryActiveClip?: string;
       foundryMats?: THREE.MeshStandardMaterial[];
+      actorSpecId?: string;
+      actorLoadState?: 'loading' | 'ready' | 'failed';
     }
   >();
   private npcMeshes = new Map<
@@ -997,24 +1016,32 @@ export class Hd2dSceneRenderer {
     }
     this.weather = this.atm.defaultWeather;
     const profT0 = performance.now();
-    this.isSoftwareGl = detectSoftwareWebGL();
+    this.performanceResolution = resolvePerformanceProfile();
+    this.isSoftwareGl = this.performanceResolution.signals.softwareGl || detectSoftwareWebGL();
+    const profile = this.performanceResolution.config;
+    // Start actor template loads before building the environment so the
+    // real models are parsed by the time the first frame needs them.
+    this.preloadActorTemplates();
 
     // 1. Mount WebGL Renderer
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: profile.antialias && !this.isSoftwareGl,
       powerPreference: 'high-performance',
       alpha: false,
     });
     const profWebglMs = performance.now() - profT0;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, profile.maxPixelRatio));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    if (!this.isSoftwareGl) {
-      this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    }
+    this.renderer.shadowMap.enabled = profile.shadowMapSize > 0;
+    this.renderer.shadowMap.type =
+      profile.shadowQuality === 'soft'
+        ? THREE.PCFSoftShadowMap
+        : profile.shadowQuality === 'pcf'
+          ? THREE.PCFShadowMap
+          : THREE.BasicShadowMap;
 
     const glCanvas = this.renderer.domElement;
     glCanvas.className = 'block w-full h-full';
@@ -1039,10 +1066,12 @@ export class Hd2dSceneRenderer {
     this.scene.fog = new THREE.FogExp2(this.atm.fogColor, this.atm.fogDensity);
 
     const profPmremT0 = performance.now();
-    this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    this.envRenderTarget = this.pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
-    this.scene.environment = this.envRenderTarget.texture;
-    this.scene.environmentIntensity = 0.2;
+    if (profile.environment) {
+      this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+      this.envRenderTarget = this.pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+      this.scene.environment = this.envRenderTarget.texture;
+      this.scene.environmentIntensity = 0.2;
+    }
     const profPmremMs = performance.now() - profPmremT0;
 
     // 4. Curvilinear Stage Spine + Tilted Isometric-Style Diorama Camera (16:9 widescreen, exact 1120px sim span at z = 0)
@@ -1050,14 +1079,12 @@ export class Hd2dSceneRenderer {
       this.worldLen3d,
       getStageSpec(stage.id)?.bends ?? getStageBendControls(stage.theme, this.atm.isIndoor)
     );
-    this.camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.5, 180);
+    this.camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.5, profile.drawDistance);
     this.camera.position.set(10.8, 5.4, 19.5);
     this.camera.lookAt(10.8, 1.85, 0);
 
     // 5. PBR Environment Textures
-    const maxAniso = this.isSoftwareGl
-      ? 1
-      : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    const maxAniso = Math.min(profile.anisotropy, this.renderer.capabilities.getMaxAnisotropy());
     const profTexT0 = performance.now();
     this.textures = createThemeTextureSet(stage.theme, maxAniso);
     this.softGlowTex = createSoftGlowTexture();
@@ -1098,9 +1125,9 @@ export class Hd2dSceneRenderer {
     this.sunLight = new THREE.DirectionalLight(this.atm.sunColor, this.atm.sunIntensity * sunBoost);
     this.baseSunIntensity = this.sunLight.intensity;
     this.sunLight.position.set(this.atm.sunDir[0], this.atm.sunDir[1], this.atm.sunDir[2]);
-    if (!this.isSoftwareGl) {
+    if (profile.shadowMapSize > 0) {
       this.sunLight.castShadow = true;
-      this.sunLight.shadow.mapSize.set(2048, 2048);
+      this.sunLight.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
       this.sunLight.shadow.camera.near = 2;
       this.sunLight.shadow.camera.far = 72;
       this.sunLight.shadow.camera.left = -24;
@@ -1144,7 +1171,7 @@ export class Hd2dSceneRenderer {
     this.disposableGeos.push(discGeo);
     this.disposableMats.push(discMat);
     this.inspectGroundDisc = new THREE.Mesh(discGeo, discMat);
-    this.inspectGroundDisc.receiveShadow = !this.isSoftwareGl;
+    this.inspectGroundDisc.receiveShadow = this.shadowsEnabled();
     this.inspectGroundDisc.visible = false;
     this.scene.add(this.inspectGroundDisc);
 
@@ -1152,6 +1179,7 @@ export class Hd2dSceneRenderer {
     for (let i = 0; i < 4; i++) {
       const pl = new THREE.PointLight(this.atm.torchColor, 2.2, 13, 1.6);
       pl.position.set(0, 2.4, -2.5);
+      pl.visible = i < profile.torchLights;
       this.scene.add(pl);
       this.torchLights.push(pl);
     }
@@ -1168,7 +1196,7 @@ export class Hd2dSceneRenderer {
       this.worldLen3d,
       this.atm.isIndoor,
       this.stage.theme,
-      this.isSoftwareGl
+      profile.wildlifeDensity
     );
     this.scene.add(this.wildlife.group);
     this.build3dEnvironment(platforms);
@@ -1261,14 +1289,14 @@ export class Hd2dSceneRenderer {
     // 9b. Volume IV-B Alina Character Benchmark Rigs (Approach C: Refined Voxel, Approach D: Handcrafted Hybrid)
     // Default renderer remains Classic (Mode A) until user reviews A/B/C/D via F10 or HUD selector!
     const profRigT0 = performance.now();
-    this.alinaVoxelRig = new AlinaVoxelRig(!this.isSoftwareGl);
+    this.alinaVoxelRig = new AlinaVoxelRig(profile.shadowMapSize > 0);
     this.alinaVoxelRig.root.visible = false;
     this.scene.add(this.alinaVoxelRig.root);
 
-    this.alinaHybridRig = new AlinaHybridRig(!this.isSoftwareGl, 256, maxAniso);
+    this.alinaHybridRig = new AlinaHybridRig(profile.shadowMapSize > 0, 256, maxAniso);
     this.alinaHybridRig.root.visible = false;
     this.scene.add(this.alinaHybridRig.root);
-    this.foundry = new FoundryAlina(this.alinaHybridRig, !this.isSoftwareGl);
+    this.foundry = new FoundryAlina(this.alinaHybridRig, profile.shadowMapSize > 0);
     this.scene.add(this.foundry.root);
     const profRigMs = performance.now() - profRigT0;
     if (typeof console !== 'undefined') {
@@ -1297,7 +1325,7 @@ export class Hd2dSceneRenderer {
     });
     this.heroMesh = new THREE.Mesh(this.unitPlaneGeo, this.heroMat);
     this.heroMesh.scale.set(2.88, 2.64, 1);
-    this.heroMesh.castShadow = !this.isSoftwareGl;
+    this.heroMesh.castShadow = profile.shadowMapSize > 0;
     this.heroMesh.receiveShadow = false;
     this.scene.add(this.heroMesh);
 
@@ -1414,20 +1442,23 @@ export class Hd2dSceneRenderer {
     this.bellHaloRingMesh.visible = false;
     this.scene.add(this.bellHaloRingMesh);
 
-    // 11. Post-Processing: UnrealBloomPass + Tilt-Shift Miniature DOF + OutputPass (GPU only)
+    // 11. Post-Processing: UnrealBloomPass + Tilt-Shift Miniature DOF + OutputPass.
+    // The composer is built whenever the GPU is real so a live profile
+    // switch can enable post without rebuilding the renderer; Low/Potato
+    // simply render direct and skip both passes.
     this.handleResize();
     if (!this.isSoftwareGl) {
       this.renderer.info.autoReset = false;
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
 
-      const bloomPass = new UnrealBloomPass(
+      this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(this.viewW, this.viewH),
         0.18, // selective HDR bloom strictly above 1.35 so lit terrain, windows & pixel sprites never wash out!
         0.26,
         1.35
       );
-      this.composer.addPass(bloomPass);
+      this.composer.addPass(this.bloomPass);
 
       this.tiltShiftPass = new ShaderPass(TiltShiftColorGradeShader);
       this.tiltShiftPass.uniforms.uResolution.value.set(this.viewW, this.viewH);
@@ -1437,6 +1468,23 @@ export class Hd2dSceneRenderer {
 
       this.composer.addPass(new OutputPass());
     }
+    this.applyPerformanceProfile(this.performanceResolution, false);
+    this.profileChangeHandler = (event: Event) => {
+      if (this.disposed) return;
+      const detail = (event as CustomEvent<{ resolution?: PerformanceProfileResolution }>).detail;
+      if (detail?.resolution) return; // our own broadcast, already applied
+      const next = resolvePerformanceProfile(
+        {
+          renderer: this.performanceResolution.signals.renderer,
+          vendor: this.performanceResolution.signals.vendor,
+          softwareGl: this.isSoftwareGl,
+        },
+        loadPerformanceProfileSetting()
+      );
+      this.applyPerformanceProfile(next, true);
+    };
+    window.addEventListener(PERFORMANCE_PROFILE_EVENT, this.profileChangeHandler);
+    dispatchPerformanceProfileResolution(this.performanceResolution);
 
     // 12. Responsive ResizeObserver
     if (typeof ResizeObserver !== 'undefined') {
@@ -1447,6 +1495,204 @@ export class Hd2dSceneRenderer {
 
   public isSoftwareWebGL(): boolean {
     return this.isSoftwareGl;
+  }
+
+  public getPerformanceResolution(): PerformanceProfileResolution {
+    return this.performanceResolution;
+  }
+
+  /**
+   * Whether meshes should carry cast/receive flags. This is deliberately
+   * NOT the profile's shadow switch: flags stay authored on real GPUs so a
+   * live Potato -> High switch restores full shadows immediately. The
+   * profile gates actual cost via renderer.shadowMap.enabled and the sun's
+   * castShadow flag, so Potato still pays no shadow pass.
+   */
+  private shadowsEnabled(): boolean {
+    return !this.isSoftwareGl;
+  }
+
+  /**
+   * Preload the actor templates this area can actually show, before the
+   * first frame: Alina + brigand registry rigs, the hero variants usable
+   * here (camp unarmed / combat armed companions), this stage's enemy pool
+   * and its named boss. Shared session caches make later areas synchronous.
+   */
+  private preloadActorTemplates() {
+    void foundryAssetRegistry.preload('alina_hero');
+    void foundryAssetRegistry.preload('scavenger_brigand');
+    const armed = this.stage.theme !== 'camp';
+    for (const heroId of ['alina', 'garren', 'sareth', 'vespera'] as const) {
+      if (armed && heroId === 'alina') continue; // registry rig above
+      const spec = resolveHeroFoundrySpec(heroId, armed);
+      if (spec) void this.foundryActorLoader.preloadSpec(spec);
+    }
+    for (const kind of this.stage.enemyPool ?? []) {
+      if (kind === 'brigand' || kind === 'bossBrigand') continue; // registry rig
+      const spec = resolveEnemyFoundrySpec(kind, true, this.stage.id, undefined, false);
+      if (spec) void this.foundryActorLoader.preloadSpec(spec);
+    }
+    if (this.stage.bossKind && this.stage.bossName) {
+      const boss = resolveEnemyFoundrySpec(
+        this.stage.bossKind,
+        true,
+        this.stage.id,
+        this.stage.bossName,
+        true
+      );
+      if (boss) void this.foundryActorLoader.preloadSpec(boss);
+    }
+  }
+
+  private static densityKeeps(index: number, density: number): boolean {
+    if (density >= 1) return true;
+    return Math.floor((index + 1) * density) > Math.floor(index * density);
+  }
+
+  private applyVegetationDensity() {
+    const config = this.performanceResolution.config;
+    for (const batch of this.forestBatches) {
+      batch.selected = batch.base
+        .map((_, i) => i)
+        .filter((i) => Hd2dSceneRenderer.densityKeeps(batch.treeIdx[i], config.forestDensity));
+      batch.mesh.count = batch.selected.length;
+    }
+    this.grassSelected = this.grassSeeds
+      .map((_, i) => i)
+      .filter((i) => Hd2dSceneRenderer.densityKeeps(i, config.grassDensity));
+    if (this.grassInst) this.grassInst.count = this.grassSelected.length;
+    this.updateForestSway(0, 1);
+  }
+
+  /**
+   * Apply a resolved profile live. Resolution, shadows, post, anisotropy,
+   * lights, draw distance and every density layer switch immediately;
+   * antialiasing and the PMREM environment are construction-time and pick
+   * up the new profile on the next area load.
+   */
+  public applyPerformanceProfile(
+    resolution: PerformanceProfileResolution,
+    broadcast = true
+  ): PerformanceProfileResolution {
+    const previous = this.performanceResolution?.config;
+    this.performanceResolution = resolution;
+    const config = resolution.config;
+
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, config.maxPixelRatio));
+    this.composer?.setPixelRatio(Math.min(window.devicePixelRatio || 1, config.maxPixelRatio));
+    this.handleResize();
+
+    this.camera.far = config.drawDistance;
+    this.camera.updateProjectionMatrix();
+    if (this.scene?.fog instanceof THREE.FogExp2) this.setWeather(this.weather);
+
+    const shadowChanged =
+      !previous ||
+      previous.shadowMapSize !== config.shadowMapSize ||
+      previous.shadowQuality !== config.shadowQuality;
+    this.renderer.shadowMap.enabled = config.shadowMapSize > 0;
+    this.renderer.shadowMap.type =
+      config.shadowQuality === 'soft'
+        ? THREE.PCFSoftShadowMap
+        : config.shadowQuality === 'pcf'
+          ? THREE.PCFShadowMap
+          : THREE.BasicShadowMap;
+    if (this.sunLight) {
+      this.sunLight.castShadow = config.shadowMapSize > 0;
+      if (config.shadowMapSize > 0) {
+        this.sunLight.shadow.mapSize.set(config.shadowMapSize, config.shadowMapSize);
+      }
+      if (shadowChanged && this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    }
+    if (this.heroMesh) this.heroMesh.castShadow = config.shadowMapSize > 0;
+
+    if (this.bloomPass) this.bloomPass.enabled = config.postProcessing !== 'off';
+    if (this.tiltShiftPass) this.tiltShiftPass.enabled = config.postProcessing === 'full';
+
+    if (this.scene) {
+      const maxAniso = Math.min(config.anisotropy, this.renderer.capabilities.getMaxAnisotropy());
+      const seenTextures = new Set<THREE.Texture>();
+      const seenMaterials = new Set<THREE.Material>();
+      this.scene.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          if (shadowChanged && !seenMaterials.has(mat)) {
+            seenMaterials.add(mat);
+            mat.needsUpdate = true;
+          }
+          const std = mat as THREE.MeshStandardMaterial;
+          for (const tex of [std.map, std.normalMap, std.bumpMap, std.roughnessMap, std.metalnessMap, std.emissiveMap]) {
+            if (tex && !seenTextures.has(tex)) {
+              seenTextures.add(tex);
+              if (tex.anisotropy !== maxAniso) {
+                tex.anisotropy = maxAniso;
+                tex.needsUpdate = true;
+              }
+            }
+          }
+        }
+      });
+      this.scene.environmentIntensity = config.environment ? 0.2 : 0;
+    }
+
+    this.torchLights.forEach((light, i) => {
+      light.visible = i < config.torchLights;
+      if (!light.visible) light.intensity = 0;
+    });
+    this.wildlife?.setDensity(config.wildlifeDensity);
+    this.foregroundDepth?.setDensity(config.foregroundDensity);
+    this.applyVegetationDensity();
+
+    if (this.ambientPoints) {
+      const count = Math.max(1, Math.round(this.ambientCount * config.particleDensity));
+      this.ambientPoints.geometry.setDrawRange(0, count);
+    }
+    if (this.rainInst) {
+      this.rainInst.count = Math.max(1, Math.round(this.rainDrops.length * config.rainDensity));
+    }
+    if (this.fireflyPoints) {
+      const count = Math.max(1, Math.round(this.fireflySeeds.length * config.particleDensity));
+      this.fireflyPoints.geometry.setDrawRange(0, count);
+    }
+
+    if (broadcast) dispatchPerformanceProfileResolution(resolution);
+    return resolution;
+  }
+
+  /**
+   * Auto only: sustained slow frames step the resolved profile down one
+   * tier (remembered for the session), with a long cooldown so it cannot
+   * oscillate. A manual profile is never overridden.
+   */
+  private evaluateAutoStepDown(nowMs: number) {
+    const resolution = this.performanceResolution;
+    if (resolution.setting !== 'auto' || resolution.resolved === 'potato') return;
+    if (nowMs < this.autoStepDownCooldownUntil) return;
+    if (this.performanceFrameCount < 300 || this.perfFrameSamples.length < 90) return;
+    const sorted = [...this.perfFrameSamples].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length * 0.5)];
+    const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))];
+    this.autoStepDownCooldownUntil = nowMs + 15000;
+    if (median < 26 || p95 < 40) return;
+    const nextProfile = stepDownProfile(resolution.resolved, 1);
+    const autoStepDowns = resolution.autoStepDowns + 1;
+    recordAutoStepDown(resolution.signals, autoStepDowns);
+    this.perfFrameSamples = [];
+    this.applyPerformanceProfile(
+      {
+        ...resolution,
+        resolved: nextProfile,
+        config: PERFORMANCE_PROFILES[nextProfile],
+        reason: `${resolution.reason}; stepped down for sustained frame time`,
+        autoStepDowns,
+      },
+      true
+    );
   }
 
   /**
@@ -1571,7 +1817,11 @@ export class Hd2dSceneRenderer {
       // Rising depth pass: spec stages push the background a touch further
       // into haze so the dark foreground separates from it.
       const specHaze = getStageSpec(this.stage.id) ? 1.14 : 1.0;
-      this.scene.fog.density = this.atm.fogDensity * fogBoost * specHaze;
+      this.scene.fog.density =
+        this.atm.fogDensity *
+        fogBoost *
+        specHaze *
+        this.performanceResolution.config.fogDensityMultiplier;
     }
 
     for (let i = 0; i < this.fogRibbons.length; i++) {
@@ -1809,8 +2059,8 @@ export class Hd2dSceneRenderer {
         stagePath: this.stagePath,
         masonryMat,
         trimMat: trimStoneMat,
-        castShadow: !this.isSoftwareGl,
-        receiveShadow: !this.isSoftwareGl,
+        castShadow: this.shadowsEnabled(),
+        receiveShadow: this.shadowsEnabled(),
         isAlive: () => !this.disposed,
       });
       this.disposableGeos.push(...this.kitRender.geometries);
@@ -1819,7 +2069,15 @@ export class Hd2dSceneRenderer {
       // Rising depth pass: near-camera foreground framing clusters in front
       // of the lane (4 instanced meshes). Spec stages only; non-spec stages
       // are untouched.
-      const fgDepth = buildForegroundDepth(stageSpec, len, this.stagePath, masonryMat, () => !this.disposed);
+      const fgDepth = buildForegroundDepth(
+        stageSpec,
+        len,
+        this.stagePath,
+        masonryMat,
+        () => !this.disposed,
+        this.performanceResolution.config.foregroundDensity
+      );
+      this.foregroundDepth = fgDepth;
       this.disposableGeos.push(...fgDepth.geometries);
       this.disposableMats.push(...fgDepth.materials);
       this.scene.add(fgDepth.group);
@@ -1947,7 +2205,7 @@ export class Hd2dSceneRenderer {
     const meadow = new THREE.Mesh(meadowGeo, groundMat);
     meadow.rotation.x = -Math.PI / 2;
     meadow.position.set(midFrame.x, -0.32, midFrame.z - 16);
-    meadow.receiveShadow = !this.isSoftwareGl;
+    meadow.receiveShadow = this.shadowsEnabled();
     this.scene.add(meadow);
 
     // 3. Textured 3D 3-Lane Architectural Courtyard Walkway (straight BoxGeometry or curved ribbon!)
@@ -1979,7 +2237,7 @@ export class Hd2dSceneRenderer {
     if (this.stagePath.isStraight) {
       walkway.position.set(centerX, -0.32, 0);
     }
-    walkway.receiveShadow = !this.isSoftwareGl;
+    walkway.receiveShadow = this.shadowsEnabled();
     this.scene.add(walkway);
 
     // Glistening Courtyard Rain Puddle Mirrors (Custom GLSL Animated Ripples & Sky Reflection Shimmer)
@@ -2018,14 +2276,14 @@ export class Hd2dSceneRenderer {
       if (theme !== 'camp') {
         const backCurb = new THREE.Mesh(curbGeo, trimStoneMat);
         backCurb.position.set(centerX, 0.04, -3.75);
-        backCurb.receiveShadow = !this.isSoftwareGl;
-        backCurb.castShadow = !this.isSoftwareGl;
+        backCurb.receiveShadow = this.shadowsEnabled();
+        backCurb.castShadow = this.shadowsEnabled();
         this.scene.add(backCurb);
       }
 
       const frontCurb = new THREE.Mesh(curbGeo, trimStoneMat);
       frontCurb.position.set(centerX, -0.02, 3.75);
-      frontCurb.receiveShadow = !this.isSoftwareGl;
+      frontCurb.receiveShadow = this.shadowsEnabled();
       this.scene.add(frontCurb);
     } else {
       if (theme !== 'camp') {
@@ -2041,8 +2299,8 @@ export class Hd2dSceneRenderer {
         });
         this.disposableGeos.push(backCurbGeo);
         const backCurb = new THREE.Mesh(backCurbGeo, trimStoneMat);
-        backCurb.receiveShadow = !this.isSoftwareGl;
-        backCurb.castShadow = !this.isSoftwareGl;
+        backCurb.receiveShadow = this.shadowsEnabled();
+        backCurb.castShadow = this.shadowsEnabled();
         this.scene.add(backCurb);
       }
       const frontCurbGeo = this.stagePath.buildCurvedStripGeometry({
@@ -2057,7 +2315,7 @@ export class Hd2dSceneRenderer {
       });
       this.disposableGeos.push(frontCurbGeo);
       const frontCurb = new THREE.Mesh(frontCurbGeo, trimStoneMat);
-      frontCurb.receiveShadow = !this.isSoftwareGl;
+      frontCurb.receiveShadow = this.shadowsEnabled();
       this.scene.add(frontCurb);
     }
 
@@ -2217,8 +2475,8 @@ export class Hd2dSceneRenderer {
           trimStoneMat,
           snowCapMat,
           isSnowing: this.weather === 'snow',
-          castShadow: !this.isSoftwareGl,
-          receiveShadow: !this.isSoftwareGl,
+          castShadow: this.shadowsEnabled(),
+          receiveShadow: this.shadowsEnabled(),
         };
         const built = keystoneSpec
           ? buildKeystoneAssembly(keystoneSpec, this.stagePath, assemblyOptions)
@@ -2248,8 +2506,8 @@ export class Hd2dSceneRenderer {
       this.disposableGeos.push(slabGeo);
       const slab = new THREE.Mesh(slabGeo, masonryMat);
       slab.position.set(0, -0.3, 0);
-      slab.castShadow = !this.isSoftwareGl;
-      slab.receiveShadow = !this.isSoftwareGl;
+      slab.castShadow = this.shadowsEnabled();
+      slab.receiveShadow = this.shadowsEnabled();
       group.add(slab);
 
       // Beveled lighter cap rim
@@ -2257,7 +2515,7 @@ export class Hd2dSceneRenderer {
       this.disposableGeos.push(capGeo);
       const cap = new THREE.Mesh(capGeo, trimStoneMat);
       cap.position.set(0, -0.06, 0);
-      cap.receiveShadow = !this.isSoftwareGl;
+      cap.receiveShadow = this.shadowsEnabled();
       group.add(cap);
 
       // Winter snow drift cap resting on elevated stone decks
@@ -2266,7 +2524,7 @@ export class Hd2dSceneRenderer {
       const platSnow = new THREE.Mesh(platSnowGeo, snowCapMat);
       platSnow.position.set(0, 0.045, 0);
       platSnow.visible = this.weather === 'snow';
-      platSnow.receiveShadow = !this.isSoftwareGl;
+      platSnow.receiveShadow = this.shadowsEnabled();
       group.add(platSnow);
       this.snowCapMeshes.push(platSnow);
 
@@ -2274,7 +2532,7 @@ export class Hd2dSceneRenderer {
       for (const side of [-1, 1]) {
         const corbel = new THREE.Mesh(corbelGeo, trimStoneMat);
         corbel.position.set(side * (pw * 0.36), -0.76, -0.15);
-        corbel.castShadow = !this.isSoftwareGl;
+        corbel.castShadow = this.shadowsEnabled();
         group.add(corbel);
 
         // Full masonry arcade piers reaching all the way to y = 0.000m (integrates EVERY balcony into the ruin building!)
@@ -2283,8 +2541,8 @@ export class Hd2dSceneRenderer {
         this.disposableGeos.push(pierGeo);
         const pier = new THREE.Mesh(pierGeo, masonryMat);
         pier.position.set(side * (pw * 0.43), -pierH * 0.5 - 0.2, -1.12);
-        pier.receiveShadow = !this.isSoftwareGl;
-        pier.castShadow = !this.isSoftwareGl;
+        pier.receiveShadow = this.shadowsEnabled();
+        pier.castShadow = this.shadowsEnabled();
         group.add(pier);
       }
 
@@ -2296,7 +2554,7 @@ export class Hd2dSceneRenderer {
         this.disposableGeos.push(rearWallGeo);
         const rearWall = new THREE.Mesh(rearWallGeo, masonryMat);
         rearWall.position.set(0, 2.85 - rearWallH * 0.5, -1.68);
-        rearWall.receiveShadow = !this.isSoftwareGl;
+        rearWall.receiveShadow = this.shadowsEnabled();
         group.add(rearWall);
 
         // Recessed dark interior archway niche & upper parapet cornice framing the background jump-in gallery!
@@ -2403,8 +2661,8 @@ export class Hd2dSceneRenderer {
       const story = getTollhouseStoryProps();
       const pvr = new VoxelRenderer('PlatformVoxelStructure');
       const platPlacements: VoxelPlacement[] = [];
-      const castP = !this.isSoftwareGl;
-      const recvP = !this.isSoftwareGl;
+      const castP = this.shadowsEnabled();
+      const recvP = this.shadowsEnabled();
       platforms.forEach((plat, idx) => {
         // Keystone: these assemblies already own supports, dressing, and contact shadows.
         if (keystonePlatformIndices.has(idx)) return;
@@ -2472,8 +2730,8 @@ export class Hd2dSceneRenderer {
           const kPos = this.pathPos(px + frac * (pw - 0.7), topY + 0.04, 0.26);
           kMesh.position.set(kPos.x, kPos.y, kPos.z);
           kMesh.rotation.y = pf.yaw;
-          kMesh.castShadow = !this.isSoftwareGl;
-          kMesh.receiveShadow = !this.isSoftwareGl;
+          kMesh.castShadow = this.shadowsEnabled();
+          kMesh.receiveShadow = this.shadowsEnabled();
           this.scene.add(kMesh);
         }
 
@@ -2585,14 +2843,14 @@ export class Hd2dSceneRenderer {
         // Left fluted column + plinth + capital
         const lPlinth = new THREE.Mesh(plinthGeo, trimStoneMat);
         lPlinth.position.set(-1.75, 0.24, 0);
-        lPlinth.castShadow = !this.isSoftwareGl;
-        lPlinth.receiveShadow = !this.isSoftwareGl;
+        lPlinth.castShadow = this.shadowsEnabled();
+        lPlinth.receiveShadow = this.shadowsEnabled();
         archGroup.add(lPlinth);
 
         const lCol = new THREE.Mesh(colGeo, masonryMat);
         lCol.position.set(-1.75, 2.45, 0);
-        lCol.castShadow = !this.isSoftwareGl;
-        lCol.receiveShadow = !this.isSoftwareGl;
+        lCol.castShadow = this.shadowsEnabled();
+        lCol.receiveShadow = this.shadowsEnabled();
         archGroup.add(lCol);
 
         const lCap = new THREE.Mesh(capitalGeo, trimStoneMat);
@@ -2602,13 +2860,13 @@ export class Hd2dSceneRenderer {
         // Right column (full or fractured ruin height)
         const rPlinth = new THREE.Mesh(plinthGeo, trimStoneMat);
         rPlinth.position.set(1.75, 0.24, 0);
-        rPlinth.castShadow = !this.isSoftwareGl;
+        rPlinth.castShadow = this.shadowsEnabled();
         archGroup.add(rPlinth);
 
         const rCol = new THREE.Mesh(colGeo, masonryMat);
         rCol.scale.y = isBroken ? 0.62 : 1.0;
         rCol.position.set(1.75, isBroken ? 1.65 : 2.45, 0);
-        rCol.castShadow = !this.isSoftwareGl;
+        rCol.castShadow = this.shadowsEnabled();
         archGroup.add(rCol);
 
         if (!isBroken) {
@@ -2618,7 +2876,7 @@ export class Hd2dSceneRenderer {
 
           const lintel = new THREE.Mesh(lintelGeo, masonryMat);
           lintel.position.set(0, 5.1, 0);
-          lintel.castShadow = !this.isSoftwareGl;
+          lintel.castShadow = this.shadowsEnabled();
           archGroup.add(lintel);
 
           const keystone = new THREE.Mesh(keystoneGeo, trimStoneMat);
@@ -2651,7 +2909,7 @@ export class Hd2dSceneRenderer {
         const tf = this.stagePath.sample(torchS);
         const post = new THREE.Mesh(brazierPostGeo, ironMat);
         post.position.set(tp.x, 0.92, tp.z);
-        post.castShadow = !this.isSoftwareGl;
+        post.castShadow = this.shadowsEnabled();
         this.scene.add(post);
 
         const bowl = new THREE.Mesh(brazierBowlGeo, ironMat);
@@ -3065,8 +3323,8 @@ export class Hd2dSceneRenderer {
         const slope = new THREE.Mesh(slopeGeo, side === 1 ? frontRoofMat : roofMat);
         slope.position.set(0, heightBase + 0.48, side * (depth * 0.25));
         slope.rotation.x = side * 0.52;
-        slope.castShadow = !this.isSoftwareGl;
-        slope.receiveShadow = !this.isSoftwareGl;
+        slope.castShadow = this.shadowsEnabled();
+        slope.receiveShadow = this.shadowsEnabled();
         parent.add(slope);
 
         const snowSlope = new THREE.Mesh(snowSlopeGeo, snowCapMat);
@@ -3157,31 +3415,31 @@ export class Hd2dSceneRenderer {
       // Walk-in wooden floor flush with courtyard cobblestone (y ~ 0.02)
       const floor = new THREE.Mesh(floorGeo, floorWoodMat);
       floor.position.y = -0.01;
-      floor.receiveShadow = !this.isSoftwareGl;
+      floor.receiveShadow = this.shadowsEnabled();
       g.add(floor);
 
       const doorstep = new THREE.Mesh(stepGeo, trimStoneMat);
       doorstep.position.set(0, 0.0, depth * 0.5 + 0.18);
-      doorstep.receiveShadow = !this.isSoftwareGl;
+      doorstep.receiveShadow = this.shadowsEnabled();
       g.add(doorstep);
 
       const backOuter = new THREE.Mesh(backOuterGeo, extWallMat);
       backOuter.position.set(0, height * 0.5, -depth * 0.48);
-      backOuter.castShadow = !this.isSoftwareGl;
-      backOuter.receiveShadow = !this.isSoftwareGl;
+      backOuter.castShadow = this.shadowsEnabled();
+      backOuter.receiveShadow = this.shadowsEnabled();
       g.add(backOuter);
 
       const backInner = new THREE.Mesh(backInnerGeo, backWallMat);
       backInner.position.set(0, height * 0.48, -depth * 0.41);
-      backInner.receiveShadow = !this.isSoftwareGl;
+      backInner.receiveShadow = this.shadowsEnabled();
       g.add(backInner);
 
       const frontZ = depth * 0.47;
       for (const side of [-1, 1]) {
         const sWall = new THREE.Mesh(sideWallGeo, extWallMat);
         sWall.position.set(side * (width * 0.48), height * 0.5, 0);
-        sWall.castShadow = !this.isSoftwareGl;
-        sWall.receiveShadow = !this.isSoftwareGl;
+        sWall.castShadow = this.shadowsEnabled();
+        sWall.receiveShadow = this.shadowsEnabled();
         g.add(sWall);
 
         // 4 structural front-wall pieces framing an actual open see-through window cutout
@@ -3189,21 +3447,21 @@ export class Hd2dSceneRenderer {
 
         const apron = new THREE.Mesh(winApronGeo, frontWallMat);
         apron.position.set(cheekCX, winBot * 0.5, frontZ);
-        apron.castShadow = !this.isSoftwareGl;
-        apron.receiveShadow = !this.isSoftwareGl;
+        apron.castShadow = this.shadowsEnabled();
+        apron.receiveShadow = this.shadowsEnabled();
         g.add(apron);
 
         const header = new THREE.Mesh(winHeaderGeo, frontWallMat);
         header.position.set(cheekCX, winTop + (height - winTop) * 0.5, frontZ);
-        header.castShadow = !this.isSoftwareGl;
-        header.receiveShadow = !this.isSoftwareGl;
+        header.castShadow = this.shadowsEnabled();
+        header.receiveShadow = this.shadowsEnabled();
         g.add(header);
 
         for (const jSide of [-1, 1]) {
           const jamb = new THREE.Mesh(winJambGeo, frontWallMat);
           jamb.position.set(cheekCX + jSide * ((winW + jambW) * 0.5), winY, frontZ);
-          jamb.castShadow = !this.isSoftwareGl;
-          jamb.receiveShadow = !this.isSoftwareGl;
+          jamb.castShadow = this.shadowsEnabled();
+          jamb.receiveShadow = this.shadowsEnabled();
           g.add(jamb);
 
           const fSide = new THREE.Mesh(winFrameSideGeo, frontTimberMat);
@@ -3244,7 +3502,7 @@ export class Hd2dSceneRenderer {
 
       const frontLintel = new THREE.Mesh(frontLintelGeo, frontTimberMat);
       frontLintel.position.set(0, height - 0.2, frontZ);
-      frontLintel.castShadow = !this.isSoftwareGl;
+      frontLintel.castShadow = this.shadowsEnabled();
       g.add(frontLintel);
 
       // Right-rear wall display shelf behind where the NPC stands
@@ -3304,7 +3562,7 @@ export class Hd2dSceneRenderer {
 
       const chimney = new THREE.Mesh(chimGeo, masonryMat);
       chimney.position.set(-1.75, 2.2, -1.05);
-      chimney.castShadow = !this.isSoftwareGl;
+      chimney.castShadow = this.shadowsEnabled();
       g.add(chimney);
 
       const innerHearth = new THREE.Mesh(hearthGeo, masonryMat);
@@ -3321,7 +3579,7 @@ export class Hd2dSceneRenderer {
 
       const anvil = new THREE.Mesh(anvilGeo, ironAnvilMat);
       anvil.position.set(-1.15, 0.56, 0.12);
-      anvil.castShadow = !this.isSoftwareGl;
+      anvil.castShadow = this.shadowsEnabled();
       g.add(anvil);
 
       const horn = new THREE.Mesh(hornGeo, ironAnvilMat);
@@ -3363,7 +3621,7 @@ export class Hd2dSceneRenderer {
 
       const kilnBase = new THREE.Mesh(kilnBaseGeo, brickMat);
       kilnBase.position.set(-1.45, 0.42, -0.52);
-      kilnBase.castShadow = !this.isSoftwareGl;
+      kilnBase.castShadow = this.shadowsEnabled();
       g.add(kilnBase);
 
       const kilnTop = new THREE.Mesh(kilnTopGeo, brickMat);
@@ -3718,9 +3976,14 @@ export class Hd2dSceneRenderer {
 
   private updateForestSway(t: number, windBoost: number) {
     if (this.forestBatches.length === 0) return;
-    const treeMats: THREE.Matrix4[] = new Array(this.forestTrees.length);
-    for (let i = 0; i < this.forestTrees.length; i++) {
+    const keptTrees = new Set<number>();
+    for (const batch of this.forestBatches) {
+      for (const i of batch.selected) keptTrees.add(batch.treeIdx[i]);
+    }
+    const treeMats = new Map<number, THREE.Matrix4>();
+    for (const i of keptTrees) {
       const tr = this.forestTrees[i];
+      if (!tr) continue;
       this.forestDummy.position.copy(tr.pos);
       this.forestDummy.rotation.set(
         Math.cos(t * 1.05 + tr.phase * 0.7) * tr.amp * 0.5,
@@ -3729,13 +3992,16 @@ export class Hd2dSceneRenderer {
       );
       this.forestDummy.scale.setScalar(tr.scale);
       this.forestDummy.updateMatrix();
-      treeMats[i] = this.forestDummy.matrix.clone();
+      treeMats.set(i, this.forestDummy.matrix.clone());
     }
     for (const batch of this.forestBatches) {
-      for (let i = 0; i < batch.base.length; i++) {
-        this.forestTmpM.multiplyMatrices(treeMats[batch.treeIdx[i]], batch.base[i]);
-        batch.mesh.setMatrixAt(i, this.forestTmpM);
-      }
+      batch.mesh.count = batch.selected.length;
+      batch.selected.forEach((srcIndex, dstIndex) => {
+        const treeMat = treeMats.get(batch.treeIdx[srcIndex]);
+        if (!treeMat) return;
+        this.forestTmpM.multiplyMatrices(treeMat, batch.base[srcIndex]);
+        batch.mesh.setMatrixAt(dstIndex, this.forestTmpM);
+      });
       batch.mesh.instanceMatrix.needsUpdate = true;
     }
   }
@@ -3882,7 +4148,7 @@ export class Hd2dSceneRenderer {
       bucket.base.push(local);
       bucket.treeIdx.push(treeIdx);
     };
-    const shadow = !this.isSoftwareGl;
+    const shadow = this.shadowsEnabled();
 
     for (let i = 0; i < treeSpots.length; i++) {
       const s = treeSpots[i];
@@ -3964,7 +4230,13 @@ export class Hd2dSceneRenderer {
       inst.visible = !bucket.snow || this.weather === 'snow';
       inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.scene.add(inst);
-      this.forestBatches.push({ mesh: inst, base: bucket.base, treeIdx: bucket.treeIdx, snow: bucket.snow });
+      this.forestBatches.push({
+        mesh: inst,
+        base: bucket.base,
+        treeIdx: bucket.treeIdx,
+        snow: bucket.snow,
+        selected: bucket.base.map((_, i) => i),
+      });
     }
     this.updateForestSway(0, 1);
 
@@ -4092,10 +4364,10 @@ export class Hd2dSceneRenderer {
       this.disposableMats.push(pAoMat);
       const plinth = new THREE.Mesh(plinthGeo, stoneMat);
       plinth.position.y = 0.05;
-      plinth.receiveShadow = !this.isSoftwareGl;
+      plinth.receiveShadow = this.shadowsEnabled();
       const lip = new THREE.Mesh(lipGeo, stoneMat);
       lip.position.y = 0.025;
-      lip.receiveShadow = !this.isSoftwareGl;
+      lip.receiveShadow = this.shadowsEnabled();
       const pAo = new THREE.Mesh(pAoGeo, pAoMat);
       pAo.rotation.x = -Math.PI / 2;
       pAo.position.y = 0.008;
@@ -4110,12 +4382,12 @@ export class Hd2dSceneRenderer {
 
       const base = new THREE.Mesh(baseGeo, woodMat);
       base.position.y = 0.23;
-      base.castShadow = !this.isSoftwareGl;
+      base.castShadow = this.shadowsEnabled();
       group.add(base);
 
       const lid = new THREE.Mesh(lidGeo, woodMat);
       lid.position.y = 0.56;
-      lid.castShadow = !this.isSoftwareGl;
+      lid.castShadow = this.shadowsEnabled();
       group.add(lid);
       visual.lidMesh = lid;
 
@@ -4159,7 +4431,7 @@ export class Hd2dSceneRenderer {
 
       const rock = new THREE.Mesh(rockGeo, stoneMat);
       rock.position.y = 0.32;
-      rock.castShadow = !this.isSoftwareGl;
+      rock.castShadow = this.shadowsEnabled();
       group.add(rock);
 
       for (const [cx, cz, rz] of [
@@ -4174,7 +4446,7 @@ export class Hd2dSceneRenderer {
     } else if (prop.kind === 'crate') {
       // Phase D: Destructible high-density voxel crate (splinters & shatters into bounded oak/iron debris!)
       if (!this.voxelDestruction) {
-        this.voxelDestruction = new VoxelDestructionSystem(!this.isSoftwareGl);
+        this.voxelDestruction = new VoxelDestructionSystem(this.shadowsEnabled());
         this.scene.add(this.voxelDestruction.root);
       }
       const lib = getTollhouseVoxelLibrary();
@@ -4186,8 +4458,8 @@ export class Hd2dSceneRenderer {
         position: [wp.x, wp.y, wp.z],
         rotationY: pf.yaw + ((prop.id * 0.37) % 0.6) - 0.3,
         propId: prop.id,
-        castShadow: !this.isSoftwareGl,
-        receiveShadow: !this.isSoftwareGl,
+        castShadow: this.shadowsEnabled(),
+        receiveShadow: this.shadowsEnabled(),
         groundY: wp.y,
       });
       this.propLastHp.set(prop.id, prop.hp);
@@ -4248,7 +4520,7 @@ export class Hd2dSceneRenderer {
 
       const coffer = new THREE.Mesh(boxGeo, leadMat);
       coffer.position.y = 0.26;
-      coffer.castShadow = !this.isSoftwareGl;
+      coffer.castShadow = this.shadowsEnabled();
       group.add(coffer);
 
       const floatingBell = new THREE.Mesh(bellConeGeo, bellGlowMat);
@@ -4273,18 +4545,18 @@ export class Hd2dSceneRenderer {
 
       const hearth = new THREE.Mesh(hearthGeo, stoneMat);
       hearth.position.set(-0.35, 0.31, -0.15);
-      hearth.castShadow = !this.isSoftwareGl;
-      hearth.receiveShadow = !this.isSoftwareGl;
+      hearth.castShadow = this.shadowsEnabled();
+      hearth.receiveShadow = this.shadowsEnabled();
       group.add(hearth);
 
       const chimney = new THREE.Mesh(pipeGeo, anvilMat);
       chimney.position.set(-0.68, 1.48, -0.35);
-      chimney.castShadow = !this.isSoftwareGl;
+      chimney.castShadow = this.shadowsEnabled();
       group.add(chimney);
 
       const anvilBase = new THREE.Mesh(anvilBodyGeo, anvilMat);
       anvilBase.position.set(0.55, 0.46, 0.14);
-      anvilBase.castShadow = !this.isSoftwareGl;
+      anvilBase.castShadow = this.shadowsEnabled();
       group.add(anvilBase);
 
       const horn = new THREE.Mesh(anvilHornGeo, anvilMat);
@@ -4319,7 +4591,7 @@ export class Hd2dSceneRenderer {
 
       const base = new THREE.Mesh(baseGeo, kilnMat);
       base.position.y = 0.52;
-      base.castShadow = !this.isSoftwareGl;
+      base.castShadow = this.shadowsEnabled();
       group.add(base);
 
       const dome = new THREE.Mesh(domeGeo, kilnMat);
@@ -4361,7 +4633,7 @@ export class Hd2dSceneRenderer {
       const cauldron = new THREE.Mesh(potGeo, potMat);
       cauldron.position.y = 0.86;
       cauldron.scale.set(1.0, 0.85, 1.0);
-      cauldron.castShadow = !this.isSoftwareGl;
+      cauldron.castShadow = this.shadowsEnabled();
       group.add(cauldron);
 
       const fire = new THREE.Mesh(flameGeo, flameMat);
@@ -4387,12 +4659,12 @@ export class Hd2dSceneRenderer {
       for (const sx of [-0.72, 0.72]) {
         const post = new THREE.Mesh(postGeo, woodMat);
         post.position.set(sx, 1.02, 0);
-        post.castShadow = !this.isSoftwareGl;
+        post.castShadow = this.shadowsEnabled();
         group.add(post);
       }
       const board = new THREE.Mesh(boardGeo, woodMat);
       board.position.y = 1.32;
-      board.castShadow = !this.isSoftwareGl;
+      board.castShadow = this.shadowsEnabled();
       group.add(board);
 
       const roof = new THREE.Mesh(roofGeo, stoneMat);
@@ -4433,7 +4705,7 @@ export class Hd2dSceneRenderer {
 
       const base = new THREE.Mesh(plinthGeo, woodMat);
       base.position.y = 0.09;
-      base.receiveShadow = !this.isSoftwareGl;
+      base.receiveShadow = this.shadowsEnabled();
       group.add(base);
 
       const pivot = new THREE.Group();
@@ -4441,7 +4713,7 @@ export class Hd2dSceneRenderer {
 
       const pole = new THREE.Mesh(pegGeo, woodMat);
       pole.position.y = 0.82;
-      pole.castShadow = !this.isSoftwareGl;
+      pole.castShadow = this.shadowsEnabled();
       pivot.add(pole);
 
       const arms = new THREE.Mesh(crossGeo, woodMat);
@@ -4450,12 +4722,12 @@ export class Hd2dSceneRenderer {
 
       const sack = new THREE.Mesh(sackGeo, sackMat);
       sack.position.y = 1.12;
-      sack.castShadow = !this.isSoftwareGl;
+      sack.castShadow = this.shadowsEnabled();
       pivot.add(sack);
 
       const helm = new THREE.Mesh(helmGeo, ironMat);
       helm.position.y = 1.72;
-      helm.castShadow = !this.isSoftwareGl;
+      helm.castShadow = this.shadowsEnabled();
       pivot.add(helm);
 
       group.add(pivot);
@@ -4479,12 +4751,12 @@ export class Hd2dSceneRenderer {
       for (const sx of [-1.05, 1.05]) {
         const post = new THREE.Mesh(pillarGeo, woodMat);
         post.position.set(sx, 1.48, -0.2);
-        post.castShadow = !this.isSoftwareGl;
+        post.castShadow = this.shadowsEnabled();
         group.add(post);
       }
       const topBeam = new THREE.Mesh(lintelGeo, woodMat);
       topBeam.position.set(0, 2.98, -0.2);
-      topBeam.castShadow = !this.isSoftwareGl;
+      topBeam.castShadow = this.shadowsEnabled();
       group.add(topBeam);
 
       const trailBell = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.4, 8), brassMat);
@@ -4557,8 +4829,8 @@ export class Hd2dSceneRenderer {
         this.disposableMats.push(towerMat);
         const towerShaft = new THREE.Mesh(towerGeo, towerMat);
         towerShaft.position.set(0, towerH * 0.5 - propWorldY, wallOffsetZ - 0.52);
-        towerShaft.castShadow = !this.isSoftwareGl;
-        towerShaft.receiveShadow = !this.isSoftwareGl;
+        towerShaft.castShadow = this.shadowsEnabled();
+        towerShaft.receiveShadow = this.shadowsEnabled();
         group.add(towerShaft);
       }
 
@@ -4567,8 +4839,8 @@ export class Hd2dSceneRenderer {
       for (const [bKey, geo] of Object.entries(archBundle.geometriesByBucket)) {
         if (!geo) continue;
         const m = new THREE.Mesh(geo, this.diegeticVoxelMats[bKey as keyof VoxelBucketMaterials]);
-        m.castShadow = !this.isSoftwareGl;
-        m.receiveShadow = !this.isSoftwareGl;
+        m.castShadow = this.shadowsEnabled();
+        m.receiveShadow = this.shadowsEnabled();
         archHolder.add(m);
       }
       group.add(archHolder);
@@ -4579,8 +4851,8 @@ export class Hd2dSceneRenderer {
       for (const [bKey, geo] of Object.entries(slabBundle.geometriesByBucket)) {
         if (!geo) continue;
         const m = new THREE.Mesh(geo, this.diegeticVoxelMats[bKey as keyof VoxelBucketMaterials]);
-        m.castShadow = !this.isSoftwareGl;
-        m.receiveShadow = !this.isSoftwareGl;
+        m.castShadow = this.shadowsEnabled();
+        m.receiveShadow = this.shadowsEnabled();
         slabHolder.add(m);
       }
       group.add(slabHolder);
@@ -4721,8 +4993,8 @@ export class Hd2dSceneRenderer {
       const coreMesh = new THREE.Mesh(coreGeo, tMat);
       coreMesh.position.y = isTimber ? 0.675 : isStone ? 0.825 : isBronze ? 1.05 : isVeg ? 0.55 : isCrystal ? 1.12 : 0.74;
       if (isBronze) coreMesh.rotation.x = Math.PI * 0.5;
-      coreMesh.castShadow = !this.isSoftwareGl;
-      coreMesh.receiveShadow = !this.isSoftwareGl;
+      coreMesh.castShadow = this.shadowsEnabled();
+      coreMesh.receiveShadow = this.shadowsEnabled();
       group.add(coreMesh);
       visual.glowMesh = coreMesh;
 
@@ -4787,7 +5059,7 @@ export class Hd2dSceneRenderer {
       for (const sx of [-0.62, 0.62]) {
         const post = new THREE.Mesh(postGeo, woodMat);
         post.position.set(sx, 1.32, 0);
-        post.castShadow = !this.isSoftwareGl;
+        post.castShadow = this.shadowsEnabled();
         group.add(post);
       }
       const beam = new THREE.Mesh(beamGeo, woodMat);
@@ -4801,7 +5073,7 @@ export class Hd2dSceneRenderer {
       bellPivot.position.set(0, 2.35, 0);
       const bellBody = new THREE.Mesh(bellBodyGeo, bellMat);
       bellBody.position.set(0, -0.52, 0);
-      bellBody.castShadow = !this.isSoftwareGl;
+      bellBody.castShadow = this.shadowsEnabled();
       const bellRim = new THREE.Mesh(bellRimGeo, bellMat);
       bellRim.position.set(0, -0.84, 0);
       const clapper = new THREE.Mesh(clapperGeo, brassMat);
@@ -4823,8 +5095,8 @@ export class Hd2dSceneRenderer {
       for (const [bKey, geo] of Object.entries(gateBundle.geometriesByBucket)) {
         if (!geo) continue;
         const m = new THREE.Mesh(geo, this.diegeticVoxelMats[bKey as keyof VoxelBucketMaterials]);
-        m.castShadow = !this.isSoftwareGl;
-        m.receiveShadow = !this.isSoftwareGl;
+        m.castShadow = this.shadowsEnabled();
+        m.receiveShadow = this.shadowsEnabled();
         gateHolder.add(m);
       }
       group.add(gateHolder);
@@ -4843,8 +5115,8 @@ export class Hd2dSceneRenderer {
         for (const side of [-1, 1]) {
           const wing = new THREE.Mesh(wingGeo, wingMat);
           wing.position.set(side * 2.65, 1.12, -0.1);
-          wing.castShadow = !this.isSoftwareGl;
-          wing.receiveShadow = !this.isSoftwareGl;
+          wing.castShadow = this.shadowsEnabled();
+          wing.receiveShadow = this.shadowsEnabled();
           group.add(wing);
         }
       }
@@ -5045,9 +5317,10 @@ export class Hd2dSceneRenderer {
       this.fluidShaderMat.uniforms.uTime.value = t;
     }
 
-    // Pick up to 4 closest torch anchors to active camera world position without allocating arrays
+    // Pick closest torch anchors up to the profile's point-light budget.
+    const torchBudget = Math.min(this.torchLights.length, this.performanceResolution.config.torchLights);
     let assigned = 0;
-    for (let i = 0; i < this.torchAnchors.length && assigned < this.torchLights.length; i++) {
+    for (let i = 0; i < this.torchAnchors.length && assigned < torchBudget; i++) {
       const a = this.torchAnchors[i];
       if (Math.hypot(a.x - camFrame.x, a.z - camFrame.z) < 18) {
         const pl = this.torchLights[assigned];
@@ -5078,7 +5351,11 @@ export class Hd2dSceneRenderer {
       sm.opacity = 0.58 + Math.sin(t * 1.4) * 0.16;
     }
     if (this.fireflyPoints && this.fireflyPositions) {
-      for (let i = 0; i < this.fireflySeeds.length; i++) {
+      const fireflyCount = Math.max(
+        1,
+        Math.round(this.fireflySeeds.length * this.performanceResolution.config.particleDensity)
+      );
+      for (let i = 0; i < fireflyCount; i++) {
         const s = this.fireflySeeds[i];
         const idx = i * 3;
         this.fireflyPositions[idx] = s.x + Math.sin(t * s.speed + s.phase) * 0.55;
@@ -5090,12 +5367,15 @@ export class Hd2dSceneRenderer {
 
     // 2b. Animate Wind-Swaying Trees, Meadow Grass & 3-Layer Parallax Drifting Fog
     const windBoost = this.weather === 'rain' ? 1.55 : this.weather === 'snow' ? 1.25 : 1.0;
-    this.updateForestSway(t, windBoost);
-    if (this.grassInst && this.grassSeeds.length > 0) {
+    const vegetationStride = this.performanceResolution.config.vegetationAnimationStride;
+    const updateVegetation = this.performanceFrameCount % vegetationStride === 0;
+    if (updateVegetation) this.updateForestSway(t, windBoost);
+    if (updateVegetation && this.grassInst && this.grassSeeds.length > 0) {
+      if (this.grassSelected.length === 0) this.applyVegetationDensity();
       const heroW = this.simToWorld(state.player.x, state.player.y, state.player.z, this.tmpPathPos2);
       const heroMoveBoost = state.player.action === 'dash' ? 1.0 : state.player.action === 'run' ? 0.65 : 0.2;
-      for (let i = 0; i < this.grassSeeds.length; i++) {
-        const gs = this.grassSeeds[i];
+      for (let dst = 0; dst < this.grassSelected.length; dst++) {
+        const gs = this.grassSeeds[this.grassSelected[dst]];
         const gustWave = Math.sin(t * 2.5 * windBoost + gs.x * 0.52 + gs.phase * 0.35);
         // Art Pass II (Section 9): Disturbed vegetation bends away from hero footsteps & dashes!
         const dxG = gs.x - heroW.x;
@@ -5116,8 +5396,9 @@ export class Hd2dSceneRenderer {
         );
         this.grassDummy.scale.setScalar(gs.scale);
         this.grassDummy.updateMatrix();
-        this.grassInst.setMatrixAt(i, this.grassDummy.matrix);
+        this.grassInst.setMatrixAt(dst, this.grassDummy.matrix);
       }
+      this.grassInst.count = this.grassSelected.length;
       this.grassInst.instanceMatrix.needsUpdate = true;
     }
     for (let i = 0; i < this.fogRibbons.length; i++) {
@@ -5126,7 +5407,11 @@ export class Hd2dSceneRenderer {
     }
 
     // 3. Animate 3D Floating Snowflakes / Mist / Embers / Breeze + Slanted Rain Streaks & Splash Ripples
-    for (let i = 0; i < this.ambientCount; i++) {
+    const ambientActive = Math.max(
+      1,
+      Math.round(this.ambientCount * this.performanceResolution.config.particleDensity)
+    );
+    for (let i = 0; i < ambientActive; i++) {
       const idx = i * 3;
       const ph = this.ambientPhases[i];
       const spawnNearCam = (yVal: number) => {
@@ -5162,7 +5447,12 @@ export class Hd2dSceneRenderer {
     this.ambientPoints.geometry.attributes.position.needsUpdate = true;
 
     if (this.weather === 'rain') {
-      for (let i = 0; i < this.rainDrops.length; i++) {
+      const rainActive = Math.max(
+        1,
+        Math.round(this.rainDrops.length * this.performanceResolution.config.rainDensity)
+      );
+      this.rainInst.count = rainActive;
+      for (let i = 0; i < rainActive; i++) {
         const d = this.rainDrops[i];
         d.x -= rawDt * 2.5;
         d.y -= d.spd * rawDt;
@@ -5180,8 +5470,14 @@ export class Hd2dSceneRenderer {
       }
       this.rainInst.instanceMatrix.needsUpdate = true;
 
+      const splashActive = Math.max(
+        1,
+        Math.round(this.rainSplashPool.length * this.performanceResolution.config.rainDensity)
+      );
       for (let i = 0; i < this.rainSplashPool.length; i++) {
         const sp = this.rainSplashPool[i];
+        sp.mesh.visible = i < splashActive;
+        if (!sp.mesh.visible) continue;
         const cycle = (t * 2.2 + sp.phase) % 1;
         const sc = 0.4 + cycle * 2.3;
         sp.mesh.position.set(
@@ -5271,13 +5567,25 @@ export class Hd2dSceneRenderer {
     const armed = this.stage.theme !== 'camp';
     const wantHeroGlb = p.hero !== 'alina' || !armed;
     const heroGlbSpec = wantHeroGlb ? resolveHeroFoundrySpec(p.hero, armed) : null;
-    if (heroGlbSpec && !this.heroFoundryInstances.has(heroGlbSpec.id) && !this.heroFoundryLoading.has(heroGlbSpec.id)) {
+    if (
+      heroGlbSpec &&
+      !this.heroFoundryInstances.has(heroGlbSpec.id) &&
+      !this.heroFoundryLoading.has(heroGlbSpec.id) &&
+      !this.heroActorLoadFailed.has(heroGlbSpec.id)
+    ) {
       const specId = heroGlbSpec.id;
-      this.heroFoundryLoading.add(specId);
-      void this.foundryActorLoader.loadSpec(heroGlbSpec).then((loaded) => {
-        this.heroFoundryLoading.delete(specId);
-        if (!loaded) return;
+      const acceptHeroLoaded = (loaded: NonNullable<Awaited<ReturnType<FoundryActorLoader['loadSpec']>>>) => {
+        if (this.disposed) {
+          disposeFoundryActorInstance(loaded.root);
+          return;
+        }
         const glb = loaded.root;
+        glb.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = this.shadowsEnabled();
+            obj.receiveShadow = this.shadowsEnabled();
+          }
+        });
         const rawBox = new THREE.Box3().setFromObject(glb);
         const rawH = Math.max(0.25, rawBox.max.y - rawBox.min.y);
         const normScale = 1.92 / rawH;
@@ -5330,7 +5638,26 @@ export class Hd2dSceneRenderer {
           activeClip,
           materials: loaded.materials,
         });
-      });
+      };
+
+      // Cached template from a previous area: bind before this frame renders.
+      const cachedHero = this.foundryActorLoader.instantiateCached(heroGlbSpec);
+      if (cachedHero) {
+        acceptHeroLoaded(cachedHero);
+      } else if (this.foundryActorLoader.getLoadState(heroGlbSpec) === 'failed') {
+        this.heroActorLoadFailed.add(specId);
+      } else {
+        this.heroFoundryLoading.add(specId);
+        void this.foundryActorLoader.loadSpec(heroGlbSpec).then((loaded) => {
+          this.heroFoundryLoading.delete(specId);
+          if (!loaded) {
+            // Only a real failure may reveal the sprite fallback.
+            this.heroActorLoadFailed.add(specId);
+            return;
+          }
+          acceptHeroLoaded(loaded);
+        });
+      }
     }
     const activeHeroGlb =
       heroGlbSpec && this.heroFoundryInstances.has(heroGlbSpec.id)
@@ -5426,7 +5753,24 @@ export class Hd2dSceneRenderer {
         ? this.alinaVoxelRig
         : null;
 
-    this.heroMesh.visible = !blinkHide && !useAlina3d;
+    const heroGlbLoading = Boolean(
+      heroGlbSpec &&
+        !activeHeroGlb &&
+        !this.heroActorLoadFailed.has(heroGlbSpec.id) &&
+        this.foundryActorLoader.getLoadState(heroGlbSpec) !== 'failed'
+    );
+    const foundryAlinaLoading = Boolean(
+      armed &&
+        p.hero === 'alina' &&
+        this.alinaMode === 'foundry' &&
+        this.foundry?.loadState === 'loading' &&
+        !activeHeroGlb
+    );
+    // No old-model flash: while a known 3D hero is loading, show only the
+    // shadow/base ring (the loading veil) — never the legacy sprite. The
+    // sprite returns only if loading actually fails, or in classic modes.
+    this.heroMesh.visible =
+      !blinkHide && !useAlina3d && !heroGlbLoading && !foundryAlinaLoading;
     if (this.alinaVoxelRig) this.alinaVoxelRig.root.visible = !blinkHide && useVoxelAlina;
     if (this.alinaHybridRig) this.alinaHybridRig.root.visible = !blinkHide && useHybridAlina;
 
@@ -5977,7 +6321,7 @@ export class Hd2dSceneRenderer {
           metalness: 0.0,
         });
         const mesh = new THREE.Mesh(this.unitPlaneGeo, mat);
-        mesh.castShadow = !this.isSoftwareGl;
+        mesh.castShadow = this.shadowsEnabled();
         mesh.receiveShadow = false;
         const shadow = new THREE.Mesh(this.shadowDiscGeo, this.shadowDiscMat);
         shadow.rotation.x = -Math.PI / 2;
@@ -5997,26 +6341,37 @@ export class Hd2dSceneRenderer {
           e.isBoss ? resolveEnemyFoundrySpec(e.kind, true, this.stage.id, e.name, e.isBoss) : null;
         let foundryRig: FoundryEnemy | undefined;
         if (!stageBossSpec && (e.kind === 'brigand' || e.kind === 'bossBrigand')) {
-          foundryRig = new FoundryEnemy(e.isBoss, Boolean(e.isElite), !this.isSoftwareGl);
+          foundryRig = new FoundryEnemy(e.isBoss, Boolean(e.isElite), this.shadowsEnabled());
           this.scene.add(foundryRig.root);
         }
         entry = { mesh, mat, shadow, ring, ringMat, foundryRig };
         this.enemyMeshes.set(e.id, entry);
-        // Project Foundry Art Pass IV: lazily swap in authored creature/boss GLB for enemies
-        // without a dedicated FoundryEnemy rig (regular brigands keep FoundryEnemy fallback).
+        // Creature/boss GLB: cached templates bind synchronously on area
+        // entry; while a template is loading the sprite stays hidden (only
+        // shadow/ring show), and it returns only on a real load failure.
         if (!foundryRig) {
           const actorSpec =
             stageBossSpec ?? resolveEnemyFoundrySpec(e.kind, true, this.stage.id, e.name, e.isBoss);
           if (actorSpec) {
+            entry.actorSpecId = actorSpec.id;
+            entry.actorLoadState = 'loading';
             const capturedEntry = entry;
             const capturedId = e.id;
             const targetHeight = (e.isBoss ? 2.8 : 1.92) * (e.isElite ? 1.14 : 1.0);
-            void this.foundryActorLoader.loadSpec(actorSpec).then((loaded) => {
-              if (!loaded || this.enemyMeshes.get(capturedId) !== capturedEntry) {
-                if (loaded) disposeFoundryActorInstance(loaded.root);
+            const acceptEnemyLoaded = (
+              loaded: NonNullable<Awaited<ReturnType<FoundryActorLoader['loadSpec']>>>
+            ) => {
+              if (this.disposed || this.enemyMeshes.get(capturedId) !== capturedEntry) {
+                disposeFoundryActorInstance(loaded.root);
                 return;
               }
               const glb = loaded.root;
+              glb.traverse((obj) => {
+                if (obj instanceof THREE.Mesh) {
+                  obj.castShadow = this.shadowsEnabled();
+                  obj.receiveShadow = this.shadowsEnabled();
+                }
+              });
               const rawBox = new THREE.Box3().setFromObject(glb);
               const rawH = Math.max(0.25, rawBox.max.y - rawBox.min.y);
               const normScale = targetHeight / rawH;
@@ -6049,8 +6404,27 @@ export class Hd2dSceneRenderer {
                 capturedEntry.foundryMixer = mixer;
                 capturedEntry.foundryActions = actions;
               }
+              capturedEntry.actorLoadState = 'ready';
               this.scene.add(glb);
-            });
+            };
+            const cachedEnemy = this.foundryActorLoader.instantiateCached(actorSpec);
+            if (cachedEnemy) {
+              acceptEnemyLoaded(cachedEnemy);
+            } else if (this.foundryActorLoader.getLoadState(actorSpec) === 'failed') {
+              entry.actorLoadState = 'failed';
+            } else {
+              void this.foundryActorLoader.loadSpec(actorSpec).then((loaded) => {
+                if (!loaded) {
+                  if (this.enemyMeshes.get(capturedId) === capturedEntry) {
+                    capturedEntry.actorLoadState = 'failed';
+                  }
+                  return;
+                }
+                acceptEnemyLoaded(loaded);
+              });
+            }
+          } else {
+            entry.actorLoadState = 'failed';
           }
         }
       }
@@ -6096,10 +6470,15 @@ export class Hd2dSceneRenderer {
       const sizeH = (e.isBoss ? 3.38 : 2.24) * eliteMult;
       const sizeW = (e.isBoss ? 3.66 : 2.24) * eliteMult;
       const use3dEnemy = Boolean(entry.foundryRig?.ready || entry.foundryGlb);
+      const enemyModelLoading = Boolean(
+        !use3dEnemy &&
+          (entry.foundryRig?.loadState === 'loading' || entry.actorLoadState === 'loading')
+      );
       entry.mesh.position.set(ex3, ey3 + sizeH * 0.48, ez3);
       entry.mesh.rotation.y = eFrame.yaw + (e.facing < 0 ? Math.PI : 0);
       entry.mesh.scale.set(sizeW, sizeH, 1);
-      entry.mesh.visible = !use3dEnemy;
+      // Shadow/ring remain as the loading veil; the old sprite does not flash.
+      entry.mesh.visible = !use3dEnemy && !enemyModelLoading;
 
       if (entry.foundryRig) {
         entry.foundryRig.root.visible = Boolean(entry.foundryRig.ready);
@@ -6542,7 +6921,7 @@ export class Hd2dSceneRenderer {
           metalness: 0.0,
         });
         const mesh = new THREE.Mesh(this.unitPlaneGeo, mat);
-        mesh.castShadow = !this.isSoftwareGl;
+        mesh.castShadow = this.shadowsEnabled();
         const shadow = new THREE.Mesh(this.shadowDiscGeo, this.shadowDiscMat);
         shadow.rotation.x = -Math.PI / 2;
         this.scene.add(mesh, shadow);
@@ -6769,7 +7148,10 @@ export class Hd2dSceneRenderer {
       this.voxelDestruction.update(rawDt);
     }
 
-    // 12. Render 3D WebGL Scene (EffectComposer with Bloom + Tilt-Shift DOF on GPU, direct on Software WebGL)
+    // 12. Render 3D WebGL Scene. Post profile decides composer vs direct:
+    // Potato/Low skip bloom + tilt-shift entirely; Balanced is bloom-only;
+    // High is the full authored chain.
+    this.performanceFrameCount += 1;
     const nowPerf = performance.now();
     if (this.lastFramePerfMs > 0) {
       const dtMs = nowPerf - this.lastFramePerfMs;
@@ -6779,9 +7161,14 @@ export class Hd2dSceneRenderer {
       }
     }
     this.lastFramePerfMs = nowPerf;
+    this.evaluateAutoStepDown(nowPerf);
 
     this.renderer.info.reset();
-    if (this.composer && !this.isSoftwareGl) {
+    if (
+      this.composer &&
+      !this.isSoftwareGl &&
+      this.performanceResolution.config.postProcessing !== 'off'
+    ) {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
@@ -6867,8 +7254,8 @@ export class Hd2dSceneRenderer {
     const arch = getTollhouseArchitectureKit();
     const story = getTollhouseStoryProps();
     const vr = new VoxelRenderer('MossboundVolumetricBenchmark');
-    const cast = !this.isSoftwareGl;
-    const recv = !this.isSoftwareGl;
+    const cast = this.shadowsEnabled();
+    const recv = this.shadowsEnabled();
     const len = this.worldLen3d;
 
     const placeOnPath = (
@@ -7106,8 +7493,8 @@ export class Hd2dSceneRenderer {
     const arch = getTollhouseArchitectureKit();
     const story = getTollhouseStoryProps();
     const vr = new VoxelRenderer(`${theme}VolumetricRollout`);
-    const cast = !this.isSoftwareGl;
-    const recv = !this.isSoftwareGl;
+    const cast = this.shadowsEnabled();
+    const recv = this.shadowsEnabled();
     const len = this.worldLen3d;
 
     const placeOnPath = (
@@ -7499,6 +7886,12 @@ export class Hd2dSceneRenderer {
       envActiveCells: this.lastEnvStats.activeCells,
       envScorchedCells: this.lastEnvStats.scorchedCells,
       sparkBursts: dStats?.sparkBurstCount ?? 0,
+      performanceSetting: this.performanceResolution.setting,
+      performanceProfile: this.performanceResolution.resolved,
+      performanceReason: this.performanceResolution.reason,
+      pixelRatio: this.renderer.getPixelRatio(),
+      shadowMapSize: this.performanceResolution.config.shadowMapSize,
+      postProcessing: this.performanceResolution.config.postProcessing,
       benchRecording: this.benchmarkRecorder?.isRecording() ?? false,
       benchScenario: this.benchmarkRecorder?.getActiveScenario() ?? 'Outdoor idle',
       benchSamples: this.benchmarkRecorder?.getSampleCount() ?? 0,
@@ -7833,6 +8226,12 @@ export class Hd2dSceneRenderer {
     if (this.disposed) return;
     this.disposed = true;
     this.resizeObserver?.disconnect();
+    if (this.profileChangeHandler) {
+      window.removeEventListener(PERFORMANCE_PROFILE_EVENT, this.profileChangeHandler);
+      this.profileChangeHandler = null;
+    }
+    this.foregroundDepth?.disposeTrio();
+    this.foregroundDepth = null;
 
     this.textures.cobbleMap.dispose();
     this.textures.cobbleBump.dispose();
@@ -7921,7 +8320,9 @@ export class Hd2dSceneRenderer {
     }
     this.heroFoundryInstances.clear();
     this.heroFoundryLoading.clear();
-    this.foundryActorLoader.dispose();
+    // Deliberately do NOT dispose the shared actor template cache or the
+    // retained registry rigs: the next area binds them synchronously, which
+    // is what stops the old sprite flashing on transitions.
     this.foundry?.dispose();
     foundryAssetRegistry.disposeUnused();
     this.alinaHybridRig?.dispose();
@@ -7965,8 +8366,8 @@ export class Hd2dSceneRenderer {
     }
     for (const pt of this.particlePool) pt.mat.dispose();
 
-    this.envRenderTarget.dispose();
-    this.pmremGenerator.dispose();
+    this.envRenderTarget?.dispose();
+    this.pmremGenerator?.dispose();
     this.composer?.dispose();
     this.renderer.dispose();
     this.mountEl.innerHTML = '';

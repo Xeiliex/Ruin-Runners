@@ -137,21 +137,42 @@ export function disposeFoundryActorInstance(root: THREE.Object3D): void {
   });
 }
 
+export type FoundryActorLoadState = 'idle' | 'loading' | 'ready' | 'failed';
+
+type FoundryActorTemplate = Omit<LoadedFoundryActor, 'materials'>;
+
+/**
+ * Actor template cache is session-level, shared by every renderer.
+ *
+ * It used to be per-Hd2dSceneRenderer and disposed on every area change, so
+ * camp -> stage -> secret room re-fetched and re-parsed the same hero/enemy
+ * GLBs while the legacy sprite fallback was already visible. That was the
+ * old-model pop-in. Templates now survive renderer disposal; only an
+ * explicit dispose() (tests / true shutdown) clears them.
+ */
 export class FoundryActorLoader {
-  private readonly parsedCache = new Map<string, Omit<LoadedFoundryActor, 'materials'>>();
-  private readonly inFlight = new Map<string, Promise<Omit<LoadedFoundryActor, 'materials'> | null>>();
-  private readonly gltfLoader = createGltfLoader();
-  private generation = 0;
+  private static readonly parsedCache = new Map<string, FoundryActorTemplate>();
+  private static readonly inFlight = new Map<string, Promise<FoundryActorTemplate | null>>();
+  private static readonly failures = new Set<string>();
+  private static readonly gltfLoader = createGltfLoader();
+  private static generation = 0;
 
   public getCacheSize(): number {
-    return this.parsedCache.size;
+    return FoundryActorLoader.parsedCache.size;
   }
 
   public getInFlightCount(): number {
-    return this.inFlight.size;
+    return FoundryActorLoader.inFlight.size;
   }
 
-  private instantiate(template: Omit<LoadedFoundryActor, 'materials'>): LoadedFoundryActor {
+  public getLoadState(spec: FoundryActorSpec): FoundryActorLoadState {
+    if (FoundryActorLoader.parsedCache.has(spec.id)) return 'ready';
+    if (FoundryActorLoader.inFlight.has(spec.id)) return 'loading';
+    if (FoundryActorLoader.failures.has(spec.id)) return 'failed';
+    return 'idle';
+  }
+
+  private instantiate(template: FoundryActorTemplate): LoadedFoundryActor {
     const cloned = cloneSkinned(template.root) as THREE.Group;
     const matMap = new Map<THREE.Material, THREE.Material>();
     const instanceMats: THREE.MeshStandardMaterial[] = [];
@@ -180,32 +201,54 @@ export class FoundryActorLoader {
     return { root: cloned, animations: template.animations, materials: instanceMats };
   }
 
+  /**
+   * Synchronous instance from an already-parsed template, or null. Lets a
+   * new area bind the real model before its first frame instead of flashing
+   * the sprite fallback while a promise resolves.
+   */
+  public instantiateCached(spec: FoundryActorSpec): LoadedFoundryActor | null {
+    const cached = FoundryActorLoader.parsedCache.get(spec.id);
+    return cached ? this.instantiate(cached) : null;
+  }
+
+  /** Starts (or joins) a template load without creating an instance. */
+  public async preloadSpec(spec: FoundryActorSpec): Promise<boolean> {
+    return (await this.loadTemplate(spec)) !== null;
+  }
+
   public async loadSpec(spec: FoundryActorSpec): Promise<LoadedFoundryActor | null> {
-    const cached = this.parsedCache.get(spec.id);
-    if (cached) return this.instantiate(cached);
+    const cached = this.instantiateCached(spec);
+    if (cached) return cached;
+    const template = await this.loadTemplate(spec);
+    return template ? this.instantiate(template) : null;
+  }
 
-    const existingPromise = this.inFlight.get(spec.id);
-    if (existingPromise) {
-      const resolved = await existingPromise;
-      return resolved ? this.instantiate(resolved) : null;
-    }
+  private async loadTemplate(spec: FoundryActorSpec): Promise<FoundryActorTemplate | null> {
+    const cached = FoundryActorLoader.parsedCache.get(spec.id);
+    if (cached) return cached;
+    if (FoundryActorLoader.failures.has(spec.id)) return null;
 
-    const gen = this.generation;
-    const promise = (async (): Promise<Omit<LoadedFoundryActor, 'materials'> | null> => {
+    const existingPromise = FoundryActorLoader.inFlight.get(spec.id);
+    if (existingPromise) return existingPromise;
+
+    const gen = FoundryActorLoader.generation;
+    const promise = (async (): Promise<FoundryActorTemplate | null> => {
       try {
         const res = await fetch(spec.url);
-        if (!res.ok || gen !== this.generation) {
-          if (!res.ok) console.warn(`[FoundryActor] HTTP ${res.status} loading ${spec.url}`);
+        if (!res.ok) {
+          console.warn(`[FoundryActor] HTTP ${res.status} loading ${spec.url}`);
+          if (gen === FoundryActorLoader.generation) FoundryActorLoader.failures.add(spec.id);
           return null;
         }
+        if (gen !== FoundryActorLoader.generation) return null;
         const buf = await res.arrayBuffer();
-        if (gen !== this.generation) return null;
-        return await new Promise<Omit<LoadedFoundryActor, 'materials'> | null>((resolve) => {
-          this.gltfLoader.parse(
+        if (gen !== FoundryActorLoader.generation) return null;
+        return await new Promise<FoundryActorTemplate | null>((resolve) => {
+          FoundryActorLoader.gltfLoader.parse(
             buf,
             '',
             (gltf) => {
-              if (gen !== this.generation) {
+              if (gen !== FoundryActorLoader.generation) {
                 resolve(null);
                 return;
               }
@@ -222,44 +265,52 @@ export class FoundryActorLoader {
               const box = new THREE.Box3().setFromObject(g);
               if (meshes === 0 || box.isEmpty() || !Number.isFinite(box.min.y)) {
                 console.warn(`[FoundryActor] Invalid geometry bounds in ${spec.id} (meshes=${meshes})`);
+                FoundryActorLoader.failures.add(spec.id);
                 resolve(null);
                 return;
               }
               const animations = gltf.animations ?? [];
               console.info(`[FoundryActor] loaded ${spec.id} (${meshes} meshes, ${animations.length} clips)`);
               const entry = { root: g, animations };
-              this.parsedCache.set(spec.id, entry);
+              FoundryActorLoader.parsedCache.set(spec.id, entry);
+              FoundryActorLoader.failures.delete(spec.id);
               resolve(entry);
             },
             (err) => {
               console.warn(`[FoundryActor] parse failed for ${spec.id}:`, err);
+              if (gen === FoundryActorLoader.generation) FoundryActorLoader.failures.add(spec.id);
               resolve(null);
             }
           );
         });
       } catch (err) {
         console.warn(`[FoundryActor] fetch error for ${spec.id}:`, err);
+        if (gen === FoundryActorLoader.generation) FoundryActorLoader.failures.add(spec.id);
         return null;
       } finally {
-        if (gen === this.generation) {
-          this.inFlight.delete(spec.id);
+        if (gen === FoundryActorLoader.generation) {
+          FoundryActorLoader.inFlight.delete(spec.id);
         }
       }
     })();
 
-    this.inFlight.set(spec.id, promise);
-    const loaded = await promise;
-    return loaded ? this.instantiate(loaded) : null;
+    FoundryActorLoader.inFlight.set(spec.id, promise);
+    return promise;
   }
 
+  /**
+   * Clears the shared session cache. Area renderers must NOT call this on
+   * disposal — that reintroduces the pop-in this cache exists to prevent.
+   */
   public dispose() {
-    this.generation += 1;
-    this.inFlight.clear();
+    FoundryActorLoader.generation += 1;
+    FoundryActorLoader.inFlight.clear();
+    FoundryActorLoader.failures.clear();
     const disposedGeo = new Set<THREE.BufferGeometry>();
     const disposedMat = new Set<THREE.Material>();
     const disposedTex = new Set<THREE.Texture>();
     const texSlots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const;
-    for (const cached of this.parsedCache.values()) {
+    for (const cached of FoundryActorLoader.parsedCache.values()) {
       cached.root.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           if (obj.geometry && !disposedGeo.has(obj.geometry)) {
@@ -284,6 +335,6 @@ export class FoundryActorLoader {
         }
       });
     }
-    this.parsedCache.clear();
+    FoundryActorLoader.parsedCache.clear();
   }
 }

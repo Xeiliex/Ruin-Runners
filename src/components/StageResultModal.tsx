@@ -6,6 +6,7 @@ import { BrasswrightButton, BrasswrightPanel } from './brasswright/BrasswrightPr
 import { ResonanceBellGlyph } from './brasswright/BrasswrightIcons';
 import { TouchControlsSetting } from './TouchControlsSetting';
 import { TelemetrySetting } from './TelemetrySetting';
+import { PerformanceProfileSetting } from './PerformanceProfileSetting';
 import { FullscreenButton } from './FullscreenButton';
 
 interface PauseModalProps {
@@ -87,6 +88,7 @@ export function PauseModal({
         </div>
 
         <TouchControlsSetting />
+        <PerformanceProfileSetting />
         <TelemetrySetting />
         <FullscreenButton variant="row" />
 

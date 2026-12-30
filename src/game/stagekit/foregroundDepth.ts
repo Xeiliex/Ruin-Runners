@@ -45,6 +45,8 @@ export interface ForegroundDepthResult {
   /** Resolves true once every trio GLB for this theme is instanced. */
   trioReady: Promise<boolean>;
   disposeTrio: () => void;
+  /** Performance-profile density: evenly thins every instanced layer. */
+  setDensity: (density: number) => void;
 }
 
 // Meshy foreground trio assets (processed: baked dims, sole Y=0, PF_*
@@ -96,6 +98,7 @@ export function buildForegroundDepth(
   stagePath: StagePathCurve,
   stoneMaterial?: THREE.Material,
   isAlive: () => boolean = () => true,
+  initialDensity = 1,
 ): ForegroundDepthResult {
   const rnd = seeded(`fg-depth:${spec.stageId}`);
   const group = new THREE.Group();
@@ -378,6 +381,48 @@ export function buildForegroundDepth(
   const col = new THREE.Color();
   let instances = 0;
 
+  // Full instance data is retained so profile density can thin (and later
+  // restore) every layer evenly along the stage. Prefix-truncating count
+  // alone would delete the far half of the stage instead of thinning it.
+  let currentDensity = Math.max(0.05, Math.min(1, initialDensity));
+  const densityMeshes: {
+    mesh: THREE.InstancedMesh;
+    matrices: Float32Array;
+    colors: Float32Array | null;
+    fullCount: number;
+  }[] = [];
+  const registerDensityMesh = (mesh: THREE.InstancedMesh) => {
+    densityMeshes.push({
+      mesh,
+      matrices: new Float32Array(mesh.instanceMatrix.array),
+      colors: mesh.instanceColor ? new Float32Array(mesh.instanceColor.array) : null,
+      fullCount: mesh.count,
+    });
+  };
+  const applyDensity = () => {
+    for (const entry of densityMeshes) {
+      const count = currentDensity >= 1
+        ? entry.fullCount
+        : Math.max(1, Math.round(entry.fullCount * currentDensity));
+      const dstMatrices = entry.mesh.instanceMatrix.array as Float32Array;
+      const dstColors = entry.mesh.instanceColor?.array as Float32Array | undefined;
+      for (let i = 0; i < count; i++) {
+        const src = Math.min(entry.fullCount - 1, Math.floor((i * entry.fullCount) / count));
+        dstMatrices.set(entry.matrices.subarray(src * 16, src * 16 + 16), i * 16);
+        if (entry.colors && dstColors) {
+          dstColors.set(entry.colors.subarray(src * 3, src * 3 + 3), i * 3);
+        }
+      }
+      entry.mesh.count = count;
+      entry.mesh.instanceMatrix.needsUpdate = true;
+      if (entry.mesh.instanceColor) entry.mesh.instanceColor.needsUpdate = true;
+    }
+  };
+  const setDensity = (density: number) => {
+    currentDensity = Math.max(0.05, Math.min(1, density));
+    applyDensity();
+  };
+
   const build = (list: Inst[], geo: THREE.BufferGeometry, mat: THREE.Material, name: string) => {
     if (list.length === 0) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -395,6 +440,7 @@ export function buildForegroundDepth(
     inst.castShadow = false; // foreground framing: keep it out of the shadow pass
     inst.receiveShadow = true;
     group.add(inst);
+    registerDensityMesh(inst);
     instances += list.length;
   };
 
@@ -404,6 +450,7 @@ export function buildForegroundDepth(
   build(frondsKeep, frondGeo, frondMat, 'ForegroundDepth_fronds');
   build(foliageFallback, blobGeo, foliageMat, 'ForegroundDepth_foliageFallback');
   build(frondsFallback, frondGeo, frondMat, 'ForegroundDepth_frondsFallback');
+  applyDensity();
   const fallbackMeshes = group.children.filter((c) => c.name.includes('Fallback'));
 
   // Trio GLBs: one InstancedMesh per piece type. Any failure leaves the
@@ -438,6 +485,8 @@ export function buildForegroundDepth(
         inst.castShadow = false;
         inst.receiveShadow = true;
         group.add(inst);
+        registerDensityMesh(inst);
+        applyDensity();
         trioMeshes.push(inst);
         return true;
       }),
@@ -455,5 +504,5 @@ export function buildForegroundDepth(
     trioMeshes.length = 0;
   };
 
-  return { group, geometries, materials, instances, trioReady, disposeTrio };
+  return { group, geometries, materials, instances, trioReady, disposeTrio, setDensity };
 }

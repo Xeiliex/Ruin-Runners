@@ -32,6 +32,8 @@ export class FoundryAlina {
   readonly root = new THREE.Group();
   readonly sockets = new Map<string, THREE.Object3D>();
   ready = false;
+  /** loading: hide sprite fallback; failed: sprite fallback may show. */
+  loadState: 'loading' | 'ready' | 'failed' = 'loading';
   metadata: FoundryAssetMetadata | null = null;
   /** Bell-Step counter window open: hold Guard stance when idle (set by renderer). */
   counterReady = false;
@@ -55,22 +57,44 @@ export class FoundryAlina {
     this.root.visible = false;
     this.root.scale.setScalar(1.03);
 
-    foundryAssetRegistry
-      .instantiate('alina_hero', {
-        castShadow: shadows,
-        receiveShadow: true,
-        skinned: true,
-      })
-      .then((inst) => {
-        if (this.disposed) {
-          inst.release();
-          return;
-        }
-        this.instance = inst;
-        this.metadata = inst.metadata;
-        this.bind(inst.scene, inst.clips);
-      })
-      .catch((error) => console.error('Foundry rig unavailable. Using fallback.', error));
+    const opts = { castShadow: shadows, receiveShadow: true, skinned: true };
+    // Area transition after a previous load: bind synchronously in the
+    // constructor so the first frame already has the real model and the
+    // legacy sprite never flashes.
+    const cached = foundryAssetRegistry.instantiateCached('alina_hero', opts);
+    if (cached) {
+      this.acceptInstance(cached);
+    } else if (foundryAssetRegistry.getLoadState('alina_hero') === 'failed') {
+      this.loadState = 'failed';
+    } else {
+      foundryAssetRegistry
+        .instantiate('alina_hero', opts)
+        .then((inst) => {
+          if (this.disposed) {
+            inst.release();
+            return;
+          }
+          this.acceptInstance(inst);
+        })
+        .catch((error) => {
+          this.loadState = 'failed';
+          console.error('Foundry rig unavailable. Using fallback.', error);
+        });
+    }
+  }
+
+  private acceptInstance(inst: FoundryAssetInstance) {
+    try {
+      this.instance = inst;
+      this.metadata = inst.metadata;
+      this.bind(inst.scene, inst.clips);
+    } catch (error) {
+      this.ready = false;
+      this.loadState = 'failed';
+      this.instance = null;
+      inst.release();
+      console.error('Foundry rig unavailable. Using fallback.', error);
+    }
   }
 
   private bind(scene: THREE.Object3D, clips: THREE.AnimationClip[]) {
@@ -143,6 +167,7 @@ export class FoundryAlina {
     this.root.add(scene);
     this.syncWeapon();
     this.ready = true;
+    this.loadState = 'ready';
   }
 
   private resolveDesiredClip(p: PlayerEntity): { clip: string; oneShot: boolean } {

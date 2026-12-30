@@ -197,11 +197,19 @@ function measureScene(root: THREE.Object3D): { meshCount: number; triangleCount:
   return { meshCount, triangleCount: Math.round(triangleCount) };
 }
 
+export type FoundryAssetLoadState = 'idle' | 'loading' | 'ready' | 'failed';
+
 export class FoundryAssetRegistry {
   private readonly loader = createGltfLoader();
   private readonly descriptors = new Map<string, FoundryAssetDescriptor>();
   private readonly inflight = new Map<string, Promise<CachedEntry>>();
   private readonly cache = new Map<string, CachedEntry>();
+  private readonly failures = new Map<string, unknown>();
+  // Hero / brigand templates are retained for the whole session. Disposing
+  // them on every area change was one half of the old-sprite pop-in: the
+  // next renderer had to fetch and parse the same GLB again while the
+  // legacy sprite was already on screen.
+  private readonly retainedAssetIds = new Set(['alina_hero', 'scavenger_brigand']);
 
   constructor() {
     for (const desc of Object.values(BUILTIN_FOUNDRY_ASSETS)) {
@@ -257,6 +265,10 @@ export class FoundryAssetRegistry {
 
     const promise = (async () => {
       const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      // Metadata used to be fetched only after the GLB finished, adding a
+      // second serial round-trip to the exact window where the sprite
+      // fallback was visible. Fetch both together.
+      const metadataPromise = this.fetchMetadata(desc.metaUrl);
       let gltf: GLTF;
       try {
         gltf = await this.loader.loadAsync(desc.url);
@@ -267,7 +279,7 @@ export class FoundryAssetRegistry {
           throw primaryErr;
         }
       }
-      const metadata = await this.fetchMetadata(desc.metaUrl);
+      const metadata = await metadataPromise;
       const loadMs =
         Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0) * 100) /
         100;
@@ -291,15 +303,53 @@ export class FoundryAssetRegistry {
         disposed: false,
       };
       this.cache.set(assetId, entry);
+      this.failures.delete(assetId);
       this.inflight.delete(assetId);
       return entry;
     })();
 
     this.inflight.set(assetId, promise);
-    promise.catch(() => {
+    promise.catch((error) => {
       this.inflight.delete(assetId);
+      this.failures.set(assetId, error);
     });
     return promise;
+  }
+
+  public getLoadState(assetId: string): FoundryAssetLoadState {
+    const entry = this.cache.get(assetId);
+    if (entry && !entry.disposed) return 'ready';
+    if (this.inflight.has(assetId)) return 'loading';
+    if (this.failures.has(assetId)) return 'failed';
+    return 'idle';
+  }
+
+  /** Starts (or joins) a template load without creating an instance. */
+  public async preload(assetId: string): Promise<boolean> {
+    if (this.getLoadState(assetId) === 'ready') return true;
+    if (this.getLoadState(assetId) === 'failed') return false;
+    try {
+      await this.loadEntry(assetId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Synchronous instantiation from an already-parsed template. This is the
+   * pop-in fix for area transitions: when Alina / the brigand was loaded in
+   * the previous area, the new renderer can bind the model in its
+   * constructor, before the first frame, instead of showing the legacy
+   * sprite for the duration of an async promise.
+   */
+  public instantiateCached(
+    assetId: string,
+    opts: { castShadow?: boolean; receiveShadow?: boolean; skinned?: boolean } = {}
+  ): FoundryAssetInstance | null {
+    const entry = this.cache.get(assetId);
+    if (!entry || entry.disposed) return null;
+    return this.createInstance(entry, opts);
   }
 
   /**
@@ -310,7 +360,16 @@ export class FoundryAssetRegistry {
     assetId: string,
     opts: { castShadow?: boolean; receiveShadow?: boolean; skinned?: boolean } = {}
   ): Promise<FoundryAssetInstance> {
+    const cached = this.instantiateCached(assetId, opts);
+    if (cached) return cached;
     const entry = await this.loadEntry(assetId);
+    return this.createInstance(entry, opts);
+  }
+
+  private createInstance(
+    entry: CachedEntry,
+    opts: { castShadow?: boolean; receiveShadow?: boolean; skinned?: boolean } = {}
+  ): FoundryAssetInstance {
     entry.refCount++;
 
     const hasSkinned =
@@ -343,7 +402,7 @@ export class FoundryAssetRegistry {
     let released = false;
 
     return {
-      assetId,
+      assetId: entry.descriptor.assetId,
       scene: cloned,
       clips: entry.gltf.animations,
       sockets,
@@ -408,6 +467,7 @@ export class FoundryAssetRegistry {
   public disposeUnused(): number {
     let freed = 0;
     for (const [id, entry] of this.cache.entries()) {
+      if (this.retainedAssetIds.has(id)) continue;
       if (entry.refCount <= 0) {
         entry.disposed = true;
         disposeObjectResources(entry.gltf.scene, true);
@@ -426,6 +486,7 @@ export class FoundryAssetRegistry {
     }
     this.cache.clear();
     this.inflight.clear();
+    this.failures.clear();
   }
 }
 

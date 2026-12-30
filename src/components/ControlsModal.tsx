@@ -34,6 +34,7 @@ import {
 import type { SaveData } from '../game/types';
 import { TouchControlsSetting } from './TouchControlsSetting';
 import { TelemetrySetting } from './TelemetrySetting';
+import { PerformanceProfileSetting } from './PerformanceProfileSetting';
 
 interface ControlsModalProps {
   currentSave: SaveData;
@@ -227,6 +228,9 @@ export function ControlsModal({
             <>
               <div className="p-3 rounded-lg bg-[#1b1612] border border-[#45382c]">
                 <TouchControlsSetting />
+              </div>
+              <div className="p-3 rounded-lg bg-[#1b1612] border border-[#45382c]">
+                <PerformanceProfileSetting />
               </div>
               <div className="p-3 rounded-lg bg-[#1b1612] border border-[#45382c]">
                 <TelemetrySetting />

@@ -60,6 +60,17 @@ export function specPlatforms(spec: StageSpec, worldLength: number) {
   }
   return [...out, ...spec.rects].sort((a, b) => a.x - b.x);
 }
+/**
+ * Authored zone banner for an encounter slot, falling back to the engine's
+ * generic label when a spec is absent or a draft zone is blank. Trigger
+ * positions and wave composition stay engine-owned; only the place name is
+ * authored, so wiring this in cannot move an encounter.
+ */
+export function specZoneBanner(spec: StageSpec | undefined, index: number, fallback: string): string {
+  const banner = spec?.zones[index]?.banner?.trim();
+  return banner ? banner : fallback;
+}
+
 export interface Validation { errors: string[]; warnings: string[]; drawCalls: number; reachable: number; totalRects: number }
 export function validateSpec(spec: StageSpec, worldLength: number): Validation {
   const errors: string[] = [], warnings: string[] = [];
@@ -73,6 +84,19 @@ export function validateSpec(spec: StageSpec, worldLength: number): Validation {
       warnings.push(`${p.instanceId}: dressing in combat lane without contract`);
     if (spec.landmark && Math.abs(p.s - spec.landmark.worldXFraction) * worldLength < 364)
       warnings.push(`${p.instanceId}: within 7m vista gap of landmark`);
+  }
+  const zoneBanners = new Set<string>();
+  let previousTrigger = -Infinity;
+  for (const [index, zone] of spec.zones.entries()) {
+    const banner = zone.banner?.trim();
+    if (!banner) errors.push(`zone ${index}: banner is empty`);
+    else if (zoneBanners.has(banner)) errors.push(`zone ${index}: duplicate banner ${banner}`);
+    else zoneBanners.add(banner);
+    if (!Number.isFinite(zone.triggerX) || zone.triggerX < 0 || zone.triggerX > 1)
+      errors.push(`zone ${index}: triggerX must be between 0 and 1`);
+    else if (zone.triggerX <= previousTrigger)
+      errors.push(`zone ${index}: triggerX must increase along the stage`);
+    previousTrigger = zone.triggerX;
   }
   const rects = specPlatforms(spec, worldLength);
   // Reachability: ground (y=584, full length) + rects; edge if rise <=320 (double jump) and gap ok.

@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { kitById } from './stagekit/kitRegistry';
-import { getStageSpec, resolveSpecRectY, specPlatforms, validateSpec, type StageSpec } from './stagespecs/stageSpec';
+import { getStageSpec, resolveSpecRectY, specPlatforms, specZoneBanner, validateSpec, type StageSpec } from './stagespecs/stageSpec';
 
 const GROUND_Y = 584;
 const topYOf = (simY: number) => (GROUND_Y - simY) * (1 / 52);
@@ -68,7 +68,36 @@ function main() {
     assert.equal(v.errors.length, 0, `${id} validation errors: ${v.errors.join('; ')}`);
   }
   console.log(`PASS: 3. All ${ids.length}/${ids.length} production StageSpecs validate with 0 errors`);
-  console.log('\nALL 3 STAGE SPEC PARITY CHECKS PASSED!');
+
+  // 4. Authored zone banners resolve per stage; blank/absent falls back generic
+  const generic = ['OUTER RUIN VANGUARD', 'LOWER CLOISTER AMBUSH', 'BELFRY CROSS-BRIDGE', 'MID-SANCTUM GAUNTLET', 'INNER RELIQUARY ELITE GUARD'];
+  for (const id of ids) {
+    const spec = getStageSpec(id)!;
+    assert.equal(spec.zones.length, generic.length, `${id} should author ${generic.length} zone banners`);
+    spec.zones.forEach((zone, index) => {
+      assert.equal(specZoneBanner(spec, index, generic[index]), zone.banner, `${id} zone ${index} banner`);
+      assert.notEqual(zone.banner, generic[index], `${id} zone ${index} should not use the generic banner`);
+    });
+  }
+  assert.equal(specZoneBanner(undefined, 0, generic[0]), generic[0]);
+  console.log(`PASS: 4. All ${ids.length} StageSpecs resolve authored zone banners with generic fallback`);
+
+  // 5. Zone validation rejects blank/duplicate banners and non-increasing triggers
+  const invalidZones: StageSpec = {
+    ...testSpec,
+    zones: [
+      { triggerX: 0.4, banner: 'SAME PLACE' },
+      { triggerX: 0.3, banner: 'SAME PLACE' },
+      { triggerX: 1.2, banner: ' ' },
+    ],
+  };
+  const invalid = validateSpec(invalidZones, 4800);
+  assert.ok(invalid.errors.some((e) => e.includes('duplicate banner')), 'duplicate zone banner should fail');
+  assert.ok(invalid.errors.some((e) => e.includes('triggerX must increase')), 'non-increasing zone trigger should fail');
+  assert.ok(invalid.errors.some((e) => e.includes('banner is empty')), 'blank zone banner should fail');
+  assert.ok(invalid.errors.some((e) => e.includes('between 0 and 1')), 'out-of-range zone trigger should fail');
+  console.log('PASS: 5. Zone validation rejects blank/duplicate banners and bad triggers');
+  console.log('\nALL 5 STAGE SPEC PARITY CHECKS PASSED!');
 }
 
 main();
